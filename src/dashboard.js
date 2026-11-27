@@ -453,8 +453,8 @@ function renderSegmentedTabs({
 function renderDetailWellCard({ title, iconSvg, metaHtml = "", shellClass = "", bodyClass = "", bodyHtml }) {
   return `
       <div class="sg-spec-shell bg-card flex flex-col overflow-hidden rounded-lg${shellClass ? ` ${shellClass}` : ""}">
-        <div class="sg-detail-header px-3.5 py-3">
-          <h2 class="sg-detail-title">${iconSvg}<span>${title}</span></h2>
+        <div class="sg-detail-header px-4 pt-3.5 pb-2.5">
+          <h2 class="sg-detail-title h-8">${iconSvg}<span>${title}</span></h2>
           ${metaHtml}
         </div>
         <div class="flex flex-1 flex-col px-1.5 pb-1.5">
@@ -4092,7 +4092,7 @@ function renderDetailModal() {
 
     <div id="detail-chart-card" class="km-load-chart glass-panel relative mt-4 overflow-hidden rounded-lg">
       <canvas id="detail-slats-canvas" class="absolute inset-0 block h-full w-full cursor-crosshair" aria-hidden="true"></canvas>
-      <div class="relative z-10 px-3.5 pt-3.5 pb-1">
+      <div class="relative z-10 px-4 pt-3.5 pb-1">
         <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           ${chartHeaderLeftHtml}
           ${renderDetailSegments("data-dhours", [[1, "1h"], [6, "6h"], [24, "24h"]], state.detailHours, isZh ? "时间范围" : "Time range")}
@@ -4112,9 +4112,9 @@ function renderDetailModal() {
       <div id="detail-net-cell" class="glass-panel relative flex min-h-[320px] flex-col overflow-hidden rounded-lg">
         <canvas id="detail-net-canvas" class="absolute inset-0 block h-full w-full cursor-crosshair" aria-hidden="true"></canvas>
 
-        <div id="dnet-top-header" class="pointer-events-none relative z-10 flex flex-col gap-1.5 px-3.5 pt-3">
+        <div id="dnet-top-header" class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
           <div class="sg-detail-header flex-wrap">
-            <h2 class="sg-detail-title shrink-0">
+            <h2 class="sg-detail-title h-8 shrink-0">
               <svg aria-hidden="true" class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
               <span>${isZh ? "网络与流量" : "Network & Traffic"}</span>
             </h2>
@@ -4136,7 +4136,7 @@ function renderDetailModal() {
           <span id="dnet-up-xend"></span>
         </div>
 
-        <div id="dnet-down-header" class="pointer-events-none absolute inset-x-0 z-10 flex items-baseline justify-between gap-2 px-3.5">
+        <div id="dnet-down-header" class="pointer-events-none absolute inset-x-0 z-10 flex items-baseline justify-between gap-2 px-4">
           <span class="text-[10.5px]" style="color: var(--muted-foreground);">↓ ${isZh ? "下行" : "Download"}</span>
           ${(() => { const p = formatRateParts(node.online ? node.netIn : 0); return `<span class="mono-num text-[11.5px] font-semibold">${p.value} <span class="text-[9.5px] font-normal" style="color: var(--sg-subtle-fg);">${p.unit}</span></span>`; })()}
         </div>
