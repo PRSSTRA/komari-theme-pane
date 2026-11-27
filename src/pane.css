@@ -367,7 +367,10 @@ dialog.sg-native-dialog::backdrop {
   border-end-start-radius: var(--radius);
   height: 100svh;
   /* Solid Glass Drawer: right-edge slide, with a shorter exit. */
+  transform-origin: right center;
   transform: translate3d(calc(100% + 2px), 0, 0);
+  will-change: transform;
+  contain: layout style;
   transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 #managed-drawer[data-open="true"] #managed-drawer-panel {
@@ -376,11 +379,20 @@ dialog.sg-native-dialog::backdrop {
 }
 #managed-drawer::backdrop {
   opacity: 0;
+  will-change: opacity;
   transition: opacity 400ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 #managed-drawer[data-open="true"]::backdrop {
   opacity: 1;
   transition-duration: 450ms;
+}
+@starting-style {
+  #managed-drawer[data-open="true"] #managed-drawer-panel {
+    transform: translate3d(calc(100% + 2px), 0, 0);
+  }
+  #managed-drawer[data-open="true"]::backdrop {
+    opacity: 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   #managed-drawer-panel,

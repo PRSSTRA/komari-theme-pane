@@ -2360,20 +2360,29 @@ async function setDrawerOpen(open) {
   document.getElementById("btn-managed").setAttribute("aria-expanded", String(open));
 
   if (open && state.loggedIn) renderPinnedNodesDrawer();
-  if (open && !drawer.open) {
-    drawer.showModal();
-    // Resolve the starting styles before changing state so the first frame can animate.
-    drawer.getAnimations({ subtree: true });
+  if (open) {
+    if (!drawer.open) {
+      drawer.setAttribute("data-open", "false");
+      drawer.showModal();
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (state.drawerOpen && drawer.open) {
+            drawer.setAttribute("data-open", "true");
+          }
+        });
+      });
+    } else {
+      drawer.setAttribute("data-open", "true");
+    }
+    return;
   }
-  drawer.setAttribute("data-open", String(open));
-  if (!open) {
-    // Keep the dialog modal until its panel and backdrop have finished leaving.
-    const transitions = drawer.getAnimations({ subtree: true }).filter(({ effect }) =>
-      effect.target === managedDrawerPanelEl || effect.target === drawer
-    );
-    await Promise.allSettled(transitions.map((transition) => transition.finished));
-    if (!state.drawerOpen && drawer.open) drawer.close();
-  }
+  drawer.setAttribute("data-open", "false");
+  // Keep the dialog modal until its panel and backdrop have finished leaving.
+  const transitions = drawer.getAnimations({ subtree: true }).filter(({ effect }) =>
+    effect.target === managedDrawerPanelEl || effect.target === drawer
+  );
+  await Promise.allSettled(transitions.map((transition) => transition.finished));
+  if (!state.drawerOpen && drawer.open) drawer.close();
 }
 
 function togglePinnedNode(uuid) {
