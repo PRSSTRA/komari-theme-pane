@@ -4411,17 +4411,55 @@ function renderAll() {
 }
 
 // ---- Event Listeners ----
+let themeTransitionSeq = 0;
+
+function applyAppearanceChange(nextAppearance) {
+  const nextTheme = resolveAppearance(nextAppearance);
+  const themeChanged = nextTheme !== state.theme;
+  state.appearance = nextAppearance;
+  storePreferences();
+
+  const syncRender = () => {
+    renderAll();
+    renderMapMarkers();
+    drawNetSlatsChartCanvas();
+    if (state.selectedNodeId) {
+      drawDetailSlatsChartCanvas();
+      drawDetailNetSlatsCanvas();
+    }
+  };
+
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!themeChanged || reducedMotion || typeof document.startViewTransition !== "function") {
+    syncRender();
+    return;
+  }
+
+  const seq = ++themeTransitionSeq;
+  const root = document.documentElement;
+  const clearSwitching = () => {
+    if (seq === themeTransitionSeq) {
+      root.removeAttribute("data-theme-switching");
+    }
+  };
+  const transition = document.startViewTransition(() => {
+    root.setAttribute("data-theme-switching", "true");
+    syncRender();
+    void root.offsetWidth;
+  });
+  transition.ready.then(clearSwitching, clearSwitching);
+  transition.finished.then(clearSwitching, clearSwitching);
+}
+
 document.querySelectorAll("#theme-tabs [data-appearance]").forEach((tab) => {
   tab.addEventListener("click", () => {
-    state.appearance = tab.getAttribute("data-appearance");
-    storePreferences();
-    renderAll();
+    applyAppearanceChange(tab.getAttribute("data-appearance"));
   });
 });
 
 if (mediaDark && mediaDark.addEventListener) {
   mediaDark.addEventListener("change", () => {
-    if (state.appearance === "system") renderAll();
+    if (state.appearance === "system") applyAppearanceChange("system");
   });
 }
 
