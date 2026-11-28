@@ -1695,44 +1695,38 @@ function fillEasedVignette(ctx, x0, y0, x1, y1, rgbStr, maxAlpha, rx, ry, rw, rh
   ctx.fillRect(rx, ry, rw, rh);
 }
 
-// Fade out the chart ink to reveal the panel itself, without painting a second surface.
+// Smooth optical edge vignettes strictly outside the lit bar bands (Zinc-calibrated, zero hue shift).
 function fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBarTopY, downBaseLineY, isDark) {
-  ctx.save();
-  ctx.globalCompositeOperation = "destination-out";
-  const mask = "0, 0, 0";
+  const vigRgb = SLAT_GRID[isDark ? "dark" : "light"].vignette;
   const verticalAlpha = isDark ? 0.38 : 0.42;
   const topEnd = Math.min(H, Math.max(54, upBarTopY + 6));
-  fillEasedVignette(ctx, 0, 0, 0, topEnd, mask, verticalAlpha, 0, 0, W, topEnd);
+  fillEasedVignette(ctx, 0, 0, 0, topEnd, vigRgb, verticalAlpha, 0, 0, W, topEnd);
 
   const midStart = upBaseLineY + 2;
   const midEnd = Math.min(H, Math.max(downHeaderY + 26, downBarTopY + 4));
-  fillEasedVignette(ctx, 0, midStart, 0, midEnd, mask, verticalAlpha, 0, midStart, W, midEnd - midStart);
+  fillEasedVignette(ctx, 0, midStart, 0, midEnd, vigRgb, verticalAlpha, 0, midStart, W, Math.max(0, midEnd - midStart));
 
   const bottomStart = Math.min(H - 2, downBaseLineY + 2);
-  fillEasedVignette(ctx, 0, H, 0, bottomStart, mask, verticalAlpha, 0, bottomStart, W, H - bottomStart);
+  fillEasedVignette(ctx, 0, H, 0, bottomStart, vigRgb, verticalAlpha, 0, bottomStart, W, H - bottomStart);
 
   const rightWidth = Math.min(50, W * 0.22);
-  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, mask, isDark ? 0.28 : 0.30, W - rightWidth, 0, rightWidth, H);
+  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, vigRgb, isDark ? 0.28 : 0.30, W - rightWidth, 0, rightWidth, H);
   const leftWidth = Math.min(22, W * 0.09);
-  fillEasedVignette(ctx, 0, 0, leftWidth, 0, mask, isDark ? 0.18 : 0.20, 0, 0, leftWidth, H);
-  ctx.restore();
+  fillEasedVignette(ctx, 0, 0, leftWidth, 0, vigRgb, isDark ? 0.18 : 0.20, 0, 0, leftWidth, H);
 }
 
-// Fade out detail chart ink transparently so the underlying panel tone shows through cleanly.
+// Smooth optical edge vignettes over detail chart outer ticks + downward separator at gapRowY.
 function fadeDetailSlats(ctx, W, H, topEnd, bottomStart, isDark, midBand = null) {
-  ctx.save();
-  ctx.globalCompositeOperation = "destination-out";
-  const mask = "0, 0, 0";
-  fillEasedVignette(ctx, 0, 0, 0, topEnd, mask, isDark ? 0.38 : 0.42, 0, 0, W, topEnd);
+  const vigRgb = SLAT_GRID[isDark ? "dark" : "light"].vignette;
+  fillEasedVignette(ctx, 0, 0, 0, topEnd, vigRgb, isDark ? 0.38 : 0.42, 0, 0, W, topEnd);
   if (midBand && midBand.end > midBand.start) {
-    fillEasedVignette(ctx, 0, midBand.start, 0, midBand.end, mask, isDark ? 0.38 : 0.40, 0, midBand.start, W, midBand.end - midBand.start);
+    fillEasedVignette(ctx, 0, midBand.start, 0, midBand.end, vigRgb, isDark ? 0.38 : 0.40, 0, midBand.start, W, midBand.end - midBand.start);
   }
   const leftWidth = Math.min(54, W * 0.2);
-  fillEasedVignette(ctx, 0, 0, leftWidth, 0, mask, isDark ? 0.42 : 0.46, 0, 0, leftWidth, H);
-  fillEasedVignette(ctx, 0, H, 0, bottomStart, mask, isDark ? 0.36 : 0.40, 0, bottomStart, W, H - bottomStart);
+  fillEasedVignette(ctx, 0, 0, leftWidth, 0, vigRgb, isDark ? 0.42 : 0.46, 0, 0, leftWidth, H);
+  fillEasedVignette(ctx, 0, H, 0, bottomStart, vigRgb, isDark ? 0.36 : 0.40, 0, bottomStart, W, H - bottomStart);
   const rightWidth = Math.min(22, W * 0.08);
-  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, mask, isDark ? 0.20 : 0.22, W - rightWidth, 0, rightWidth, H);
-  ctx.restore();
+  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, vigRgb, isDark ? 0.20 : 0.22, W - rightWidth, 0, rightWidth, H);
 }
 
 function computeSlatWave(cx, cy, rectW, rectH) {
@@ -1780,12 +1774,14 @@ const SLAT_GRID = {
     glint: [166, 166, 178],
     alpha: 0.068,
     guide: "rgba(255, 255, 255, 0.085)",
+    vignette: "20, 20, 23",
   },
   light: {
     rgb: [98, 98, 112],
     glint: [68, 68, 82],
     alpha: 0.062,
     guide: "rgba(68, 68, 86, 0.09)",
+    vignette: "234, 234, 240",
   },
 };
 
@@ -1931,7 +1927,7 @@ function drawNetSlatsChartCanvas() {
       const rightTickFade = 0.66 + 0.34 * sgSmoothstep(rect.width - 2, rect.width - 44, cx);
       const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
       const xBottomFade = isUpHalf
-        ? 0.30 + 0.70 * sgSmoothstep(upBaseLineY + 18, upBaseLineY - 2, cy)
+        ? 0.30 + 0.70 * sgSmoothstep(upBaseLineY + 6, upBaseLineY - 2, cy)
         : 0.28 + 0.72 * sgSmoothstep(rect.height - 2, downBaseLineY - 2, cy);
 
       if (isLit) {
@@ -3752,7 +3748,7 @@ function drawDetailNetSlatsCanvas() {
       const rightTickFade = 0.66 + 0.34 * sgSmoothstep(W - 2, W - 44, cx);
       const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
       const xBottomFade = isUpHalf
-        ? 0.30 + 0.70 * sgSmoothstep(upBaseLineY + 18, upBaseLineY - 2, cy)
+        ? 0.30 + 0.70 * sgSmoothstep(upBaseLineY + 6, upBaseLineY - 2, cy)
         : 0.28 + 0.72 * sgSmoothstep(H - 2, downBaseLineY - 2, cy);
 
       if (isLit) {

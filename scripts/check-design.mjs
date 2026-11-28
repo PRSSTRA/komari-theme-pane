@@ -93,8 +93,8 @@ const vignetteCalls = [...dashboardJs.matchAll(/fillEasedVignette\(([^)]+)\)/g)]
 for (const args of vignetteCalls) {
   const parts = args.split(',').map((s) => s.trim());
   assert(
-    parts[5] === 'mask',
-    `src/dashboard.js fillEasedVignette(${args}) must use transparent destination-out mask instead of painting solid RGB (${parts[5]}).`
+    parts[5] === 'vigRgb',
+    `src/dashboard.js fillEasedVignette(${args}) must use SLAT_GRID vignette token vigRgb instead of hardcoded RGB (${parts[5]}).`
   );
 }
 

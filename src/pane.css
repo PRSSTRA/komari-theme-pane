@@ -153,10 +153,16 @@ html[data-theme-switching="true"] *::after {
   white-space: nowrap;
 }
 
-/* Detail chart panels and readout shells sit on their parent glass without a second blur or lift. */
-:is(#detail-chart-card, #detail-net-cell, .sg-spec-shell, .sg-table-shell) {
+/* Static in-flow panels and cards sit on uniform page ground: disabling backdrop-filter here prevents
+   browser blur(26px) viewport edge-bleed darkening when cards scroll past the top or bottom edge.
+   Floating .bg-popover surfaces and .glass-control elements keep their native blur. */
+:is(.glass-panel, .bg-card) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+/* Detail chart panels and readout shells sit on their parent glass without a second lift. */
+:is(#detail-chart-card, #detail-net-cell, .sg-spec-shell, .sg-table-shell) {
   box-shadow:
     inset 0 1px 0 var(--glass-rim),
     inset 0 0 0 1px var(--glass-inner),
