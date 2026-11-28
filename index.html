@@ -6,6 +6,22 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content="A simple server monitor tool." />
     <title>Komari Monitor</title>
+    <style>
+      html { background-color: oklch(0.925 0.008 286); }
+      html.dark { background-color: oklch(0.16 0.007 286); }
+    </style>
+    <script>
+      try {
+        var p = JSON.parse(localStorage.getItem('komari-pane-preferences') || '{}');
+        var m = p && typeof p.appearance === 'string' ? p.appearance : 'dark';
+        var dark = m === 'system'
+          ? !(window.matchMedia && !window.matchMedia('(prefers-color-scheme: dark)').matches)
+          : m !== 'light';
+        if (dark) document.documentElement.classList.add('dark');
+      } catch {
+        document.documentElement.classList.add('dark');
+      }
+    </script>
   </head>
   <body>
     <div id="app"></div>

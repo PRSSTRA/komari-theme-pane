@@ -3,6 +3,14 @@ import morphdom from 'morphdom';
 import { bindTooltips, positionMenu } from './floating.js';
 import { loadDashboard, normalizeNodes, watchTelemetry, login, saveThemeSettings, readFeaturedNodes } from './komari.js';
 import { loadNodeHistory } from './history.js';
+import {
+  createGlobalLoader,
+  SWEEP_EFFECTS,
+  EFFECT_META,
+  normalizeEffect,
+  mountLoadingEffectPreviews,
+} from './loading-state.js';
+import { SLAT_GRID, sgSmoothstep, drawSlatRoundRect, fillEasedVignette, computeSlatWave } from './slats.js';
 
 const preferencesKey = 'komari-pane-preferences';
 const preferences = readPreferences();
@@ -11,7 +19,7 @@ function readPreferences() {
   try { return JSON.parse(localStorage.getItem(preferencesKey)) ?? {}; } catch { return {}; }
 }
 
-const defaultSiteSettings = { hero_title: 'Komari Pane', featured_nodes: [], site_notice: '' };
+const defaultSiteSettings = { hero_title: 'Komari Pane', featured_nodes: [], site_notice: '', loading_effect: 'drive' };
 const defaultPreferences = {
   card_density: "comfortable",
   show_summary_bar: true,
@@ -121,8 +129,15 @@ const state = {
   nodes: [],
   connection: 'connecting',
   loading: true,
+  loadingStage: 'connecting',
   privateSite: false,
 };
+
+const globalLoader = createGlobalLoader(document.getElementById('global-loader'), {
+  effect: normalizeEffect(state.settings.loading_effect),
+});
+window.__komariLoader = globalLoader;
+let loaderPreviewController = null;
 
 const I18N = {
   "zh-CN": {
@@ -1595,6 +1610,7 @@ function renderEventFeed() {
 
   const listEl = document.getElementById("event-feed-list");
   if (!listEl) return;
+
   listEl.innerHTML = visibleItems.length ? visibleItems.map((ev) => {
     const evNode = state.nodes.find((x) => x.uuid === ev.nodeUuid);
     const evRegion = ev.region || (evNode ? evNode.region : "");
@@ -1661,40 +1677,6 @@ const netTelemetry = {
 
 let netUnifiedMeta = null;
 
-function sgSmoothstep(e0, e1, x) {
-  if (e0 === e1) return x < e0 ? 0 : 1;
-  const u = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-  return u * u * (3 - 2 * u);
-}
-
-function drawSlatRoundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
-
-// Multi-stop smoothstep-eased vignette band (zero Mach-band seam)
-function fillEasedVignette(ctx, x0, y0, x1, y1, rgbStr, maxAlpha, rx, ry, rw, rh) {
-  if (maxAlpha <= 0 || rw <= 0 || rh <= 0) return;
-  const grad = ctx.createLinearGradient(x0, y0, x1, y1);
-  grad.addColorStop(0.0, `rgba(${rgbStr}, ${maxAlpha.toFixed(3)})`);
-  grad.addColorStop(0.22, `rgba(${rgbStr}, ${(maxAlpha * 0.78).toFixed(3)})`);
-  grad.addColorStop(0.48, `rgba(${rgbStr}, ${(maxAlpha * 0.44).toFixed(3)})`);
-  grad.addColorStop(0.72, `rgba(${rgbStr}, ${(maxAlpha * 0.16).toFixed(3)})`);
-  grad.addColorStop(0.88, `rgba(${rgbStr}, ${(maxAlpha * 0.035).toFixed(3)})`);
-  grad.addColorStop(1.0, `rgba(${rgbStr}, 0)`);
-  ctx.fillStyle = grad;
-  ctx.fillRect(rx, ry, rw, rh);
-}
-
 // Smooth optical edge vignettes strictly outside the lit bar bands (Zinc-calibrated, zero hue shift).
 function fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBarTopY, downBaseLineY, isDark) {
   const vigRgb = SLAT_GRID[isDark ? "dark" : "light"].vignette;
@@ -1728,62 +1710,6 @@ function fadeDetailSlats(ctx, W, H, topEnd, bottomStart, isDark, midBand = null)
   const rightWidth = Math.min(22, W * 0.08);
   fillEasedVignette(ctx, W, 0, W - rightWidth, 0, vigRgb, isDark ? 0.20 : 0.22, W - rightWidth, 0, rightWidth, H);
 }
-
-function computeSlatWave(cx, cy, rectW, rectH) {
-  const direction = (271 * Math.PI) / 180;
-  const scale = 2.5;
-  const contrast = 0.7;
-  const glintStrength = 0.8;
-  const TURN = [0, 0.34, -0.42, 0.78];
-  const LENGTH = [1.8, 1.15, 0.76, 0.48];
-  const HEIGHT = [1.0, 0.58, 0.34, 0.18];
-  const SHIFT = [0.6, 2.1, 4.3, 1.4];
-
-  const v = Math.max(0, Math.min(1, cy / rectH));
-  const horizon = 8.0;
-  const depth = (1.0 + horizon) / (v + horizon);
-  const wx = (((cx - rectW * 0.5) / rectH) * depth) / scale;
-  const wy = ((depth - 1.0) * horizon * 2.2) / scale;
-
-  const meander =
-    0.55 * Math.sin((wx * 0.23 + wy * 0.41) * 0.9) +
-    0.3 * Math.sin((wx * -0.37 + wy * 0.19) * 1.4);
-
-  let waveHeight = 0;
-  let total = 0;
-  for (let i = 0; i < 4; i++) {
-    const angle = direction + TURN[i];
-    const k = (Math.PI * 2) / LENGTH[i];
-    const theta = k * (wx * Math.cos(angle) + wy * Math.sin(angle)) + SHIFT[i] + meander * (0.6 + 0.3 * i);
-    waveHeight += HEIGHT[i] * Math.cos(theta);
-    total += HEIGHT[i];
-  }
-
-  const level = Math.max(0, Math.min(1, 0.5 + (0.5 * waveHeight) / (total * 0.85)));
-  const crest = sgSmoothstep(0.6, 1.0, level);
-  const glint = crest * crest * glintStrength;
-  const light = Math.max(0.35, Math.min(1, Math.pow(level, contrast) + glint * 0.8));
-  const tint = Math.max(0, Math.min(1, glint * 1.4));
-  return { light, tint };
-}
-
-// Unified Zinc-calibrated neutral ink for all micro-slat charts (network, load, and ping).
-const SLAT_GRID = {
-  dark: {
-    rgb: [134, 134, 144],
-    glint: [166, 166, 178],
-    alpha: 0.068,
-    guide: "rgba(255, 255, 255, 0.085)",
-    vignette: "20, 20, 23",
-  },
-  light: {
-    rgb: [98, 98, 112],
-    glint: [68, 68, 82],
-    alpha: 0.062,
-    guide: "rgba(68, 68, 86, 0.09)",
-    vignette: "234, 234, 240",
-  },
-};
 
 function drawNetSlatsChartCanvas() {
   const canvas = document.getElementById("net-slats-canvas");
@@ -2361,6 +2287,7 @@ async function setDrawerOpen(open) {
       drawer.setAttribute("data-open", "false");
       drawer.showModal();
       requestAnimationFrame(() => {
+        loaderPreviewController?.redrawAll();
         requestAnimationFrame(() => {
           if (state.drawerOpen && drawer.open) {
             drawer.setAttribute("data-open", "true");
@@ -2369,6 +2296,7 @@ async function setDrawerOpen(open) {
       });
     } else {
       drawer.setAttribute("data-open", "true");
+      loaderPreviewController?.redrawAll();
     }
     return;
   }
@@ -2465,6 +2393,9 @@ function renderHeader() {
   const stage = document.getElementById("sg-stage");
   stage.setAttribute("data-theme", state.theme);
   stage.setAttribute("data-glass", state.settings.reduce_transparency ? "opaque" : "translucent");
+  if (globalLoader.isVisible()) {
+    globalLoader.setLabel(loaderStageLabel(state.loadingStage));
+  }
 
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     el.textContent = t(el.getAttribute("data-i18n"));
@@ -2649,12 +2580,45 @@ function renderHeader() {
           <svg class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
           <span>${isZh ? "外观与性能" : "Appearance & Performance"}</span>
         </div>
+        <div id="drawer-loading-effects-field" class="hidden space-y-1.5 pb-1">
+          <div id="drawer-loading-effects-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "加载动画" : "Loading Animation"}</div>
+          <div id="drawer-loading-effects" role="radiogroup" aria-labelledby="drawer-loading-effects-label" class="space-y-1.5">
+            ${SWEEP_EFFECTS.map((effectId) => {
+              const meta = EFFECT_META[effectId];
+              const ariaName = isZh ? meta.zh : meta.en;
+              return `
+                <button type="button" role="radio" data-loading-effect="${effectId}" aria-checked="false" aria-label="${ariaName}" class="sg-loader-option">
+                  <canvas class="sg-loader-option-canvas" aria-hidden="true"></canvas>
+                  <span class="sg-loader-option-check" aria-hidden="true">
+                    <svg class="h-2.5 w-2.5" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 6.2 2.3 2.3 4.7-5"/></svg>
+                  </span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </div>
         <div class="flex items-center justify-between gap-3">
           <span class="text-xs" style="color: var(--muted-foreground);">${isZh ? "低透明高性能模式" : "Reduce Transparency"}</span>
           ${swHtml("reduce_transparency")}
         </div>
       </div>
     `;
+
+    loaderPreviewController?.destroy();
+    const effectListEl = document.getElementById("drawer-loading-effects");
+    if (effectListEl) {
+      loaderPreviewController = mountLoadingEffectPreviews(effectListEl);
+      effectListEl.querySelectorAll("[data-loading-effect]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (!state.loggedIn) return;
+          const nextEffect = normalizeEffect(btn.getAttribute("data-loading-effect"));
+          state.settings.loading_effect = nextEffect;
+          globalLoader.setEffect(nextEffect);
+          void saveSiteSettings({ loading_effect: nextEffect });
+          renderHeader();
+        });
+      });
+    }
 
     swContainer.querySelectorAll("[data-sw]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2689,6 +2653,20 @@ function renderHeader() {
     const active = btn.getAttribute("data-overlap") === state.mapOverlapMode;
     btn.setAttribute("data-active", String(active));
     btn.setAttribute("aria-pressed", String(active));
+  });
+  const loadingEffectsField = document.getElementById("drawer-loading-effects-field");
+  if (loadingEffectsField) {
+    const wasHidden = loadingEffectsField.classList.contains("hidden");
+    loadingEffectsField.classList.toggle("hidden", !state.loggedIn);
+    if (wasHidden && state.loggedIn) {
+      requestAnimationFrame(() => loaderPreviewController?.redrawAll());
+    }
+  }
+  const activeLoadingEffect = normalizeEffect(state.settings.loading_effect);
+  swContainer.querySelectorAll("[data-loading-effect]").forEach((btn) => {
+    const active = btn.getAttribute("data-loading-effect") === activeLoadingEffect;
+    btn.setAttribute("data-active", String(active));
+    btn.setAttribute("aria-checked", String(active));
   });
   const mapSubOpts = document.getElementById("drawer-map-subopts");
   if (mapSubOpts) {
@@ -3055,6 +3033,10 @@ function pingSeries(series) {
 
 function ensureDetailHistory(node) {
   const { detailHours: hours } = state;
+  if (import.meta.env.DEV && node.uuid === 'preview-node-1') {
+    detailHistory = { uuid: node.uuid, hours, load: undefined, ping: undefined, controller: new AbortController() };
+    return;
+  }
   if (detailHistory?.uuid === node.uuid && detailHistory.hours === hours) return;
   detailHistory?.controller.abort();
   const request = { uuid: node.uuid, hours, controller: new AbortController() };
@@ -3075,6 +3057,42 @@ function historyStatus(tab) {
   if (data === false) return bilingual('读取记录失败', 'Could not load records');
   if (tab === 'load' && data.empty) return bilingual('暂无历史记录', 'No history records');
   return '';
+}
+
+function renderDetailHistoryStatus() {
+  const el = document.getElementById('detail-history-status');
+  if (el) {
+    const tab = state.detailTab;
+    const isLoading = detailHistory?.[tab] === undefined;
+    if (isLoading) {
+      const label = tab === 'load'
+        ? bilingual('正在读取负载历史…', 'Loading load history…')
+        : bilingual('正在读取 Ping 延迟…', 'Loading ping records…');
+      el.innerHTML = `<span class="sg-detail-loading-whisper"><span class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
+    } else {
+      el.textContent = historyStatus(tab);
+    }
+  }
+
+  const isLoadPending = detailHistory?.load === undefined;
+  const netUpEl = document.getElementById('dnet-up-status');
+  if (netUpEl) {
+    if (isLoadPending) {
+      const label = bilingual('正在读取上行流量…', 'Loading upload…');
+      netUpEl.innerHTML = `<span class="sg-detail-loading-whisper"><span class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
+    } else {
+      netUpEl.textContent = '';
+    }
+  }
+  const netDownEl = document.getElementById('dnet-down-status');
+  if (netDownEl) {
+    if (isLoadPending) {
+      const label = bilingual('正在读取下行流量…', 'Loading download…');
+      netDownEl.innerHTML = `<span class="sg-detail-loading-whisper"><span class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
+    } else {
+      netDownEl.textContent = '';
+    }
+  }
 }
 
 function bucketForColumn(buckets, column) {
@@ -3143,12 +3161,51 @@ function drawDetailSlatsChartCanvas() {
   let gridBottomY = originY + plotRowEnd * pitchY + slatH;
 
   const history = detailHistory?.[state.detailTab];
+  const isHistoryLoading = history === undefined;
   if (!history || (!isLoad && !history.series.length)) {
     detailChartMeta = null;
     for (const id of ['detail-xticks', 'detail-yticks']) {
       const el = document.getElementById(id);
       el.replaceChildren();
       delete el.dataset.sig;
+    }
+    if (isHistoryLoading) {
+      // Calm dormant Micro Slats backdrop + dashed guides under the restrained centered loading whisper.
+      const isDark = state.theme === "dark";
+      const { rgb: dormantBaseRgb, alpha: dormantAlpha, guide: guideColor } = SLAT_GRID[state.theme];
+      const midGapRows = 3;
+      const trackRows = Math.max(5, Math.floor((plotRows - midGapRows) / 2));
+      const cpuStart = plotRowStart;
+      const cpuEnd = cpuStart + trackRows - 1;
+      const ramStart = cpuEnd + midGapRows + 1;
+      const ramEnd = Math.min(plotRowEnd, ramStart + trackRows - 1);
+
+      ctx.fillStyle = `rgba(${dormantBaseRgb[0]}, ${dormantBaseRgb[1]}, ${dormantBaseRgb[2]}, ${dormantAlpha.toFixed(4)})`;
+      for (let c = 0; c < cols; c++) {
+        for (let r = 0; r < rows; r++) {
+          const x = originX + c * pitchX;
+          const y = originY + r * pitchY;
+          drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
+          ctx.fill();
+        }
+      }
+
+      fadeDetailSlats(ctx, W, H, gridTopY, originY + plotRowEnd * pitchY + slatH, isDark);
+      ctx.save();
+      ctx.strokeStyle = guideColor;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 3]);
+      const guides = isLoad
+        ? [originY + cpuStart * pitchY, originY + cpuEnd * pitchY + slatH, originY + ramStart * pitchY, originY + ramEnd * pitchY + slatH]
+        : [originY + plotRowStart * pitchY, originY + plotRowEnd * pitchY + slatH];
+      guides.forEach((gy) => {
+        const yLine = Math.round(gy) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(0, yLine);
+        ctx.lineTo(W, yLine);
+        ctx.stroke();
+      });
+      ctx.restore();
     }
     return;
   }
@@ -3818,6 +3875,14 @@ function drawDetailNetSlatsCanvas() {
   setPos("dnet-down-ymax-row", safeDownMaxTop);
   setPos("dnet-down-ymid-row", safeDownMidTop);
   setPos("dnet-down-x-row", Math.round(downBaseLineY + 7));
+  const setBand = (id, topPx, bottomPx) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.top = `${Math.round(topPx)}px`;
+    el.style.height = `${Math.max(20, Math.round(bottomPx - topPx))}px`;
+  };
+  setBand("dnet-up-status", upBarTopY, upBaseLineY);
+  setBand("dnet-down-status", downBarTopY, downBaseLineY);
 
   const setTxt = (id, txt) => {
     const el = document.getElementById(id);
@@ -4096,7 +4161,7 @@ function renderDetailModal() {
         <div id="detail-legend-slot">${legendHtml}</div>
       </div>
       <div id="detail-plot-area" class="pointer-events-none relative z-10 h-[212px] w-full" style="min-height:${Math.max(212, 42 * (pingCount ?? 0) + 36)}px">
-        <span id="detail-history-status" class="absolute inset-0 grid place-items-center text-xs empty:hidden" role="status" style="color: var(--muted-foreground);">${historyStatus(state.detailTab)}</span>
+        <span id="detail-history-status" class="pointer-events-none absolute inset-0 z-10 grid place-items-center text-xs empty:hidden" role="status" style="color: var(--muted-foreground);"></span>
         <div id="detail-yticks" class="absolute inset-0"></div>
         <div id="detail-xticks" class="absolute inset-0"></div>
         <div id="detail-slats-tip" class="bg-popover pointer-events-none absolute z-20 hidden max-w-[calc(100%-16px)] flex-wrap items-center gap-y-0.5 rounded-sm px-2 py-1 mono-num text-[10px]"></div>
@@ -4107,6 +4172,8 @@ function renderDetailModal() {
       <!-- Left Card: Node Network & Traffic Micro Slats Chart (1:1 synced with homepage Network & Traffic depth) -->
       <div id="detail-net-cell" class="glass-panel relative flex min-h-[320px] flex-col overflow-hidden rounded-lg">
         <canvas id="detail-net-canvas" class="absolute inset-0 block h-full w-full cursor-crosshair" aria-hidden="true"></canvas>
+        <span id="dnet-up-status" class="pointer-events-none absolute inset-x-0 z-10 grid place-items-center text-xs empty:hidden" role="status" style="color: var(--muted-foreground);"></span>
+        <span id="dnet-down-status" class="pointer-events-none absolute inset-x-0 z-10 grid place-items-center text-xs empty:hidden" role="status" style="color: var(--muted-foreground);"></span>
 
         <div id="dnet-top-header" class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
           <div class="sg-detail-header flex-wrap">
@@ -4355,9 +4422,11 @@ function renderDetailModal() {
       detailTip.classList.add("hidden");
       detailTip.classList.remove("inline-flex");
     }
-    document.getElementById("detail-history-status").textContent = historyStatus(state.detailTab);
+    renderDetailHistoryStatus();
     drawDetailSlatsChartCanvas();
   };
+
+  renderDetailHistoryStatus();
 
   document.getElementById("btn-close-detail").addEventListener("click", () => {
     closeDetailModal();
@@ -4772,6 +4841,8 @@ function measureHeroLayout(el, text) {
   const fontSizePx = parseFloat(style.fontSize) || 48;
   const spacePx = fontSizePx * 0.42;
   const marginHalfPx = fontSizePx * 0.055;
+  const elRectW = el.getBoundingClientRect().width;
+  const scaleX = el.offsetWidth > 0 && elRectW > 0 ? elRectW / el.offsetWidth : 1;
 
   const probe = document.createElement("span");
   probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;white-space:pre;line-height:1;";
@@ -4782,7 +4853,7 @@ function measureHeroLayout(el, text) {
     if (ch === " ") return spacePx;
     if (cache.has(ch)) return cache.get(ch);
     probe.textContent = ch;
-    const w = probe.getBoundingClientRect().width;
+    const w = probe.getBoundingClientRect().width / scaleX;
     cache.set(ch, w);
     return w;
   };
@@ -4813,7 +4884,7 @@ function measureHeroLayout(el, text) {
 // 3. Shared discrete SVG blur steps (like official React Bits Shuffle) detach `filter` as soon as velocity
 //    settles (u >= 0.50, while still in motion), eliminating offscreen filter surface snapping on late chars.
 // 4. Exact C^4 `quintOut` curve reaches <0.15px by u=0.75 and exact 0.000px at u=1 without expoOut's 350ms droop.
-function runHeroShuffleTransition(fromText, toText, runId, holdBeforeMorphMs = 0) {
+function runHeroShuffleTransition(fromText, toText, runId, holdBeforeMorphMs = 0, { startLeadMs = 0 } = {}) {
   const el = document.getElementById("hero-wordmark");
   const defs = document.getElementById("sg-shuffle-defs");
   if (!el || runId !== heroWordmarkCtrl.runId) return;
@@ -4902,15 +4973,16 @@ function runHeroShuffleTransition(fromText, toText, runId, holdBeforeMorphMs = 0
   });
 
   const stageRect = el.getBoundingClientRect();
+  const scaleX = el.offsetWidth > 0 && stageRect.width > 0 ? stageRect.width / el.offsetWidth : 1;
   const stageMidX = stageRect.left + stageRect.width * 0.5;
-  const cellH = stageRect.height || (parseFloat(getComputedStyle(el).fontSize) || 48) * 1.08;
+  const cellH = el.offsetHeight || (parseFloat(getComputedStyle(el).fontSize) || 48) * 1.08;
   // Exact integer pixel stride guarantees 0.000px subpixel drift and keeps upper descenders clear of top clip
   const slotStepPx = Math.max(1, Math.ceil(cellH * 1.18));
 
   toCells.forEach((entry) => {
     const r = entry.cell.getBoundingClientRect();
-    entry.centerX = r.left + r.width * 0.5 - stageMidX;
-    entry.w = r.width;
+    entry.centerX = (r.left + r.width * 0.5 - stageMidX) / scaleX;
+    entry.w = r.width / scaleX;
   });
 
   const m = fromG.length;
@@ -5156,19 +5228,19 @@ function runHeroShuffleTransition(fromText, toText, runId, holdBeforeMorphMs = 0
       beginRoll(0);
     }, holdBeforeMorphMs);
   } else {
-    beginRoll(90);
+    beginRoll(startLeadMs);
   }
 }
 
-function initHeroWordmarkShuffle() {
+function initHeroWordmarkShuffle({ startLeadMs = 0 } = {}) {
   const runId = clearHeroWordmarkTimers();
   const targetTitle = getConfiguredHeroTitle();
   const offlineCount = state.nodes.filter((n) => !n.online).length;
 
   if (offlineCount > 0) {
-    runHeroShuffleTransition(getOfflineAlertText(offlineCount), targetTitle, runId, 2000);
+    runHeroShuffleTransition(getOfflineAlertText(offlineCount), targetTitle, runId, 2000, { startLeadMs: 0 });
   } else {
-    runHeroShuffleTransition(null, targetTitle, runId, 0);
+    runHeroShuffleTransition(null, targetTitle, runId, 0, { startLeadMs });
   }
 }
 
@@ -5287,10 +5359,18 @@ let stopTelemetry;
 let dashboardVersion = 0;
 let receivedSnapshot = false;
 
+function loaderStageLabel(stage) {
+  if (stage === 'telemetry') {
+    return bilingual('正在同步实时遥测', 'Syncing live telemetry');
+  }
+  return bilingual('正在连接 Komari', 'Connecting to Komari');
+}
+
 async function refreshDashboard() {
   const version = ++dashboardVersion;
   stopTelemetry?.();
   state.loading = true;
+  state.loadingStage = 'connecting';
   state.connection = 'connecting';
   state.nodes = [];
   receivedSnapshot = false;
@@ -5299,6 +5379,7 @@ async function refreshDashboard() {
   netTelemetry.timestamps.length = netTelemetry.upHistory.length = netTelemetry.downHistory.length = 0;
   closeDetailModal();
   renderAll();
+  globalLoader.show({ label: loaderStageLabel('connecting'), resetTimer: true });
   let dashboard;
   try {
     dashboard = await loadDashboard();
@@ -5306,6 +5387,8 @@ async function refreshDashboard() {
     if (version !== dashboardVersion) return;
     state.loading = false;
     state.connection = 'disconnected';
+    renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
+    void globalLoader.hide();
     renderAll();
     throw error;
   }
@@ -5319,10 +5402,18 @@ async function refreshDashboard() {
     hero_title: typeof settings.hero_title === 'string' ? settings.hero_title : defaultSiteSettings.hero_title,
     featured_nodes: readFeaturedNodes(settings.featured_nodes),
     site_notice: typeof settings.site_notice === 'string' ? settings.site_notice : defaultSiteSettings.site_notice,
+    loading_effect: normalizeEffect(settings.loading_effect ?? defaultSiteSettings.loading_effect),
   };
+  globalLoader.setEffect(state.settings.loading_effect);
   heroTitleInput.value = state.settings.hero_title;
   renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
   state.loading = !state.privateSite;
+  if (state.privateSite) {
+    void globalLoader.hide();
+  } else {
+    state.loadingStage = 'telemetry';
+    globalLoader.setLabel(loaderStageLabel('telemetry'));
+  }
   renderAll();
   if (state.privateSite) return;
 
@@ -5331,6 +5422,7 @@ async function refreshDashboard() {
     state.nodes = normalizeNodes(nodes, snapshot, { loggedIn });
     state.connection = 'live';
     state.loading = false;
+    const isFirstSnapshot = !receivedSnapshot;
     const at = Date.now();
     const network = state.nodes.reduce((n, node) => {
       if (node.online) { n.up += node.netOut; n.down += node.netIn; }
@@ -5349,14 +5441,23 @@ async function refreshDashboard() {
     renderGroups();
     renderNodes();
     renderMapMarkers();
-    if (!receivedSnapshot) {
+    if (isFirstSnapshot) {
       receivedSnapshot = true;
       if (loggedIn && state.drawerOpen) renderPinnedNodesDrawer();
-      initHeroWordmarkShuffle();
+      void globalLoader.hide({
+        onExitStart: () => {
+          if (version === dashboardVersion) initHeroWordmarkShuffle({ startLeadMs: 60 });
+        },
+      });
+    } else {
+      void globalLoader.hide();
     }
   }, status => {
     state.connection = status;
-    if (status !== 'connecting') state.loading = false;
+    if (status !== 'connecting') {
+      state.loading = false;
+      void globalLoader.hide();
+    }
     renderEventFeed();
     if (!state.nodes.length) renderNodes();
   });
@@ -5367,4 +5468,114 @@ initWorldMapInteractions();
 updateUtc8Clock();
 setInterval(() => { if (!document.hidden) updateUtc8Clock(); }, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) updateUtc8Clock(); });
-void refreshDashboard().catch(() => {});
+
+if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('loader')) {
+  renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
+  renderAll();
+  import('./loader-preview.js').then(({ mountLoaderPreview }) => {
+    mountLoaderPreview({
+      globalLoader,
+      getState: () => state,
+      onAppearanceChange: (mode) => applyAppearanceChange(mode),
+      onGlassChange: () => {
+        state.settings.reduce_transparency = !state.settings.reduce_transparency;
+        renderHeader();
+      },
+      onLangChange: () => {
+        state.lang = state.lang === 'zh-CN' ? 'en' : 'zh-CN';
+        renderAll();
+      },
+      onToggleLoggedIn: () => {
+        state.loggedIn = !state.loggedIn;
+        renderHeader();
+      },
+      onEffectChange: (effect) => {
+        state.settings.loading_effect = effect;
+        globalLoader.setEffect(effect);
+        renderHeader();
+      },
+      onTriggerWordmarkShuffle: (opts) => initHeroWordmarkShuffle(opts),
+      onSetEmbeddedActive: (active) => {
+        state.connection = active ? 'connecting' : 'live';
+        state.loading = active;
+        if (active) state.nodes = [];
+        renderSummary();
+        renderEventFeed();
+        renderNodes();
+        drawWorldMapCanvas();
+      },
+      onOpenDetailLoadingPreview: () => {
+        if (!state.nodes.length) {
+          state.nodes = [{
+            uuid: 'preview-node-1',
+            name: 'Tokyo Edge · Preview',
+            region: 'JP',
+            flag: '🇯🇵',
+            group: 'Asia',
+            city: '东京',
+            lng: 139.69,
+            lat: 35.69,
+            os: 'Debian 12',
+            kernel: '6.1.0-amd64',
+            virt: 'KVM',
+            arch: 'x86_64',
+            cpu_name: 'AMD EPYC 7763',
+            cores: 4,
+            physicalCores: 4,
+            gpuName: '',
+            public_remark: '',
+            online: true,
+            hasTelemetry: true,
+            updatedAt: new Date().toISOString(),
+            weight: 1,
+            tags: ['Preview', 'Solid Glass'],
+            price: '',
+            billingAmount: '',
+            billingCycleDays: 0,
+            autoRenewal: false,
+            expiredDate: '',
+            expireDays: null,
+            uptimeSec: 1_240_000,
+            cpu: 24.6,
+            ramUsed: 3.8,
+            ramTotal: 8,
+            diskUsed: 18.4,
+            diskTotal: 80,
+            swapUsed: 0,
+            swapTotal: 2,
+            swapUsedGB: 0,
+            swapTotalGB: 2,
+            netIn: 18.4,
+            netOut: 42.7,
+            trafficUsedTB: 0.42,
+            trafficLimitTB: 2,
+            totalUpGB: 431,
+            totalDownGB: 367,
+            load: 0.42,
+            load5: 0.38,
+            load15: 0.35,
+            temp: 0,
+            proc: 128,
+            tcp: 64,
+            udp: 12,
+          }];
+        }
+        state.selectedNodeId = state.nodes[0].uuid;
+        detailHistory = {
+          uuid: state.nodes[0].uuid,
+          hours: state.detailHours,
+          load: undefined,
+          ping: undefined,
+          controller: new AbortController(),
+        };
+        renderDetailModal();
+      },
+      getStageLabel: (stage) => {
+        state.loadingStage = stage;
+        return loaderStageLabel(stage);
+      },
+    });
+  });
+} else {
+  void refreshDashboard().catch(() => {});
+}
