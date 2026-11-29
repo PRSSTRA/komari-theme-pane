@@ -123,6 +123,7 @@ const state = {
   detailTab: "load",
   detailHours: 6,
   detailPingFocus: -1,
+  detailPingExpanded: false,
   loggedIn: false,
   pinnedSearch: "",
   settings: { ...defaultSiteSettings, ...defaultPreferences, ...pickDisplayPreferences(preferences.settings) },
@@ -1678,23 +1679,41 @@ const netTelemetry = {
 let netUnifiedMeta = null;
 
 // Smooth optical edge vignettes strictly outside the lit bar bands (Zinc-calibrated, zero hue shift).
-function fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBarTopY, downBaseLineY, isDark) {
+function fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBarTopY, downBaseLineY, isDark, reveal = 1, loadingTopEnd = null, loadingBottomStart = null) {
   const vigRgb = SLAT_GRID[isDark ? "dark" : "light"].vignette;
   const verticalAlpha = isDark ? 0.38 : 0.42;
-  const topEnd = Math.min(H, Math.max(54, upBarTopY + 6));
+  const targetTopEnd = Math.min(H, Math.max(54, upBarTopY + 6));
+  const topEnd = loadingTopEnd != null ? loadingTopEnd + (targetTopEnd - loadingTopEnd) * reveal : targetTopEnd;
   fillEasedVignette(ctx, 0, 0, 0, topEnd, vigRgb, verticalAlpha, 0, 0, W, topEnd);
 
-  const midStart = upBaseLineY + 2;
-  const midEnd = Math.min(H, Math.max(downHeaderY + 26, downBarTopY + 4));
-  fillEasedVignette(ctx, 0, midStart, 0, midEnd, vigRgb, verticalAlpha, 0, midStart, W, Math.max(0, midEnd - midStart));
+  if (reveal > 0.005) {
+    const midStart = upBaseLineY + 2;
+    const midEnd = Math.min(H, Math.max(downHeaderY + 26, downBarTopY + 4));
+    fillEasedVignette(ctx, 0, midStart, 0, midEnd, vigRgb, verticalAlpha * reveal, 0, midStart, W, Math.max(0, midEnd - midStart));
+  }
 
-  const bottomStart = Math.min(H - 2, downBaseLineY + 2);
-  fillEasedVignette(ctx, 0, H, 0, bottomStart, vigRgb, verticalAlpha, 0, bottomStart, W, H - bottomStart);
+  const targetBottomStart = Math.min(H - 2, downBaseLineY + 2);
+  const bottomStart = loadingBottomStart != null ? loadingBottomStart + (targetBottomStart - loadingBottomStart) * reveal : targetBottomStart;
+  const bottomAlpha = loadingBottomStart != null
+    ? (isDark ? 0.36 + 0.02 * reveal : 0.40 + 0.02 * reveal)
+    : verticalAlpha;
+  fillEasedVignette(ctx, 0, H, 0, bottomStart, vigRgb, bottomAlpha, 0, bottomStart, W, H - bottomStart);
 
-  const rightWidth = Math.min(50, W * 0.22);
-  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, vigRgb, isDark ? 0.28 : 0.30, W - rightWidth, 0, rightWidth, H);
-  const leftWidth = Math.min(22, W * 0.09);
-  fillEasedVignette(ctx, 0, 0, leftWidth, 0, vigRgb, isDark ? 0.18 : 0.20, 0, 0, leftWidth, H);
+  const rightWidth = loadingTopEnd != null
+    ? Math.min(22, W * 0.08) + (Math.min(50, W * 0.22) - Math.min(22, W * 0.08)) * reveal
+    : Math.min(50, W * 0.22);
+  const rightAlpha = loadingTopEnd != null
+    ? (isDark ? 0.20 + 0.08 * reveal : 0.22 + 0.08 * reveal)
+    : (isDark ? 0.28 : 0.30);
+  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, vigRgb, rightAlpha, W - rightWidth, 0, rightWidth, H);
+
+  const leftWidth = loadingTopEnd != null
+    ? Math.min(54, W * 0.2) + (Math.min(22, W * 0.09) - Math.min(54, W * 0.2)) * reveal
+    : Math.min(22, W * 0.09);
+  const leftAlpha = loadingTopEnd != null
+    ? (isDark ? 0.42 - 0.24 * reveal : 0.46 - 0.26 * reveal)
+    : (isDark ? 0.18 : 0.20);
+  fillEasedVignette(ctx, 0, 0, leftWidth, 0, vigRgb, leftAlpha, 0, 0, leftWidth, H);
 }
 
 // Smooth optical edge vignettes over detail chart outer ticks + downward separator at gapRowY.
@@ -1702,7 +1721,10 @@ function fadeDetailSlats(ctx, W, H, topEnd, bottomStart, isDark, midBand = null)
   const vigRgb = SLAT_GRID[isDark ? "dark" : "light"].vignette;
   fillEasedVignette(ctx, 0, 0, 0, topEnd, vigRgb, isDark ? 0.38 : 0.42, 0, 0, W, topEnd);
   if (midBand && midBand.end > midBand.start) {
-    fillEasedVignette(ctx, 0, midBand.start, 0, midBand.end, vigRgb, isDark ? 0.38 : 0.40, 0, midBand.start, W, midBand.end - midBand.start);
+    const midScale = midBand.alphaScale ?? 1;
+    if (midScale > 0.005) {
+      fillEasedVignette(ctx, 0, midBand.start, 0, midBand.end, vigRgb, (isDark ? 0.38 : 0.40) * midScale, 0, midBand.start, W, midBand.end - midBand.start);
+    }
   }
   const leftWidth = Math.min(54, W * 0.2);
   fillEasedVignette(ctx, 0, 0, leftWidth, 0, vigRgb, isDark ? 0.42 : 0.46, 0, 0, leftWidth, H);
@@ -2998,13 +3020,138 @@ nodesContainer.addEventListener('keydown', event => {
   }
 });
 
+const DETAIL_PLOT_BASE_HEIGHT = 212;
+const DETAIL_PING_COLLAPSED_COUNT = 2;
+const DETAIL_PING_TRACK_ROWS = 9;
+const DETAIL_EXPAND_EASE = [0.22, 1, 0.36, 1];
+const DETAIL_STATE_EASE = [0.55, 0, 0.35, 1];
+const DETAIL_STATE_IN_DURATION = 420;
+const DETAIL_STATE_OUT_DURATION = 340;
+const DNET_CONTENT_IDS = [
+  "dnet-up-header",
+  "dnet-down-header",
+  "dnet-up-ymax-row",
+  "dnet-up-ymid-row",
+  "dnet-up-x-row",
+  "dnet-down-ymax-row",
+  "dnet-down-ymid-row",
+  "dnet-down-x-row",
+];
 let detailChartMeta = null;
 let detailChartHoverCol = -1;
 let detailCloseTimer = 0;
+let previewDetailTransitionTimer = 0;
+let activeDetailModalHandlers = null;
+let detailChartTransition = {
+  rafId: 0,
+  active: false,
+  pingExpandProgress: 0,
+  contentReveal: 1,
+  canvasMinHeight: 0,
+  anchorPlotBoxTop: null,
+  anchorPlotBoxH: null,
+  overrideHistory: null,
+  overrideTab: null,
+};
+let detailNetTransition = {
+  rafId: 0,
+  active: false,
+  contentReveal: 1,
+  overrideHistory: null,
+};
+
+function cancelDetailChartTransition() {
+  if (detailChartTransition.rafId) {
+    cancelAnimationFrame(detailChartTransition.rafId);
+    detailChartTransition.rafId = 0;
+  }
+  detailChartTransition.active = false;
+  detailChartTransition.pingExpandProgress = state.detailPingExpanded ? 1 : 0;
+  detailChartTransition.contentReveal = 1;
+  detailChartTransition.canvasMinHeight = 0;
+  detailChartTransition.anchorPlotBoxTop = null;
+  detailChartTransition.anchorPlotBoxH = null;
+  detailChartTransition.overrideHistory = null;
+  detailChartTransition.overrideTab = null;
+  const dialog = document.getElementById("detail-dialog");
+  if (dialog) dialog.style.height = "";
+  const legendSlot = document.getElementById("detail-legend-slot");
+  if (legendSlot) {
+    legendSlot.style.height = "";
+    if (legendSlot.firstElementChild) legendSlot.firstElementChild.style.opacity = "";
+  }
+  const statusEl = document.getElementById("detail-history-status");
+  if (statusEl) {
+    statusEl.style.opacity = "";
+    statusEl.style.transform = "";
+  }
+  const expandWrap = document.getElementById("detail-ping-expand-wrap");
+  if (expandWrap) {
+    expandWrap.style.opacity = "";
+    expandWrap.style.transform = "";
+  }
+  const expandSvg = document.querySelector("#btn-detail-ping-expand svg");
+  if (expandSvg) {
+    expandSvg.style.transition = "";
+    expandSvg.style.transform = "";
+  }
+}
+
+function cancelDetailNetTransition() {
+  if (detailNetTransition.rafId) {
+    cancelAnimationFrame(detailNetTransition.rafId);
+    detailNetTransition.rafId = 0;
+  }
+  detailNetTransition.active = false;
+  detailNetTransition.contentReveal = 1;
+  detailNetTransition.overrideHistory = null;
+  const netStatusEl = document.getElementById("dnet-status");
+  if (netStatusEl) {
+    netStatusEl.style.opacity = "";
+    netStatusEl.style.transform = "";
+  }
+  for (const id of DNET_CONTENT_IDS) {
+    const el = document.getElementById(id);
+    if (el) el.style.opacity = "";
+  }
+}
+
+function evalCubicBezier(p1x, p1y, p2x, p2y, x) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const cx = 3 * p1x;
+  const bx = 3 * (p2x - p1x) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * p1y;
+  const by = 3 * (p2y - p1y) - cy;
+  const ay = 1 - cy - by;
+  let t = x;
+  for (let i = 0; i < 6; i++) {
+    const fx = ((ax * t + bx) * t + cx) * t - x;
+    const dfx = (3 * ax * t + 2 * bx) * t + cx;
+    if (Math.abs(fx) < 1e-5 || Math.abs(dfx) < 1e-6) break;
+    t = Math.max(0, Math.min(1, t - fx / dfx));
+  }
+  return ((ay * t + by) * t + cy) * t;
+}
+
+function detailPlotHeight(tab, pingCount, expanded) {
+  if (tab !== "ping" || !expanded || state.detailPingFocus >= 0 || !pingCount || pingCount <= DETAIL_PING_COLLAPSED_COUNT) {
+    return DETAIL_PLOT_BASE_HEIGHT;
+  }
+  const totalRows = pingCount * DETAIL_PING_TRACK_ROWS + (pingCount - 1);
+  return Math.max(DETAIL_PLOT_BASE_HEIGHT, Math.ceil(totalRows * 7.3) + 74);
+}
 
 function closeDetailModal() {
   state.selectedNodeId = null;
-  detailHistory?.controller.abort();
+  state.detailPingFocus = -1;
+  state.detailPingExpanded = false;
+  activeDetailModalHandlers = null;
+  cancelDetailChartTransition();
+  cancelDetailNetTransition();
+  clearTimeout(previewDetailTransitionTimer);
+  detailHistory?.controller?.abort();
   detailHistory = undefined;
   detailChartHoverCol = -1;
   detailChartMeta = null;
@@ -3031,14 +3178,110 @@ function pingSeries(series) {
   });
 }
 
+function buildPreviewDetailHistory(hours) {
+  const endTime = Date.now();
+  const startTime = endTime - hours * 60 * 60 * 1000;
+  const makeBuckets = (cols) => {
+    const step = (endTime - startTime) / cols;
+    const starts = Array.from({ length: cols }, (_, i) => Math.round(startTime + i * step));
+    const ends = Array.from({ length: cols }, (_, i) => Math.round(startTime + (i + 1) * step));
+    return { count: cols, starts, ends, columns: null };
+  };
+  const load = {
+    empty: false,
+    startTime,
+    endTime,
+    sample(cols) {
+      const buckets = makeBuckets(cols);
+      const cpu = Array.from({ length: cols }, (_, i) =>
+        Number((22 + Math.sin(i * 0.28 + hours) * 9 + Math.cos(i * 0.11) * 4).toFixed(1))
+      );
+      const ram = Array.from({ length: cols }, (_, i) =>
+        Number((44 + Math.sin(i * 0.08 + hours * 0.5) * 3.2).toFixed(1))
+      );
+      const up = Array.from({ length: cols }, (_, i) =>
+        Number((0.45 + Math.abs(Math.sin(i * 0.31 + hours)) * 1.65).toFixed(2))
+      );
+      const down = Array.from({ length: cols }, (_, i) =>
+        Number((0.85 + Math.abs(Math.cos(i * 0.24 + hours)) * 2.4).toFixed(2))
+      );
+      return { buckets, usesCurrentRamCapacity: false, cpu, ram, up, down };
+    },
+  };
+  const pingDefs = [
+    { id: 1, name: '江苏镇江电信 · CN2 GIA 骨干测试节点', base: 42, amp: 8, avgLoss: 0 },
+    { id: 2, name: '上海联通 · CU9929 精品网', base: 56, amp: 11, avgLoss: 0 },
+    { id: 3, name: '广州移动 · CMI 国际出口专线', base: 68, amp: 14, avgLoss: 0.4 },
+    { id: 4, name: '北京教育网 · CERNET 华北节点', base: 74, amp: 12, avgLoss: 0 },
+    { id: 5, name: '香港 BGP · 亚太低延迟跨境回程测试节点', base: 31, amp: 6, avgLoss: 0 },
+  ];
+  const pingSeriesMeta = pingDefs.map((d) => ({
+    id: d.id,
+    name: d.name,
+    latest: { time: endTime, value: d.base, loss: 0 },
+    avgLoss: d.avgLoss,
+    maxLatency: d.base + d.amp + 18,
+  }));
+  const ping = {
+    startTime,
+    endTime,
+    series: pingSeriesMeta,
+    sample(cols) {
+      const buckets = makeBuckets(cols);
+      return {
+        series: pingDefs.map((d, idx) => {
+          const values = Array.from({ length: cols }, (_, i) =>
+            Math.round(d.base + Math.sin(i * 0.26 + idx * 1.3 + hours) * d.amp + (i % 19 === 0 ? 12 : 0))
+          );
+          const losses = Array.from({ length: cols }, (_, i) => (d.avgLoss > 0 && i === Math.floor(cols * 0.62) ? 12 : 0));
+          return { ...pingSeriesMeta[idx], buckets, values, losses };
+        }),
+      };
+    },
+  };
+  return { load, ping };
+}
+
+function notifyDetailHistorySettled(nodeUuid, tab) {
+  const modal = document.getElementById("detail-modal");
+  if (modal?.open && activeDetailModalHandlers?.uuid === nodeUuid) {
+    activeDetailModalHandlers.onHistorySettled(tab);
+  } else {
+    renderDetailModal();
+  }
+}
+
 function ensureDetailHistory(node) {
   const { detailHours: hours } = state;
   if (import.meta.env.DEV && node.uuid === 'preview-node-1') {
-    detailHistory = { uuid: node.uuid, hours, load: undefined, ping: undefined, controller: new AbortController() };
+    if (detailHistory?.uuid === node.uuid && detailHistory.hours === hours) return;
+    clearTimeout(previewDetailTransitionTimer);
+    const request = {
+      uuid: node.uuid,
+      hours,
+      load: undefined,
+      ping: undefined,
+      previewMode: detailHistory?.previewMode ?? 'static',
+      controller: new AbortController(),
+    };
+    detailHistory = request;
+    if (request.previewMode === 'transition') {
+      previewDetailTransitionTimer = setTimeout(() => {
+        if (detailHistory !== request || state.selectedNodeId !== node.uuid) return;
+        const mock = buildPreviewDetailHistory(hours);
+        request.load = mock.load;
+        notifyDetailHistorySettled(node.uuid, 'load');
+        previewDetailTransitionTimer = setTimeout(() => {
+          if (detailHistory !== request || state.selectedNodeId !== node.uuid) return;
+          request.ping = mock.ping;
+          notifyDetailHistorySettled(node.uuid, 'ping');
+        }, 450);
+      }, 650);
+    }
     return;
   }
   if (detailHistory?.uuid === node.uuid && detailHistory.hours === hours) return;
-  detailHistory?.controller.abort();
+  detailHistory?.controller?.abort();
   const request = { uuid: node.uuid, hours, controller: new AbortController() };
   detailHistory = request;
   for (const tab of ['load', 'ping']) {
@@ -3046,7 +3289,9 @@ function ensureDetailHistory(node) {
       result => { request[tab] = result; },
       error => { if (error.name !== 'AbortError') request[tab] = false; },
     ).then(() => {
-      if (detailHistory === request && state.selectedNodeId === node.uuid) renderDetailModal();
+      if (detailHistory === request && state.selectedNodeId === node.uuid) {
+        notifyDetailHistorySettled(node.uuid, tab);
+      }
     });
   }
 }
@@ -3059,40 +3304,51 @@ function historyStatus(tab) {
   return '';
 }
 
-function renderDetailHistoryStatus() {
-  const el = document.getElementById('detail-history-status');
-  if (el) {
-    const tab = state.detailTab;
-    const isLoading = detailHistory?.[tab] === undefined;
-    if (isLoading) {
-      const label = tab === 'load'
-        ? bilingual('正在读取负载历史…', 'Loading load history…')
-        : bilingual('正在读取 Ping 延迟…', 'Loading ping records…');
-      el.innerHTML = `<span class="sg-detail-loading-whisper"><span class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
-    } else {
-      el.textContent = historyStatus(tab);
-    }
-  }
+function buildDetailWhisperHtml(label) {
+  return `<span class="sg-detail-loading-whisper"><span class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
+}
 
+function detailChartLoadingLabel(tab = state.detailTab) {
+  return tab === 'load'
+    ? bilingual('正在读取负载历史…', 'Loading load history…')
+    : bilingual('正在读取 Ping 延迟…', 'Loading ping records…');
+}
+
+function detailNetLoadingLabel() {
+  return bilingual('正在读取网络流量…', 'Loading network traffic…');
+}
+
+function renderDetailChartStatus() {
+  const el = document.getElementById('detail-history-status');
+  if (!el) return;
+  const tab = state.detailTab;
+  const isLoading = detailHistory?.[tab] === undefined;
+  if (isLoading) {
+    el.innerHTML = buildDetailWhisperHtml(detailChartLoadingLabel(tab));
+  } else {
+    el.textContent = historyStatus(tab);
+  }
+}
+
+function renderDetailNetStatus() {
   const isLoadPending = detailHistory?.load === undefined;
-  const netUpEl = document.getElementById('dnet-up-status');
-  if (netUpEl) {
+  const netStatusEl = document.getElementById('dnet-status');
+  if (netStatusEl) {
     if (isLoadPending) {
-      const label = bilingual('正在读取上行流量…', 'Loading upload…');
-      netUpEl.innerHTML = `<span class="sg-detail-loading-whisper"><span class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
+      netStatusEl.innerHTML = buildDetailWhisperHtml(detailNetLoadingLabel());
     } else {
-      netUpEl.textContent = '';
+      netStatusEl.textContent = '';
     }
   }
-  const netDownEl = document.getElementById('dnet-down-status');
-  if (netDownEl) {
-    if (isLoadPending) {
-      const label = bilingual('正在读取下行流量…', 'Loading download…');
-      netDownEl.innerHTML = `<span class="sg-detail-loading-whisper"><span class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
-    } else {
-      netDownEl.textContent = '';
-    }
+  for (const id of ['dnet-up-header', 'dnet-down-header']) {
+    const headerEl = document.getElementById(id);
+    if (headerEl) headerEl.classList.toggle('invisible', isLoadPending);
   }
+}
+
+function renderDetailHistoryStatus() {
+  renderDetailChartStatus();
+  renderDetailNetStatus();
 }
 
 function bucketForColumn(buckets, column) {
@@ -3113,17 +3369,27 @@ function drawDetailSlatsChartCanvas() {
   const node = state.nodes.find((n) => n.uuid === state.selectedNodeId);
   if (!node) return;
 
+  // Use unscaled layout metrics (offsetWidth/offsetHeight) instead of getBoundingClientRect() so #detail-dialog's scale(0.95) entrance transform never under-sizes the canvas
   const W = card.offsetWidth;
-  const H = card.offsetHeight;
-  const plotBoxTop = plotArea.offsetTop;
-  const plotBoxH = plotArea.offsetHeight;
-  if (W < 20 || H < 20 || plotBoxH < 20) return;
+  const visH = card.offsetHeight;
+  const H = Math.ceil(Math.max(visH + 1, detailChartTransition.canvasMinHeight || 0));
+  const actualPlotBoxTop = plotArea.offsetTop;
+  const layoutPlotBoxTop = detailChartTransition.anchorPlotBoxTop ?? actualPlotBoxTop;
+  const actualPlotBoxH = plotArea.offsetHeight;
+  const layoutPlotBoxH = detailChartTransition.anchorPlotBoxH ?? actualPlotBoxH;
+  const contentReveal = detailChartTransition.active ? detailChartTransition.contentReveal : 1;
+  if (W < 20 || visH < 20 || actualPlotBoxH < 20) return;
 
+  // Lock 1:1 CSS-pixel-to-DPR canvas sizing (and pre-allocated max height during transitions) so slats never stretch or reallocate mid-animation
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
+  const targetPixelW = Math.round(W * dpr);
+  const targetPixelH = Math.round(H * dpr);
+  if (canvas.width !== targetPixelW) canvas.width = targetPixelW;
+  if (canvas.height !== targetPixelH) canvas.height = targetPixelH;
+  canvas.style.width = `${W}px`;
+  canvas.style.height = `${H}px`;
   const ctx = canvas.getContext("2d");
-  ctx.scale(dpr, dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
 
   // Finer Micro Slats pitch (~22-24 vertical rows) for crisp multi-series legibility
@@ -3137,22 +3403,29 @@ function drawDetailSlatsChartCanvas() {
   const pitchY = slatH + gapY;
   const radius = Math.max(0.6, roundness * Math.min(slatW * 0.5, slatH * 0.5));
 
-  const rows = Math.max(22, Math.ceil((H + gapY) / pitchY) + 1);
-  const totalGridH = rows * pitchY - gapY;
+  // Top-anchor the Micro Slats grid (constant originY) so expanding/collapsing the card never shifts existing slats and always fills the full card height
   const originX = (pitchX - slatW) * 0.5;
-  const originY = (H - totalGridH) * 0.5;
+  const originY = 2;
+  const rows = Math.max(22, Math.ceil((H - originY + gapY) / pitchY) + 1);
+  const waveRefH = 420;
 
   // Full-bleed left-to-right plot area spanning the entire card width (like Network & Traffic)
-  const isLoad = state.detailTab === "load";
-  const padT = 10;
-  const padB = 26;
+  const activeTab = detailChartTransition.overrideTab ?? state.detailTab;
+  const isLoad = activeTab === "load";
+  const history = detailChartTransition.overrideHistory !== null
+    ? detailChartTransition.overrideHistory
+    : detailHistory?.[activeTab];
+  const pingLoadedCount = !isLoad && history?.series?.length ? history.series.length : 0;
+  const hasPingExpand = !isLoad && pingLoadedCount > DETAIL_PING_COLLAPSED_COUNT;
+  const padT = hasPingExpand ? 12 : 10;
+  const padB = hasPingExpand ? 54 : 26;
 
   const plotColStart = 0;
   const plotColEnd = cols - 1;
   const plotCols = cols;
 
-  const plotRowStart = Math.max(1, Math.ceil((plotBoxTop + padT - originY) / pitchY));
-  const plotRowEnd = Math.min(rows - 2, Math.floor((plotBoxTop + plotBoxH - padB - slatH - originY) / pitchY));
+  const plotRowStart = Math.max(1, Math.ceil((layoutPlotBoxTop + padT - originY) / pitchY));
+  const plotRowEnd = Math.min(rows - 2, Math.floor((layoutPlotBoxTop + layoutPlotBoxH - padB - slatH - originY) / pitchY));
   const plotRows = Math.max(12, plotRowEnd - plotRowStart + 1);
 
   const gridLeftX = 0;
@@ -3160,7 +3433,6 @@ function drawDetailSlatsChartCanvas() {
   const gridTopY = originY + plotRowStart * pitchY;
   let gridBottomY = originY + plotRowEnd * pitchY + slatH;
 
-  const history = detailHistory?.[state.detailTab];
   const isHistoryLoading = history === undefined;
   if (!history || (!isLoad && !history.series.length)) {
     detailChartMeta = null;
@@ -3170,15 +3442,9 @@ function drawDetailSlatsChartCanvas() {
       delete el.dataset.sig;
     }
     if (isHistoryLoading) {
-      // Calm dormant Micro Slats backdrop + dashed guides under the restrained centered loading whisper.
+      // Calm uniform dormant Micro Slats backdrop (no dashed guides) under the centered loading whisper.
       const isDark = state.theme === "dark";
-      const { rgb: dormantBaseRgb, alpha: dormantAlpha, guide: guideColor } = SLAT_GRID[state.theme];
-      const midGapRows = 3;
-      const trackRows = Math.max(5, Math.floor((plotRows - midGapRows) / 2));
-      const cpuStart = plotRowStart;
-      const cpuEnd = cpuStart + trackRows - 1;
-      const ramStart = cpuEnd + midGapRows + 1;
-      const ramEnd = Math.min(plotRowEnd, ramStart + trackRows - 1);
+      const { rgb: dormantBaseRgb, alpha: dormantAlpha } = SLAT_GRID[state.theme];
 
       ctx.fillStyle = `rgba(${dormantBaseRgb[0]}, ${dormantBaseRgb[1]}, ${dormantBaseRgb[2]}, ${dormantAlpha.toFixed(4)})`;
       for (let c = 0; c < cols; c++) {
@@ -3190,22 +3456,7 @@ function drawDetailSlatsChartCanvas() {
         }
       }
 
-      fadeDetailSlats(ctx, W, H, gridTopY, originY + plotRowEnd * pitchY + slatH, isDark);
-      ctx.save();
-      ctx.strokeStyle = guideColor;
-      ctx.lineWidth = 1;
-      ctx.setLineDash([2, 3]);
-      const guides = isLoad
-        ? [originY + cpuStart * pitchY, originY + cpuEnd * pitchY + slatH, originY + ramStart * pitchY, originY + ramEnd * pitchY + slatH]
-        : [originY + plotRowStart * pitchY, originY + plotRowEnd * pitchY + slatH];
-      guides.forEach((gy) => {
-        const yLine = Math.round(gy) + 0.5;
-        ctx.beginPath();
-        ctx.moveTo(0, yLine);
-        ctx.lineTo(W, yLine);
-        ctx.stroke();
-      });
-      ctx.restore();
+      fadeDetailSlats(ctx, W, visH, gridTopY, originY + plotRowEnd * pitchY + slatH, isDark);
     }
     return;
   }
@@ -3233,14 +3484,10 @@ function drawDetailSlatsChartCanvas() {
         loss: { rgb: [217, 107, 99], rim: "rgba(255, 255, 255, 0.58)" },
       };
 
-  // Compute unified bottom row shared by Load History & Ping Latency so 0%/0ms and X-axis never shift
-  const pCnt = detailHistory?.ping?.series?.length || 0;
-  const pingSpanRows = pCnt >= 2
-    ? Math.min(plotRows, Math.max(5, Math.floor((plotRows - (pCnt - 1)) / pCnt)) * pCnt + (pCnt - 1))
-    : plotRows;
+  // Lock Load History's track geometry purely to plotRows so loading guides, CPU/RAM tracks, and X-axis never shift when Ping resolves
   const loadMidGapRows = 3;
-  const loadTrackRows = Math.max(5, Math.floor((pingSpanRows - loadMidGapRows) / 2));
-  const unifiedRowEnd = Math.min(plotRowStart + pingSpanRows - 1, plotRowStart + loadTrackRows * 2 + loadMidGapRows - 1);
+  const loadTrackRows = Math.max(5, Math.floor((plotRows - loadMidGapRows) / 2));
+  const unifiedRowEnd = Math.min(plotRowEnd, plotRowStart + loadTrackRows * 2 + loadMidGapRows - 1);
 
   if (isLoad) {
     // ---- Mode A: Full-Width Dual-Track Micro Slats (Top: CPU, Bottom: RAM) ----
@@ -3281,7 +3528,7 @@ function drawDetailSlatsChartCanvas() {
       mode: "load",
       W,
       H,
-      plotBoxTop,
+      plotBoxTop: actualPlotBoxTop,
       originX,
       originY,
       pitchX,
@@ -3318,13 +3565,33 @@ function drawDetailSlatsChartCanvas() {
         const isCpuLit = inCpuTrack && r >= cpuTops[bucket];
         const isRamLit = inRamTrack && r >= ramTops[bucket];
 
-        const { light, tint } = computeSlatWave(cx, cy, W, H);
-        drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
-
+        const { light, tint } = computeSlatWave(cx, cy, W, waveRefH);
         const leftTickFade = 0.62 + 0.38 * sgSmoothstep(2, 46, cx);
         const rightEdgeFade = 0.78 + 0.22 * sgSmoothstep(W - 2, W - 22, cx);
 
-        if (isCpuLit || isRamLit) {
+        const drawDormantLoadSlat = () => {
+          drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
+          let vertVis = 1;
+          if (isCpuHalf) {
+            vertVis = 0.28 + 0.72 * sgSmoothstep(6, cpuTopY + 4, cy);
+          } else {
+            const downFade = 0.28 + 0.72 * sgSmoothstep(gapRowY, ramTopY + 10, cy);
+            const botFade = 0.28 + 0.72 * sgSmoothstep(visH - 2, ramBottomY + 4, cy);
+            vertVis = downFade * botFade;
+          }
+          const edgeVis = vertVis * leftTickFade * rightEdgeFade;
+          const effEdgeVis = 1 + (edgeVis - 1) * contentReveal;
+          const hoverBoost = (inCpuTrack || inRamTrack) && isHovered ? 1.8 : 1;
+          const alpha = (dormantAlpha * effEdgeVis * hoverBoost).toFixed(4);
+          ctx.fillStyle = `rgba(${dormantBaseRgb[0]}, ${dormantBaseRgb[1]}, ${dormantBaseRgb[2]}, ${alpha})`;
+          ctx.fill();
+        };
+
+        if (!(isCpuLit || isRamLit) || contentReveal < 0.995) {
+          drawDormantLoadSlat();
+        }
+        if ((isCpuLit || isRamLit) && contentReveal > 0.01) {
+          drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
           const pal = isCpuLit ? seriesPalettes.cpu : seriesPalettes.ram;
           const isCrest = isCpuLit ? r === cpuTops[bucket] : r === ramTops[bucket];
           const cr = Math.round(pal.base[0] + (pal.glint[0] - pal.base[0]) * tint);
@@ -3333,40 +3600,31 @@ function drawDetailSlatsChartCanvas() {
           const boost = isHovered ? 0.14 : isLatest ? 0.06 : 0;
           const litEdgeAtten = isHovered ? 1 : (0.82 + 0.18 * leftTickFade) * (0.92 + 0.08 * rightEdgeFade);
           const baseAlpha = isCrest ? (isDark ? 0.86 : 0.82) : (isDark ? 0.62 + light * 0.18 : 0.58 + light * 0.18);
-          const alpha = Math.min(0.96, (baseAlpha + boost) * litEdgeAtten).toFixed(3);
+          const alpha = Math.min(0.96, (baseAlpha + boost) * litEdgeAtten * contentReveal).toFixed(3);
           ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
           ctx.fill();
 
-          if (isCrest) {
+          if (isCrest && contentReveal > 0.2) {
+            ctx.save();
+            ctx.globalAlpha = contentReveal;
             ctx.fillStyle = pal.rim;
             ctx.fillRect(x + radius, y, Math.max(1, slatW - radius * 2), 1);
+            ctx.restore();
           }
-        } else {
-          let vertVis = 1;
-          if (isCpuHalf) {
-            vertVis = 0.28 + 0.72 * sgSmoothstep(6, cpuTopY + 4, cy);
-          } else {
-            const downFade = 0.28 + 0.72 * sgSmoothstep(gapRowY, ramTopY + 10, cy);
-            const botFade = 0.28 + 0.72 * sgSmoothstep(H - 2, ramBottomY + 4, cy);
-            vertVis = downFade * botFade;
-          }
-          const edgeVis = vertVis * leftTickFade * rightEdgeFade;
-          const hoverBoost = (inCpuTrack || inRamTrack) && isHovered ? 1.8 : 1;
-          const alpha = (dormantAlpha * edgeVis * hoverBoost).toFixed(4);
-          ctx.fillStyle = `rgba(${dormantBaseRgb[0]}, ${dormantBaseRgb[1]}, ${dormantBaseRgb[2]}, ${alpha})`;
-          ctx.fill();
         }
       }
     }
 
     // Transparent edge fade over outer text & ticks + separator at gapRowY
-    fadeDetailSlats(ctx, W, H, Math.min(H, cpuTopY + 4), Math.min(H - 2, ramBottomY + 2), isDark, {
+    fadeDetailSlats(ctx, W, visH, Math.min(visH, cpuTopY + 4), Math.min(visH - 2, ramBottomY + 2), isDark, {
       start: gapRowY,
-      end: Math.min(H, ramTopY + 12),
+      end: Math.min(visH, ramTopY + 12),
+      alphaScale: contentReveal,
     });
 
     // Full-width dashed horizontal reference lines (100% / 50% / 0% per track)
     ctx.save();
+    ctx.globalAlpha = contentReveal;
     ctx.strokeStyle = guideColor;
     ctx.lineWidth = 1;
     ctx.setLineDash([2, 3]);
@@ -3391,13 +3649,14 @@ function drawDetailSlatsChartCanvas() {
         { top: cpuTopY, bot: cpuBottomY },
         { top: ramTopY, bot: ramBottomY },
       ];
+      const op = contentReveal < 0.995 ? ` opacity: ${contentReveal.toFixed(3)};` : "";
       const yHtml = tickRows
         .map((tr) =>
           [0, 0.5, 1]
             .map((ratio) => {
-              const topPx = tr.top + (tr.bot - tr.top) * (1 - ratio) - plotBoxTop;
+              const topPx = tr.top + (tr.bot - tr.top) * (1 - ratio) - actualPlotBoxTop;
               const val = Math.round(100 * ratio);
-              return `<span class="absolute left-3 -translate-y-1/2 text-left mono-num text-[9.5px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);">${val}%</span>`;
+              return `<span class="absolute left-3 -translate-y-1/2 text-left mono-num text-[9.5px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);${op}">${val}%</span>`;
             })
             .join("")
         )
@@ -3412,11 +3671,17 @@ function drawDetailSlatsChartCanvas() {
     const allSeriesDefs = pingSeries(samples.series);
     const maxY = Math.max(120, Math.ceil(Math.max(...allSeriesDefs.map(series => series.maxLatency ?? 0)) / 40) * 40);
     const focusIdx = state.detailPingFocus >= 0 && state.detailPingFocus < allSeriesDefs.length ? state.detailPingFocus : -1;
-    const visibleSeries = focusIdx >= 0 ? [allSeriesDefs[focusIdx]] : allSeriesDefs;
+    const expandProgress = hasPingExpand
+      ? (detailChartTransition.active ? detailChartTransition.pingExpandProgress : (state.detailPingExpanded ? 1 : 0))
+      : 0;
+    const showExtraTracks = hasPingExpand && focusIdx < 0 && expandProgress > 0.001;
+    const visibleSeries = focusIdx >= 0
+      ? [allSeriesDefs[focusIdx]]
+      : (hasPingExpand && !showExtraTracks ? allSeriesDefs.slice(0, DETAIL_PING_COLLAPSED_COUNT) : allSeriesDefs);
     const trackCount = visibleSeries.length;
 
     let tracks = [];
-    const gapRowSet = new Set();
+    const gapRowAlpha = new Map();
 
     if (trackCount === 1) {
       // Lock single-track Ping bottom row to unifiedRowEnd (exact same height & X-axis position as Load History)
@@ -3427,30 +3692,37 @@ function drawDetailSlatsChartCanvas() {
           rStart: plotRowStart,
           rEnd: soloRowEnd,
           rCount: Math.max(6, soloRowEnd - plotRowStart + 1),
+          alpha: contentReveal,
         },
       ];
     } else {
-      // N tracks separated by exactly 1 deleted blank row (no slats drawn on separator rows)
+      // N tracks separated by 1 blank row (fixed 9 rows per track when expandable so tracks 1 & 2 never resize on expand/collapse)
       const gapRows = 1;
-      const trackRows = Math.max(5, Math.floor((plotRows - gapRows * (trackCount - 1)) / trackCount));
+      const trackRows = hasPingExpand
+        ? DETAIL_PING_TRACK_ROWS
+        : Math.max(5, Math.floor((plotRows - gapRows * (trackCount - 1)) / trackCount));
       for (let i = 0; i < trackCount; i++) {
         const rStart = plotRowStart + i * (trackRows + gapRows);
-        const rEnd = i === trackCount - 1 ? Math.min(plotRowEnd, rStart + trackRows - 1) : rStart + trackRows - 1;
+        const rEnd = !hasPingExpand && i === trackCount - 1
+          ? Math.min(plotRowEnd, rStart + trackRows - 1)
+          : rStart + trackRows - 1;
+        const topY = originY + rStart * pitchY;
+        const botY = originY + rEnd * pitchY + slatH;
         tracks.push({
           ...visibleSeries[i],
           rStart,
           rEnd,
           rCount: Math.max(4, rEnd - rStart + 1),
+          topY,
+          botY,
+          alpha: contentReveal,
         });
-        if (i < trackCount - 1) {
-          gapRowSet.add(rEnd + 1);
-        }
       }
     }
 
     tracks.forEach((tr) => {
-      tr.topY = originY + tr.rStart * pitchY;
-      tr.botY = originY + tr.rEnd * pitchY + slatH;
+      tr.topY = tr.topY ?? (originY + tr.rStart * pitchY);
+      tr.botY = tr.botY ?? (originY + tr.rEnd * pitchY + slatH);
       tr.tops = tr.values.map((v, idx) => {
         if (tr.losses[idx] >= 100 || v === null) return -1;
         const norm = Math.max(0.05, Math.min(1, v / maxY));
@@ -3459,14 +3731,37 @@ function drawDetailSlatsChartCanvas() {
       });
     });
 
-    gridBottomY = tracks[tracks.length - 1].botY;
+    const lastTrackBotY = tracks[tracks.length - 1].botY;
+    const collapsedAnchorBotY = tracks[Math.min(DETAIL_PING_COLLAPSED_COUNT, tracks.length) - 1].botY;
+    // Interpolate gridBottomY strictly with eased expandProgress so X-axis ticks and bottom boundary arrive smoothly with zero last-frame snap
+    gridBottomY = showExtraTracks
+      ? collapsedAnchorBotY + (lastTrackBotY - collapsedAnchorBotY) * expandProgress
+      : lastTrackBotY;
+    const curPlotLimitY = gridBottomY;
     const gridPlotH = gridBottomY - gridTopY;
+
+    if (showExtraTracks && tracks.length > DETAIL_PING_COLLAPSED_COUNT) {
+      const fade = sgSmoothstep(0, 1, expandProgress);
+      for (let i = DETAIL_PING_COLLAPSED_COUNT; i < tracks.length; i++) {
+        const tr = tracks[i];
+        const uncover = sgSmoothstep(tr.topY, tr.botY, curPlotLimitY);
+        tr.alpha = uncover * (0.25 + 0.75 * fade) * contentReveal;
+      }
+    }
+    if (tracks.length > 1) {
+      for (let i = 0; i < tracks.length - 1; i++) {
+        const sepAlpha = Math.min(tracks[i].alpha, tracks[i + 1].alpha);
+        if (sepAlpha > 0.001) {
+          gapRowAlpha.set(tracks[i].rEnd + 1, sepAlpha);
+        }
+      }
+    }
 
     detailChartMeta = {
       mode: "ping",
       W,
       H,
-      plotBoxTop,
+      plotBoxTop: actualPlotBoxTop,
       originX,
       originY,
       pitchX,
@@ -3479,7 +3774,7 @@ function drawDetailSlatsChartCanvas() {
       gridRightX: W,
       gridTopY,
       gridBottomY,
-      seriesDefs: visibleSeries,
+      seriesDefs: tracks.filter((tr) => tr.alpha > 0.5),
       unit: "ms",
       history,
     };
@@ -3492,8 +3787,9 @@ function drawDetailSlatsChartCanvas() {
       const isHovered = detailChartHoverCol === pCol;
 
       for (let r = 0; r < rows; r++) {
-        // Deleted separator row: skip drawing any slat for a crisp 1-row negative-space channel
-        if (gapRowSet.has(r)) continue;
+        // Separator row smoothly fades out as the track below reveals (zero sudden pop)
+        const sepDelete = gapRowAlpha.get(r) ?? 0;
+        if (sepDelete >= 0.995) continue;
 
         const x = originX + c * pitchX;
         const y = originY + r * pitchY;
@@ -3508,13 +3804,27 @@ function drawDetailSlatsChartCanvas() {
           }
         }
 
-        const { light, tint } = computeSlatWave(cx, cy, W, H);
-        drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
-
+        const { light, tint } = computeSlatWave(cx, cy, W, waveRefH);
         const leftTickFade = 0.62 + 0.38 * sgSmoothstep(2, 46, cx);
         const rightEdgeFade = 0.78 + 0.22 * sgSmoothstep(W - 2, W - 22, cx);
 
-        if (activeTr) {
+        const trAlpha = activeTr ? activeTr.alpha : 0;
+        const canDrawLit = Boolean(activeTr) && trAlpha > 0.01 && (!showExtraTracks || y + slatH <= curPlotLimitY + 1);
+
+        // Always draw dormant background slat first when the track is fading in/out so background never blinks dark
+        if (!canDrawLit || trAlpha < 0.995) {
+          drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
+          const topVis = 0.28 + 0.72 * sgSmoothstep(6, gridTopY + 4, cy);
+          const bottomVis = 0.28 + 0.72 * sgSmoothstep(visH - 2, gridBottomY + 4, cy);
+          const edgeVis = topVis * leftTickFade * bottomVis * rightEdgeFade;
+          const effEdgeVis = 1 + (edgeVis - 1) * contentReveal;
+          const hoverBoost = activeTr && trAlpha > 0.5 && isHovered ? 1.8 : 1;
+          const alpha = (dormantAlpha * effEdgeVis * hoverBoost * (1 - sepDelete)).toFixed(4);
+          ctx.fillStyle = `rgba(${dormantBaseRgb[0]}, ${dormantBaseRgb[1]}, ${dormantBaseRgb[2]}, ${alpha})`;
+          ctx.fill();
+        }
+
+        if (canDrawLit) {
           const bucket = bucketForColumn(activeTr.buckets, pCol);
           const loss = activeTr.losses[bucket];
           const topRow = activeTr.tops[bucket];
@@ -3523,29 +3833,39 @@ function drawDetailSlatsChartCanvas() {
 
           if (loss >= 100) {
             // L1 Full 100% Packet Loss (Timeout): translucent red outage column + bright red top cap
+            drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
             const isTopCap = r === activeTr.rStart;
             const baseAlpha = isTopCap
               ? (isDark ? 0.90 : 0.86)
               : (isDark ? 0.22 + light * 0.08 : 0.18 + light * 0.08);
-            const alpha = Math.min(0.96, (baseAlpha + boost * (isTopCap ? 1 : 0.45)) * litEdgeAtten).toFixed(3);
+            const alpha = Math.min(0.96, (baseAlpha + boost * (isTopCap ? 1 : 0.45)) * litEdgeAtten * trAlpha).toFixed(3);
             ctx.fillStyle = `rgba(${lossPal.rgb[0]}, ${lossPal.rgb[1]}, ${lossPal.rgb[2]}, ${alpha})`;
             ctx.fill();
-            if (isTopCap) {
+            if (isTopCap && trAlpha > 0.2) {
+              ctx.save();
+              ctx.globalAlpha = trAlpha;
               ctx.fillStyle = lossPal.rim;
               ctx.fillRect(x + radius, y, Math.max(1, slatW - radius * 2), 1);
+              ctx.restore();
             }
             continue;
           }
 
           if (topRow >= 0 && r >= topRow) {
+            drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
             const isCrest = r === topRow;
             if (loss > 0 && isCrest) {
               // L1 Partial Packet Loss: keep latency bar intact, flag top crest slat in semantic red
-              const alpha = Math.min(0.96, ((isDark ? 0.90 : 0.86) + boost) * litEdgeAtten).toFixed(3);
+              const alpha = Math.min(0.96, ((isDark ? 0.90 : 0.86) + boost) * litEdgeAtten * trAlpha).toFixed(3);
               ctx.fillStyle = `rgba(${lossPal.rgb[0]}, ${lossPal.rgb[1]}, ${lossPal.rgb[2]}, ${alpha})`;
               ctx.fill();
-              ctx.fillStyle = lossPal.rim;
-              ctx.fillRect(x + radius, y, Math.max(1, slatW - radius * 2), 1);
+              if (trAlpha > 0.2) {
+                ctx.save();
+                ctx.globalAlpha = trAlpha;
+                ctx.fillStyle = lossPal.rim;
+                ctx.fillRect(x + radius, y, Math.max(1, slatW - radius * 2), 1);
+                ctx.restore();
+              }
             } else {
               // Style A solid Micro Slats latency bar
               const pal = seriesPalettes[activeTr.key];
@@ -3553,31 +3873,35 @@ function drawDetailSlatsChartCanvas() {
               const cg = Math.round(pal.base[1] + (pal.glint[1] - pal.base[1]) * tint);
               const cb = Math.round(pal.base[2] + (pal.glint[2] - pal.base[2]) * tint);
               const baseAlpha = isCrest ? (isDark ? 0.86 : 0.82) : (isDark ? 0.62 + light * 0.18 : 0.58 + light * 0.18);
-              const alpha = Math.min(0.96, (baseAlpha + boost) * litEdgeAtten).toFixed(3);
+              const alpha = Math.min(0.96, (baseAlpha + boost) * litEdgeAtten * trAlpha).toFixed(3);
               ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
               ctx.fill();
-              if (isCrest) {
+              if (isCrest && trAlpha > 0.2) {
+                ctx.save();
+                ctx.globalAlpha = trAlpha;
                 ctx.fillStyle = pal.rim;
                 ctx.fillRect(x + radius, y, Math.max(1, slatW - radius * 2), 1);
+                ctx.restore();
               }
             }
             continue;
           }
+          if (trAlpha >= 0.995) {
+            drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
+            const topVis = 0.28 + 0.72 * sgSmoothstep(6, gridTopY + 4, cy);
+            const bottomVis = 0.28 + 0.72 * sgSmoothstep(visH - 2, gridBottomY + 4, cy);
+            const edgeVis = topVis * leftTickFade * bottomVis * rightEdgeFade;
+            const hoverBoost = isHovered ? 1.8 : 1;
+            const alpha = (dormantAlpha * edgeVis * hoverBoost).toFixed(4);
+            ctx.fillStyle = `rgba(${dormantBaseRgb[0]}, ${dormantBaseRgb[1]}, ${dormantBaseRgb[2]}, ${alpha})`;
+            ctx.fill();
+          }
         }
-
-        // Dormant background slats
-        const topVis = 0.28 + 0.72 * sgSmoothstep(6, gridTopY + 4, cy);
-        const bottomVis = 0.28 + 0.72 * sgSmoothstep(H - 2, gridBottomY + 4, cy);
-        const edgeVis = topVis * leftTickFade * bottomVis * rightEdgeFade;
-        const hoverBoost = activeTr && isHovered ? 1.8 : 1;
-        const alpha = (dormantAlpha * edgeVis * hoverBoost).toFixed(4);
-        ctx.fillStyle = `rgba(${dormantBaseRgb[0]}, ${dormantBaseRgb[1]}, ${dormantBaseRgb[2]}, ${alpha})`;
-        ctx.fill();
       }
     }
 
     // Transparent edge fade over outer text & ticks
-    fadeDetailSlats(ctx, W, H, Math.min(H, gridTopY + 4), Math.min(H - 2, gridBottomY + 2), isDark);
+    fadeDetailSlats(ctx, W, visH, Math.min(visH, gridTopY + 4), Math.min(visH - 2, gridBottomY + 2), isDark);
 
     // Full-width dashed reference guides
     ctx.save();
@@ -3585,6 +3909,7 @@ function drawDetailSlatsChartCanvas() {
     ctx.lineWidth = 1;
     ctx.setLineDash([2, 3]);
     if (tracks.length === 1) {
+      ctx.globalAlpha = tracks[0].alpha;
       [0, 0.25, 0.5, 0.75, 1].forEach((ratio) => {
         const gy = Math.round(gridTopY + gridPlotH * (1 - ratio)) + 0.5;
         ctx.beginPath();
@@ -3594,7 +3919,10 @@ function drawDetailSlatsChartCanvas() {
       });
     } else {
       tracks.forEach((tr) => {
+        if (tr.alpha <= 0.02) return;
+        ctx.globalAlpha = tr.alpha;
         [tr.topY, tr.botY].forEach((gy) => {
+          if (showExtraTracks && gy > curPlotLimitY + 1) return;
           const yLine = Math.round(gy) + 0.5;
           ctx.beginPath();
           ctx.moveTo(0, yLine);
@@ -3610,21 +3938,24 @@ function drawDetailSlatsChartCanvas() {
     if (yTicksEl) {
       let yHtml = "";
       if (tracks.length === 1) {
+        const op = tracks[0].alpha < 0.995 ? ` opacity: ${tracks[0].alpha.toFixed(3)};` : "";
         yHtml = [0, 0.25, 0.5, 0.75, 1]
           .map((ratio) => {
-            const topPx = gridTopY + gridPlotH * (1 - ratio) - plotBoxTop;
+            const topPx = gridTopY + gridPlotH * (1 - ratio) - actualPlotBoxTop;
             const val = Math.round(maxY * ratio);
-            return `<span class="absolute left-3 -translate-y-1/2 text-left mono-num text-[9.5px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);">${val}ms</span>`;
+            return `<span class="absolute left-3 -translate-y-1/2 text-left mono-num text-[9.5px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);${op}">${val}ms</span>`;
           })
           .join("");
       } else {
         yHtml = tracks
+          .filter((tr) => tr.alpha > 0.02 && (!showExtraTracks || tr.topY < curPlotLimitY - 4))
           .map((tr) => {
-            const topPx = tr.topY - plotBoxTop + 1;
-            const botPx = tr.botY - plotBoxTop - 9.5;
+            const topPx = tr.topY - actualPlotBoxTop + 1;
+            const botPx = tr.botY - actualPlotBoxTop - 9.5;
+            const op = tr.alpha < 0.995 ? ` opacity: ${tr.alpha.toFixed(3)};` : "";
             return `
-              <span class="absolute left-3 text-left mono-num text-[9px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);">${maxY}ms</span>
-              <span class="absolute left-3 text-left mono-num text-[9px] leading-none" style="top: ${botPx.toFixed(1)}px; color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">0ms</span>
+              <span class="absolute left-3 text-left mono-num text-[9px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);${op}">${maxY}ms</span>
+              <span class="absolute left-3 text-left mono-num text-[9px] leading-none" style="top: ${botPx.toFixed(1)}px; color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);${op}">0ms</span>
             `;
           })
           .join("");
@@ -3643,13 +3974,14 @@ function drawDetailSlatsChartCanvas() {
       const minutes = Math.round(state.detailHours * 12 * (5 - i));
       return i === 5 ? "Now" : minutes < 60 ? `-${minutes}m` : `-${Math.round(minutes / 60)}h`;
     });
-    const topPx = gridBottomY - plotBoxTop + 9;
+    const topPx = gridBottomY - actualPlotBoxTop + 9;
     const insetX = 14;
+    const xOp = contentReveal < 0.995 ? ` opacity: ${contentReveal.toFixed(3)};` : "";
     const xHtml = labels
       .map((lb, idx, arr) => {
         const leftPx = insetX + (idx / (arr.length - 1)) * (W - insetX * 2);
         const tx = idx === 0 ? "0%" : idx === arr.length - 1 ? "-100%" : "-50%";
-        return `<span class="absolute mono-num text-[9.5px] leading-none" style="left: ${leftPx.toFixed(1)}px; top: ${topPx.toFixed(1)}px; transform: translateX(${tx}); color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">${lb}</span>`;
+        return `<span class="absolute mono-num text-[9.5px] leading-none" style="left: ${leftPx.toFixed(1)}px; top: ${topPx.toFixed(1)}px; transform: translateX(${tx}); color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);${xOp}">${lb}</span>`;
       })
       .join("");
     if (xTicksEl.dataset.sig !== xHtml) {
@@ -3673,10 +4005,14 @@ function drawDetailNetSlatsCanvas() {
   if (W < 20 || H < 20) return;
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
+  const targetPixelW = Math.round(W * dpr);
+  const targetPixelH = Math.round(H * dpr);
+  if (canvas.width !== targetPixelW) canvas.width = targetPixelW;
+  if (canvas.height !== targetPixelH) canvas.height = targetPixelH;
+  canvas.style.width = `${W}px`;
+  canvas.style.height = `${H}px`;
   const ctx = canvas.getContext("2d");
-  ctx.scale(dpr, dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
 
   // Unified square finer Micro Slats synced 1:1 with Load History & Ping Latency
@@ -3699,6 +4035,13 @@ function drawDetailNetSlatsCanvas() {
   // Bars strictly above bottom timestamps (synced 1:1 with homepage Network & Traffic)
   const topHeaderEl = document.getElementById("dnet-top-header");
   const topClearY = topHeaderEl ? topHeaderEl.offsetTop + topHeaderEl.offsetHeight + 4 : 46;
+  const titleRowEl = topHeaderEl?.querySelector(".sg-detail-header");
+  const headerBottomY = titleRowEl
+    ? titleRowEl.offsetTop + titleRowEl.offsetHeight + 8
+    : 54;
+  const loadingTopEnd = Math.min(H, headerBottomY + 12);
+  const loadingBottomStart = Math.max(headerBottomY, H - 16);
+
   const downBaseRow = Math.max(
     14,
     Math.min(rows - 2, Math.floor((H - 25 - slatH - originY) / pitchY))
@@ -3726,7 +4069,49 @@ function drawDetailNetSlatsCanvas() {
   const downBarTopY = originY + (downBaseRow - maxBarRows + 1) * pitchY;
   const downBarMidY = originY + (downBaseRow - Math.round(maxBarRows * 0.5) + 1) * pitchY;
 
-  const history = detailHistory?.load;
+  const history = detailNetTransition.overrideHistory !== null
+    ? detailNetTransition.overrideHistory
+    : detailHistory?.load;
+  const isNetLoading = history === undefined;
+  const netReveal = detailNetTransition.active ? detailNetTransition.contentReveal : (isNetLoading ? 0 : 1);
+  const isDark = state.theme === "dark";
+  const grid = SLAT_GRID[state.theme];
+
+  const setTxt = (id, txt) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = txt;
+  };
+
+  if (isNetLoading || netReveal <= 0.004) {
+    // Calm uniform dormant Micro Slats backdrop matching Load History loading state (no middle gradient band, no dashed guides, no rate/tick text)
+    if (isNetLoading) detailNetMeta = null;
+    ctx.fillStyle = `rgba(${grid.rgb[0]}, ${grid.rgb[1]}, ${grid.rgb[2]}, ${grid.alpha.toFixed(4)})`;
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const x = originX + c * pitchX;
+        const y = originY + r * pitchY;
+        drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
+        ctx.fill();
+      }
+    }
+    fadeDetailSlats(ctx, W, H, loadingTopEnd, loadingBottomStart, isDark);
+    if (isNetLoading) {
+      for (const id of [
+        "dnet-up-ymax",
+        "dnet-up-ymid",
+        "dnet-up-xstart",
+        "dnet-up-xend",
+        "dnet-down-ymax",
+        "dnet-down-ymid",
+        "dnet-down-xstart",
+        "dnet-down-xend",
+      ]) {
+        setTxt(id, "");
+      }
+      return;
+    }
+  }
+
   const samples = history ? history.sample(cols, node.ramTotal * 2 ** 30) : null;
   const upSamples = samples?.up ?? [];
   const downSamples = samples?.down ?? [];
@@ -3745,118 +4130,127 @@ function drawDetailNetSlatsCanvas() {
   const upMax = calcNodeCeiling(upSamples);
   const downMax = calcNodeCeiling(downSamples);
 
-  detailNetMeta = {
-    cols,
-    rows,
-    upBaseRow,
-    downBaseRow,
-    splitRow,
-    originX,
-    originY,
-    pitchX,
-    pitchY,
-    slatW,
-    upSamples,
-    downSamples,
-    buckets: samples?.buckets,
-    upBarTopY,
-    downBarTopY,
-    downHeaderY,
-    rectW: W,
-    rectH: H,
-  };
-
-  const isDark = state.theme === "dark";
-  const grid = SLAT_GRID[state.theme];
-  const baseRgb = grid.rgb;
-  const gridRgb = baseRgb.join(", ");
-  const glintRgb = grid.glint;
-  const rimColor = isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.44)";
-
-  for (let c = 0; c < cols; c++) {
-    const bucket = bucketForColumn(samples?.buckets, c);
-    const upVal = upSamples[bucket];
-    const downVal = downSamples[bucket];
-    const upLitCount = upVal > 0 ? Math.max(1, Math.round(Math.max(0.08, Math.min(1, upVal / upMax)) * maxBarRows)) : 0;
-    const downLitCount = downVal > 0 ? Math.max(1, Math.round(Math.max(0.08, Math.min(1, downVal / downMax)) * maxBarRows)) : 0;
-    const upTopLitRow = upBaseRow - upLitCount + 1;
-    const downTopLitRow = downBaseRow - downLitCount + 1;
-
-    const isLatest = c === cols - 1;
-    const isUpHovered = detailNetHover.kind === "up" && detailNetHover.col === c;
-    const isDownHovered = detailNetHover.kind === "down" && detailNetHover.col === c;
-
-    for (let r = 0; r < rows; r++) {
-      const isUpHalf = r < splitRow;
-      const isUpBar = node.online && r <= upBaseRow && r >= upTopLitRow;
-      const isDownBar = node.online && r > splitRow && r <= downBaseRow && r >= downTopLitRow;
-      const isLit = isUpBar || isDownBar;
-      const topLitRow = isUpHalf ? upTopLitRow : downTopLitRow;
-      const isHovered = isUpHalf ? (r <= upBaseRow && isUpHovered) : (r > splitRow && r <= downBaseRow && isDownHovered);
-
-      const x = originX + c * pitchX;
-      const y = originY + r * pitchY;
-      const cx = x + slatW * 0.5;
-      const cy = y + slatH * 0.5;
-
-      const { light, tint } = computeSlatWave(cx, cy, W, H);
-      drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
-
-      const rightTickFade = 0.66 + 0.34 * sgSmoothstep(W - 2, W - 44, cx);
-      const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
-      const xBottomFade = isUpHalf
-        ? 0.30 + 0.70 * sgSmoothstep(upBaseLineY + 6, upBaseLineY - 2, cy)
-        : 0.28 + 0.72 * sgSmoothstep(H - 2, downBaseLineY - 2, cy);
-
-      if (isLit) {
-        const isCrest = r === topLitRow;
-        const cr = Math.round(baseRgb[0] + (glintRgb[0] - baseRgb[0]) * tint);
-        const cg = Math.round(baseRgb[1] + (glintRgb[1] - baseRgb[1]) * tint);
-        const cb = Math.round(baseRgb[2] + (glintRgb[2] - baseRgb[2]) * tint);
-        const boost = isHovered ? 0.18 : isLatest ? 0.06 : 0;
-        const litEdgeAtten = isHovered
-          ? 1
-          : (0.84 + 0.16 * rightTickFade) * (0.92 + 0.08 * leftEdgeFade);
-        const baseAlpha = isCrest ? (isDark ? 0.72 : 0.68) : (isDark ? 0.42 + light * 0.22 : 0.36 + light * 0.22);
-        const alpha = Math.min(0.88, (baseAlpha + boost) * litEdgeAtten).toFixed(3);
-        ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
-        ctx.fill();
-
-        if (isCrest) {
-          ctx.fillStyle = rimColor;
-          ctx.fillRect(x + radius, y, Math.max(1, slatW - radius * 2), 1);
-        }
-      } else {
-        let textDim = 1;
-        if (isUpHalf) {
-          const topFade = sgSmoothstep(8, Math.max(54, upBarTopY + 6), cy);
-          textDim = (0.28 + 0.72 * topFade) * rightTickFade * leftEdgeFade * xBottomFade;
-        } else {
-          const downFade = sgSmoothstep(downHeaderY - 4, Math.max(downHeaderY + 32, downBarTopY + 6), cy);
-          textDim = (0.28 + 0.72 * downFade) * rightTickFade * leftEdgeFade * xBottomFade;
-        }
-        const hoverBoost = ((isUpHalf && r <= upBaseRow) || (!isUpHalf && r > splitRow && r <= downBaseRow)) && isHovered ? 1.8 : 1;
-        const alpha = (grid.alpha * textDim * hoverBoost).toFixed(4);
-        ctx.fillStyle = `rgba(${gridRgb}, ${alpha})`;
-        ctx.fill();
-      }
-    }
+  if (detailNetTransition.overrideHistory === null) {
+    detailNetMeta = {
+      cols,
+      rows,
+      upBaseRow,
+      downBaseRow,
+      splitRow,
+      originX,
+      originY,
+      pitchX,
+      pitchY,
+      slatW,
+      upSamples,
+      downSamples,
+      buckets: samples?.buckets,
+      upBarTopY,
+      downBarTopY,
+      downHeaderY,
+      rectW: W,
+      rectH: H,
+    };
   }
 
-  fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBarTopY, downBaseLineY, isDark);
+  if (netReveal > 0.004) {
+    const baseRgb = grid.rgb;
+    const gridRgb = baseRgb.join(", ");
+    const glintRgb = grid.glint;
+    const rimColor = isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.44)";
 
-  ctx.save();
-  ctx.strokeStyle = grid.guide;
-  ctx.lineWidth = 1;
-  ctx.setLineDash([2, 3]);
-  [upBarTopY, upBarMidY, upBaseLineY, downBarTopY, downBarMidY, downBaseLineY].forEach((gy) => {
-    const yLine = Math.round(gy) + 0.5;
-    ctx.beginPath();
-    ctx.moveTo(0, yLine);
-    ctx.lineTo(W, yLine);
-    ctx.stroke();
-  });
-  ctx.restore();
+    for (let c = 0; c < cols; c++) {
+      const bucket = bucketForColumn(samples?.buckets, c);
+      const upVal = upSamples[bucket];
+      const downVal = downSamples[bucket];
+      const upLitCount = upVal > 0 ? Math.max(1, Math.round(Math.max(0.08, Math.min(1, upVal / upMax)) * maxBarRows)) : 0;
+      const downLitCount = downVal > 0 ? Math.max(1, Math.round(Math.max(0.08, Math.min(1, downVal / downMax)) * maxBarRows)) : 0;
+      const upTopLitRow = upBaseRow - upLitCount + 1;
+      const downTopLitRow = downBaseRow - downLitCount + 1;
+
+      const isLatest = c === cols - 1;
+      const isUpHovered = detailNetHover.kind === "up" && detailNetHover.col === c;
+      const isDownHovered = detailNetHover.kind === "down" && detailNetHover.col === c;
+
+      for (let r = 0; r < rows; r++) {
+        const isUpHalf = r < splitRow;
+        const isUpBar = node.online && r <= upBaseRow && r >= upTopLitRow;
+        const isDownBar = node.online && r > splitRow && r <= downBaseRow && r >= downTopLitRow;
+        const isLit = isUpBar || isDownBar;
+        const topLitRow = isUpHalf ? upTopLitRow : downTopLitRow;
+        const isHovered = isUpHalf ? (r <= upBaseRow && isUpHovered) : (r > splitRow && r <= downBaseRow && isDownHovered);
+
+        const x = originX + c * pitchX;
+        const y = originY + r * pitchY;
+        const cx = x + slatW * 0.5;
+        const cy = y + slatH * 0.5;
+
+        const { light, tint } = computeSlatWave(cx, cy, W, H);
+        const rightTickFade = 0.66 + 0.34 * sgSmoothstep(W - 2, W - 44, cx);
+        const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
+        const xBottomFade = isUpHalf
+          ? 0.30 + 0.70 * sgSmoothstep(upBaseLineY + 6, upBaseLineY - 2, cy)
+          : 0.28 + 0.72 * sgSmoothstep(H - 2, downBaseLineY - 2, cy);
+
+        if (!isLit || netReveal < 0.995) {
+          drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
+          let textDim = 1;
+          if (isUpHalf) {
+            const topFade = sgSmoothstep(8, Math.max(54, upBarTopY + 6), cy);
+            textDim = (0.28 + 0.72 * topFade) * rightTickFade * leftEdgeFade * xBottomFade;
+          } else {
+            const downFade = sgSmoothstep(downHeaderY - 4, Math.max(downHeaderY + 32, downBarTopY + 6), cy);
+            textDim = (0.28 + 0.72 * downFade) * rightTickFade * leftEdgeFade * xBottomFade;
+          }
+          const effDim = 1 + (textDim - 1) * netReveal;
+          const hoverBoost = ((isUpHalf && r <= upBaseRow) || (!isUpHalf && r > splitRow && r <= downBaseRow)) && isHovered ? 1.8 : 1;
+          const alpha = (grid.alpha * effDim * hoverBoost).toFixed(4);
+          ctx.fillStyle = `rgba(${gridRgb}, ${alpha})`;
+          ctx.fill();
+        }
+
+        if (isLit) {
+          drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
+          const isCrest = r === topLitRow;
+          const cr = Math.round(baseRgb[0] + (glintRgb[0] - baseRgb[0]) * tint);
+          const cg = Math.round(baseRgb[1] + (glintRgb[1] - baseRgb[1]) * tint);
+          const cb = Math.round(baseRgb[2] + (glintRgb[2] - baseRgb[2]) * tint);
+          const boost = isHovered ? 0.18 : isLatest ? 0.06 : 0;
+          const litEdgeAtten = isHovered
+            ? 1
+            : (0.84 + 0.16 * rightTickFade) * (0.92 + 0.08 * leftEdgeFade);
+          const baseAlpha = isCrest ? (isDark ? 0.72 : 0.68) : (isDark ? 0.42 + light * 0.22 : 0.36 + light * 0.22);
+          const alpha = Math.min(0.88, (baseAlpha + boost) * litEdgeAtten * netReveal).toFixed(3);
+          ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
+          ctx.fill();
+
+          if (isCrest && netReveal > 0.2) {
+            ctx.save();
+            ctx.globalAlpha = netReveal;
+            ctx.fillStyle = rimColor;
+            ctx.fillRect(x + radius, y, Math.max(1, slatW - radius * 2), 1);
+            ctx.restore();
+          }
+        }
+      }
+    }
+
+    fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBarTopY, downBaseLineY, isDark, netReveal, loadingTopEnd, loadingBottomStart);
+
+    ctx.save();
+    ctx.globalAlpha = netReveal;
+    ctx.strokeStyle = grid.guide;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 3]);
+    [upBarTopY, upBarMidY, upBaseLineY, downBarTopY, downBarMidY, downBaseLineY].forEach((gy) => {
+      const yLine = Math.round(gy) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, yLine);
+      ctx.lineTo(W, yLine);
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
 
   const setPos = (id, topPx) => {
     const el = document.getElementById(id);
@@ -3875,19 +4269,6 @@ function drawDetailNetSlatsCanvas() {
   setPos("dnet-down-ymax-row", safeDownMaxTop);
   setPos("dnet-down-ymid-row", safeDownMidTop);
   setPos("dnet-down-x-row", Math.round(downBaseLineY + 7));
-  const setBand = (id, topPx, bottomPx) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.style.top = `${Math.round(topPx)}px`;
-    el.style.height = `${Math.max(20, Math.round(bottomPx - topPx))}px`;
-  };
-  setBand("dnet-up-status", upBarTopY, upBaseLineY);
-  setBand("dnet-down-status", downBarTopY, downBaseLineY);
-
-  const setTxt = (id, txt) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = txt;
-  };
   setTxt("dnet-up-ymax", fmtRateTick(upMax));
   setTxt("dnet-up-ymid", fmtRateTick(upMax * 0.5));
   setTxt("dnet-up-xstart", history ? fmtClock(history.startTime) : "");
@@ -3896,6 +4277,94 @@ function drawDetailNetSlatsCanvas() {
   setTxt("dnet-down-ymid", fmtRateTick(downMax * 0.5));
   setTxt("dnet-down-xstart", history ? fmtClock(history.startTime) : "");
   setTxt("dnet-down-xend", history ? fmtClock(history.endTime) : "");
+}
+
+function runDetailNetAnimation({
+  fromReveal,
+  toReveal,
+  whisperMode = null,
+  exitingWhisperHtml = "",
+  overrideHistory = null,
+  ease = DETAIL_STATE_EASE,
+  duration = toReveal > fromReveal ? DETAIL_STATE_IN_DURATION : DETAIL_STATE_OUT_DURATION,
+}) {
+  const cell = document.getElementById("detail-net-cell");
+  if (!cell) return;
+  cancelDetailNetTransition();
+
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  const effDuration = reducedMotion ? 1 : duration;
+  const statusEl = document.getElementById("dnet-status");
+  const contentEls = DNET_CONTENT_IDS.map((id) => document.getElementById(id)).filter(Boolean);
+
+  for (const id of ["dnet-up-header", "dnet-down-header"]) {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove("invisible");
+  }
+
+  if (statusEl) {
+    if (whisperMode === "out") {
+      statusEl.innerHTML = exitingWhisperHtml || buildDetailWhisperHtml(detailNetLoadingLabel());
+      statusEl.style.opacity = "1";
+      statusEl.style.transform = "translateY(0px)";
+    } else if (whisperMode === "in") {
+      statusEl.innerHTML = buildDetailWhisperHtml(detailNetLoadingLabel());
+      statusEl.style.opacity = "0";
+      statusEl.style.transform = "translateY(3px)";
+    }
+  }
+
+  detailNetTransition.active = true;
+  detailNetTransition.contentReveal = fromReveal;
+  detailNetTransition.overrideHistory = overrideHistory;
+  for (const el of contentEls) el.style.opacity = fromReveal.toFixed(3);
+  drawDetailNetSlatsCanvas();
+
+  const startAt = performance.now();
+  const step = (now) => {
+    const rawT = Math.min(1, (now - startAt) / effDuration);
+    const eased = evalCubicBezier(ease[0], ease[1], ease[2], ease[3], rawT);
+    const curReveal = fromReveal + (toReveal - fromReveal) * eased;
+    detailNetTransition.contentReveal = curReveal;
+
+    for (const el of contentEls) {
+      el.style.opacity = curReveal.toFixed(3);
+    }
+
+    if (statusEl) {
+      if (whisperMode === "out") {
+        const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / 0.55));
+        statusEl.style.opacity = (1 - outT).toFixed(3);
+        statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
+      } else if (whisperMode === "in") {
+        const inRaw = Math.max(0, (rawT - 0.28) / 0.72);
+        const inT = evalCubicBezier(0.45, 0, 0.55, 1, inRaw);
+        statusEl.style.opacity = inT.toFixed(3);
+        statusEl.style.transform = `translateY(${(3 * (1 - inT)).toFixed(2)}px)`;
+      }
+    }
+
+    drawDetailNetSlatsCanvas();
+
+    if (rawT < 1) {
+      detailNetTransition.rafId = requestAnimationFrame(step);
+      return;
+    }
+
+    detailNetTransition.rafId = 0;
+    detailNetTransition.active = false;
+    detailNetTransition.contentReveal = 1;
+    detailNetTransition.overrideHistory = null;
+    for (const el of contentEls) el.style.opacity = "";
+    if (statusEl) {
+      statusEl.style.opacity = "";
+      statusEl.style.transform = "";
+    }
+    renderDetailNetStatus();
+    drawDetailNetSlatsCanvas();
+  };
+
+  detailNetTransition.rafId = requestAnimationFrame(step);
 }
 
 function renderDetailSegments(attribute, options, selected, label, { titleTabs = false } = {}) {
@@ -3917,17 +4386,28 @@ function renderDetailModal() {
     return;
   }
 
+  const prevScrollTop = modal.open ? dialog.scrollTop : 0;
   clearTimeout(detailCloseTimer);
+  cancelDetailChartTransition();
+  cancelDetailNetTransition();
   detailChartHoverCol = -1;
   detailNetHover = { kind: null, col: -1 };
   ensureDetailHistory(node);
-  const pingCount = detailHistory?.ping?.series?.length;
+  const getLivePingCount = () => detailHistory?.ping?.series?.length;
+  const pingCount = getLivePingCount();
   if (pingCount === 0) {
     state.detailTab = "load";
     state.detailPingFocus = -1;
-  } else if (state.detailPingFocus >= pingCount) {
-    state.detailPingFocus = -1;
+    state.detailPingExpanded = false;
+  } else {
+    if (pingCount !== undefined && pingCount <= DETAIL_PING_COLLAPSED_COUNT) {
+      state.detailPingExpanded = false;
+    }
+    if (pingCount !== undefined && state.detailPingFocus >= pingCount) {
+      state.detailPingFocus = -1;
+    }
   }
+  detailChartTransition.pingExpandProgress = state.detailPingExpanded ? 1 : 0;
 
   const ramPctVal = node.online && node.ramTotal > 0 ? (node.ramUsed / node.ramTotal * 100).toFixed(1) + '%' : "—";
   const hasQuota = node.trafficLimitTB > 0;
@@ -3938,19 +4418,23 @@ function renderDetailModal() {
   const pingTipTitle = isZh ? "点击单独查看该线路（再次点击恢复全部）" : "Click to isolate route (click again to show all)";
   const buildDetailLegendHtml = () => {
     const pf = state.detailPingFocus;
+    const livePingCount = getLivePingCount();
     const loadLegendHtml = `
-      <div class="flex flex-wrap items-center gap-4 text-[11px]" style="color: var(--muted-foreground);">
-        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] rounded-[1.5px]" style="background: var(--sg-series-cpu);"></span>CPU (%) · <strong class="mono-num" style="color: var(--foreground);">${node.online ? node.cpu.toFixed(1) + "%" : "—"}</strong></span>
-        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] rounded-[1.5px]" style="background: var(--sg-series-ram);"></span>RAM (%) · <strong class="mono-num" style="color: var(--foreground);">${ramPctVal}</strong> ${node.online && node.ramTotal > 0 ? `<span class="mono-num text-[10.5px]" style="color: var(--sg-subtle-fg);">(${formatCapacity(node.ramUsed)} / ${formatCapacity(node.ramTotal)} GB)</span>` : ""}</span>
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style="color: var(--muted-foreground);">
+        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: var(--sg-series-cpu);"></span>CPU (%) · <strong class="mono-num" style="color: var(--foreground);">${node.online ? node.cpu.toFixed(1) + "%" : "—"}</strong></span>
+        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: var(--sg-series-ram);"></span>RAM (%) · <strong class="mono-num" style="color: var(--foreground);">${ramPctVal}</strong> ${node.online && node.ramTotal > 0 ? `<span class="mono-num text-[10.5px]" style="color: var(--sg-subtle-fg);">(${formatCapacity(node.ramUsed)} / ${formatCapacity(node.ramTotal)} GB)</span>` : ""}</span>
       </div>
     `;
-    if (pingCount === 0) {
+    if (state.detailTab === "load" || livePingCount === 0) {
       return loadLegendHtml;
     }
     const pingPreview = pingSeries(detailHistory?.ping?.series ?? []);
+    if (!pingPreview.length) return "";
+    // Always display all Ping test nodes in the top legend (never collapse legend items)
+    // Pull wrapper left by 8px to cancel .sg-legend-chip's 7px padding + 1px border so the swatch X-axis aligns 1:1 with Load History
     const canIsolate = pingPreview.length > 1;
-    const renderPingChips = (interactive) => `
-      <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+    return `
+      <div class="-mx-2 flex w-[calc(100%+16px)] flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px]">
         ${pingPreview.map((sp, idx) => {
           const lossColor = sp.avgLoss >= 3 ? "var(--sg-danger)" : sp.avgLoss > 0 ? "var(--sg-warn)" : "var(--sg-subtle-fg)";
           const lossTxt = sp.avgLoss == null ? "—" : sp.avgLoss > 0
@@ -3958,11 +4442,11 @@ function renderDetailModal() {
             : (isZh ? "0% 丢包" : "0% loss");
           const latTxt = sp.latest?.value == null ? "—" : `${Math.round(sp.latest.value)}ms`;
           const inner = `
-            <span class="h-[7px] w-[7px] rounded-[1.5px]" style="background: ${sp.swatch};"></span>
-            <span>${escapeHtml(sp.name)} · <strong class="mono-num" style="color: var(--foreground);">${latTxt}</strong> · <span class="mono-num" style="color: ${lossColor};">${lossTxt}</span></span>
+            <span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: ${sp.swatch};"></span>
+            <span class="min-w-0 break-words leading-[1.35]">${escapeHtml(sp.name)} · <strong class="mono-num whitespace-nowrap" style="color: var(--foreground);">${latTxt}</strong> · <span class="mono-num whitespace-nowrap" style="color: ${lossColor};">${lossTxt}</span></span>
           `;
-          if (!interactive || !canIsolate) {
-            return `<span class="sg-legend-chip" style="${!canIsolate ? "cursor: default;" : ""}">${inner}</span>`;
+          if (!canIsolate) {
+            return `<span class="sg-legend-chip" style="cursor: default;">${inner}</span>`;
           }
           return `
             <button type="button" class="sg-legend-chip" data-ping-focus="${idx}" data-focused="${pf === idx}" data-muted="${pf >= 0 && pf !== idx}" title="${pingTipTitle}">
@@ -3972,15 +4456,9 @@ function renderDetailModal() {
         }).join("")}
       </div>
     `;
-    // Grid overlay keeps #detail-legend-slot locked to Ping's exact height in both tabs at every viewport width
-    return `
-      <div class="grid items-start">
-        <div class="col-start-1 row-start-1 invisible pointer-events-none select-none" aria-hidden="true">${renderPingChips(false)}</div>
-        <div class="col-start-1 row-start-1">${state.detailTab === "load" ? loadLegendHtml : renderPingChips(true)}</div>
-      </div>
-    `;
   };
   const legendHtml = buildDetailLegendHtml();
+  const plotHeight = detailPlotHeight(state.detailTab, pingCount, state.detailPingExpanded);
 
   const hasBilling = Boolean(node.billingAmount || node.price) || node.expireDays !== null;
   const cycleLabel =
@@ -4105,9 +4583,10 @@ function renderDetailModal() {
     [node.os, node.arch ? `(${node.arch})` : ""].filter(Boolean).join(" "),
   ].filter(Boolean);
 
+  const staticLoadTitleHtml = `<h2 class="sg-detail-title h-8"><svg aria-hidden="true" class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>${t("loadTab")}</span></h2>`;
   const chartHeaderLeftHtml = pingCount !== 0
     ? renderDetailSegments("data-dtab", [["load", t("loadTab"), DETAIL_LOAD_ICON_SVG], ["ping", t("pingTab"), DETAIL_PING_ICON_SVG]], state.detailTab, isZh ? "图表类型" : "Chart type", { titleTabs: true })
-    : `<h2 class="sg-detail-title h-8"><svg aria-hidden="true" class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>${t("loadTab")}</span></h2>`;
+    : staticLoadTitleHtml;
 
   dialog.innerHTML = `
     <div class="flex items-start justify-between gap-3">
@@ -4152,18 +4631,19 @@ function renderDetailModal() {
     </div>
 
     <div id="detail-chart-card" class="km-load-chart glass-panel relative mt-4 overflow-hidden rounded-lg">
-      <canvas id="detail-slats-canvas" class="absolute inset-0 block h-full w-full cursor-crosshair" aria-hidden="true"></canvas>
-      <div class="relative z-10 px-4 pt-3.5 pb-1">
-        <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          ${chartHeaderLeftHtml}
+      <canvas id="detail-slats-canvas" class="absolute top-0 left-0 block cursor-crosshair" aria-hidden="true"></canvas>
+      <div class="relative z-10 px-4 pt-3.5 pb-0.5">
+        <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div id="detail-chart-header-left" class="contents">${chartHeaderLeftHtml}</div>
           ${renderDetailSegments("data-dhours", [[1, "1h"], [6, "6h"], [24, "24h"]], state.detailHours, isZh ? "时间范围" : "Time range")}
         </div>
-        <div id="detail-legend-slot">${legendHtml}</div>
+        <div id="detail-legend-slot" class="sg-detail-legend-slot">${legendHtml}</div>
       </div>
-      <div id="detail-plot-area" class="pointer-events-none relative z-10 h-[212px] w-full" style="min-height:${Math.max(212, 42 * (pingCount ?? 0) + 36)}px">
-        <span id="detail-history-status" class="pointer-events-none absolute inset-0 z-10 grid place-items-center text-xs empty:hidden" role="status" style="color: var(--muted-foreground);"></span>
+      <div id="detail-plot-area" class="pointer-events-none relative z-10 w-full" style="height:${plotHeight}px">
+        <span id="detail-history-status" class="pointer-events-none absolute inset-0 z-10 grid place-items-center pb-7 text-xs empty:hidden" role="status" style="color: var(--muted-foreground);"></span>
         <div id="detail-yticks" class="absolute inset-0"></div>
         <div id="detail-xticks" class="absolute inset-0"></div>
+        <div id="detail-ping-expand-wrap" class="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center empty:hidden"></div>
         <div id="detail-slats-tip" class="bg-popover pointer-events-none absolute z-20 hidden max-w-[calc(100%-16px)] flex-wrap items-center gap-y-0.5 rounded-sm px-2 py-1 mono-num text-[10px]"></div>
       </div>
     </div>
@@ -4172,8 +4652,7 @@ function renderDetailModal() {
       <!-- Left Card: Node Network & Traffic Micro Slats Chart (1:1 synced with homepage Network & Traffic depth) -->
       <div id="detail-net-cell" class="glass-panel relative flex min-h-[320px] flex-col overflow-hidden rounded-lg">
         <canvas id="detail-net-canvas" class="absolute inset-0 block h-full w-full cursor-crosshair" aria-hidden="true"></canvas>
-        <span id="dnet-up-status" class="pointer-events-none absolute inset-x-0 z-10 grid place-items-center text-xs empty:hidden" role="status" style="color: var(--muted-foreground);"></span>
-        <span id="dnet-down-status" class="pointer-events-none absolute inset-x-0 z-10 grid place-items-center text-xs empty:hidden" role="status" style="color: var(--muted-foreground);"></span>
+        <span id="dnet-status" class="pointer-events-none absolute inset-0 z-10 grid place-items-center pt-6 text-xs empty:hidden" role="status" style="color: var(--muted-foreground);"></span>
 
         <div id="dnet-top-header" class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
           <div class="sg-detail-header flex-wrap">
@@ -4186,7 +4665,7 @@ function renderDetailModal() {
               <span class="whitespace-nowrap">↓ <strong class="font-medium" style="color: var(--foreground);">${formatTrafficGB(node.totalDownGB)}</strong></span>
             </div>
           </div>
-          <div class="flex items-baseline justify-between gap-2">
+          <div id="dnet-up-header" class="flex items-baseline justify-between gap-2${detailHistory?.load === undefined ? " invisible" : ""}">
             <span class="whitespace-nowrap text-[10.5px]" style="color: var(--muted-foreground);">↑ ${isZh ? "上行" : "Upload"}</span>
             ${(() => { const p = formatRateParts(node.online ? node.netOut : 0); return `<span class="mono-num whitespace-nowrap text-[11.5px] font-semibold">${p.value} <span class="text-[9.5px] font-normal" style="color: var(--sg-subtle-fg);">${p.unit}</span></span>`; })()}
           </div>
@@ -4199,7 +4678,7 @@ function renderDetailModal() {
           <span id="dnet-up-xend"></span>
         </div>
 
-        <div id="dnet-down-header" class="pointer-events-none absolute inset-x-0 z-10 flex items-baseline justify-between gap-2 px-4">
+        <div id="dnet-down-header" class="pointer-events-none absolute inset-x-0 z-10 flex items-baseline justify-between gap-2 px-4${detailHistory?.load === undefined ? " invisible" : ""}">
           <span class="text-[10.5px]" style="color: var(--muted-foreground);">↓ ${isZh ? "下行" : "Download"}</span>
           ${(() => { const p = formatRateParts(node.online ? node.netIn : 0); return `<span class="mono-num text-[11.5px] font-semibold">${p.value} <span class="text-[9.5px] font-normal" style="color: var(--sg-subtle-fg);">${p.unit}</span></span>`; })()}
         </div>
@@ -4246,6 +4725,7 @@ function renderDetailModal() {
     });
   } else {
     modal.setAttribute("data-open", "true");
+    if (prevScrollTop) dialog.scrollTop = prevScrollTop;
   }
 
   const detailCanvas = document.getElementById("detail-slats-canvas");
@@ -4376,54 +4856,701 @@ function renderDetailModal() {
     });
   }
 
-  drawDetailSlatsChartCanvas();
-  drawDetailNetSlatsCanvas();
-  requestAnimationFrame(() => {
-    drawDetailSlatsChartCanvas();
-    drawDetailNetSlatsCanvas();
-  });
+  const legendSlotEl = document.getElementById("detail-legend-slot");
+
+  const syncPingFocusChipAttrs = () => {
+    const pf = state.detailPingFocus;
+    dialog.querySelectorAll("[data-ping-focus]").forEach((chip) => {
+      const cIdx = Number(chip.getAttribute("data-ping-focus"));
+      chip.setAttribute("data-focused", String(pf === cIdx));
+      chip.setAttribute("data-muted", String(pf >= 0 && pf !== cIdx));
+    });
+  };
 
   const bindPingFocusButtons = () => {
     dialog.querySelectorAll("[data-ping-focus]").forEach((b) => {
       b.addEventListener("click", () => {
         const idx = Number(b.getAttribute("data-ping-focus"));
-        state.detailPingFocus = state.detailPingFocus === idx ? -1 : idx;
-        const pf = state.detailPingFocus;
-        dialog.querySelectorAll("[data-ping-focus]").forEach((chip) => {
-          const cIdx = Number(chip.getAttribute("data-ping-focus"));
-          chip.setAttribute("data-focused", String(pf === cIdx));
-          chip.setAttribute("data-muted", String(pf >= 0 && pf !== cIdx));
-        });
+        const nextFocus = state.detailPingFocus === idx ? -1 : idx;
+        const card = document.getElementById("detail-chart-card");
+        const plotArea = document.getElementById("detail-plot-area");
+        const wasExpanded = Boolean(state.detailPingExpanded);
+        const fromExpand = detailChartTransition.active
+          ? detailChartTransition.pingExpandProgress
+          : (wasExpanded ? 1 : 0);
+        const fromLegendH = legendSlotEl ? (legendSlotEl.offsetHeight || 24) : 24;
+        const fromPlotH = plotArea ? (plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT) : DETAIL_PLOT_BASE_HEIGHT;
+        const fromCardH = card ? (card.offsetHeight || 290) : 290;
+        const fromDialogH = dialog.offsetHeight;
+        const fromDialogScrollH = dialog.scrollHeight;
+
+        state.detailPingFocus = nextFocus;
+        // Isolating a single route always displays at the standard single-track height (never stretched)
+        if (nextFocus >= 0 && state.detailPingExpanded) {
+          state.detailPingExpanded = false;
+        }
+        syncPingFocusChipAttrs();
+        renderDetailPingExpandButton();
         detailChartHoverCol = -1;
         if (detailTip) {
           detailTip.classList.add("hidden");
           detailTip.classList.remove("inline-flex");
         }
-        drawDetailSlatsChartCanvas();
+
+        const toPlotH = detailPlotHeight("ping", getLivePingCount() ?? 0, state.detailPingExpanded);
+        if (card && plotArea && legendSlotEl && (Math.abs(toPlotH - fromPlotH) >= 1 || wasExpanded !== Boolean(state.detailPingExpanded))) {
+          runDetailChartAnimation({
+            fromLegendH,
+            toLegendH: fromLegendH,
+            fromPlotH,
+            toPlotH,
+            fromCardH,
+            fromDialogH,
+            fromDialogScrollH,
+            fromExpand,
+            toExpand: 0,
+            fromReveal: 0,
+            toReveal: 1,
+            ease: DETAIL_EXPAND_EASE,
+            duration: 380,
+            animateChevron: true,
+            fadeLegend: false,
+            anchorPlotBoxTop: plotArea.offsetTop,
+            anchorPlotBoxH: toPlotH,
+          });
+        } else {
+          cancelDetailChartTransition();
+          drawDetailSlatsChartCanvas();
+        }
       });
     });
   };
 
-  const syncDetailChartInPlace = (rebuildLegend) => {
-    dialog.querySelectorAll("[data-dtab]").forEach((b) => {
-      const active = String(b.dataset.dtab === state.detailTab);
-      b.setAttribute("data-active", active);
-      b.setAttribute("aria-pressed", active);
-    });
-    if (rebuildLegend) {
-      const slot = document.getElementById("detail-legend-slot");
-      if (slot) {
-        slot.innerHTML = buildDetailLegendHtml();
-        bindPingFocusButtons();
+  const measureLegendHeight = (html) => {
+    if (!legendSlotEl) return 24;
+    const probe = document.createElement("div");
+    probe.className = legendSlotEl.className;
+    probe.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;box-sizing:border-box;width:${legendSlotEl.offsetWidth}px;height:auto;margin-inline:0;`;
+    probe.innerHTML = html;
+    legendSlotEl.parentElement.appendChild(probe);
+    const h = Math.max(24, probe.offsetHeight);
+    probe.remove();
+    return h;
+  };
+
+  const renderDetailPingExpandButton = () => {
+    const wrap = document.getElementById("detail-ping-expand-wrap");
+    if (!wrap) return;
+    const livePingCount = detailHistory?.ping?.series?.length ?? 0;
+    if (state.detailTab !== "ping" || livePingCount <= DETAIL_PING_COLLAPSED_COUNT) {
+      wrap.replaceChildren();
+      return;
+    }
+    const expanded = Boolean(state.detailPingExpanded) && state.detailPingFocus < 0;
+    const labelTxt = expanded
+      ? (isZh ? "收起" : "Collapse")
+      : (isZh ? `展开全部 ${livePingCount} 条` : `Show all ${livePingCount}`);
+    const titleTxt = expanded
+      ? (isZh ? "收起其余测速节点" : "Collapse routes")
+      : (isZh ? `展开全部 ${livePingCount} 个测速节点` : `Expand all ${livePingCount} routes`);
+    let btn = document.getElementById("btn-detail-ping-expand");
+    if (!btn) {
+      wrap.innerHTML = `
+        <button id="btn-detail-ping-expand" type="button" class="sg-ping-expand-btn pointer-events-auto" aria-expanded="${expanded}" aria-controls="detail-plot-area" title="${titleTxt}">
+          <span id="detail-ping-expand-label">${labelTxt}</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      `;
+      btn = document.getElementById("btn-detail-ping-expand");
+      btn.addEventListener("click", () => {
+        const nextExpanded = state.detailPingFocus >= 0 ? true : !state.detailPingExpanded;
+        animateDetailPingExpand(nextExpanded);
+      });
+    } else {
+      btn.setAttribute("aria-expanded", String(expanded));
+      btn.setAttribute("title", titleTxt);
+      const lbl = document.getElementById("detail-ping-expand-label");
+      if (lbl) lbl.textContent = labelTxt;
+    }
+  };
+
+  const runDetailChartAnimation = ({
+    fromLegendH,
+    toLegendH,
+    fromPlotH,
+    toPlotH,
+    fromCardH,
+    fromDialogH,
+    fromDialogScrollH,
+    fromExpand,
+    toExpand,
+    fromReveal = 1,
+    toReveal = 1,
+    ease = DETAIL_EXPAND_EASE,
+    duration = 380,
+    animateChevron = false,
+    fadeLegend = false,
+    fadeExpandBtn = false,
+    whisperMode = null,
+    exitingWhisperHtml = "",
+    targetStatusText = "",
+    overrideHistory = null,
+    overrideTab = null,
+    anchorPlotBoxTop = null,
+    anchorPlotBoxH = null,
+    onComplete = null,
+  }) => {
+    const card = document.getElementById("detail-chart-card");
+    const plotArea = document.getElementById("detail-plot-area");
+    if (!card || !plotArea || !legendSlotEl) return;
+
+    if (detailChartTransition.rafId) {
+      cancelAnimationFrame(detailChartTransition.rafId);
+      detailChartTransition.rafId = 0;
+    }
+
+    const deltaCardH = (toLegendH - fromLegendH) + (toPlotH - fromPlotH);
+    const toCardH = fromCardH + deltaCardH;
+    const maxCardH = Math.ceil(Math.max(fromCardH, toCardH));
+    const maxDialogH = Math.floor(window.innerHeight * 0.88);
+    const toDialogH = Math.min(maxDialogH, Math.max(0, fromDialogScrollH + deltaCardH));
+    const syncDialogHeight = Math.abs(toDialogH - fromDialogH) >= 0.75;
+    const syncLegendHeight = Math.abs(toLegendH - fromLegendH) >= 0.5;
+    const expandSvg = animateChevron ? document.querySelector("#btn-detail-ping-expand svg") : null;
+    const legendInner = fadeLegend ? legendSlotEl.firstElementChild : null;
+    const expandWrap = fadeExpandBtn ? document.getElementById("detail-ping-expand-wrap") : null;
+    const statusEl = whisperMode ? document.getElementById("detail-history-status") : null;
+    let swappedToTargetStatus = false;
+
+    if (expandSvg) {
+      expandSvg.style.transition = "none";
+      expandSvg.style.transform = `rotate(${(fromExpand * 180).toFixed(2)}deg)`;
+    }
+    if (syncLegendHeight) {
+      legendSlotEl.style.height = `${fromLegendH.toFixed(2)}px`;
+    }
+    plotArea.style.height = `${fromPlotH.toFixed(2)}px`;
+    if (syncDialogHeight) {
+      dialog.style.height = `${fromDialogH.toFixed(2)}px`;
+    }
+    if (legendInner) {
+      legendInner.style.opacity = fromReveal.toFixed(3);
+    }
+    if (expandWrap) {
+      expandWrap.style.opacity = fromReveal.toFixed(3);
+      expandWrap.style.transform = `translateY(${((1 - fromReveal) * 3).toFixed(2)}px)`;
+    }
+    if (statusEl) {
+      if (whisperMode === "out") {
+        statusEl.innerHTML = exitingWhisperHtml || buildDetailWhisperHtml(detailChartLoadingLabel());
+        statusEl.style.opacity = "1";
+        statusEl.style.transform = "translateY(0px)";
+      } else if (whisperMode === "in") {
+        statusEl.innerHTML = buildDetailWhisperHtml(detailChartLoadingLabel());
+        statusEl.style.opacity = "0";
+        statusEl.style.transform = "translateY(3px)";
       }
     }
+
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const effDuration = reducedMotion ? 1 : duration;
+    const startAt = performance.now();
+
+    detailChartTransition.active = true;
+    detailChartTransition.pingExpandProgress = fromExpand;
+    detailChartTransition.contentReveal = fromReveal;
+    detailChartTransition.canvasMinHeight = maxCardH;
+    detailChartTransition.anchorPlotBoxTop = anchorPlotBoxTop;
+    detailChartTransition.anchorPlotBoxH = anchorPlotBoxH;
+    detailChartTransition.overrideHistory = overrideHistory;
+    detailChartTransition.overrideTab = overrideTab;
+
+    drawDetailSlatsChartCanvas();
+
+    const step = (now) => {
+      const rawT = Math.min(1, (now - startAt) / effDuration);
+      const eased = evalCubicBezier(ease[0], ease[1], ease[2], ease[3], rawT);
+      const curLegendH = fromLegendH + (toLegendH - fromLegendH) * eased;
+      const curPlotH = fromPlotH + (toPlotH - fromPlotH) * eased;
+      const curExpand = fromExpand + (toExpand - fromExpand) * eased;
+      const curReveal = fromReveal + (toReveal - fromReveal) * eased;
+
+      detailChartTransition.pingExpandProgress = curExpand;
+      detailChartTransition.contentReveal = curReveal;
+
+      if (syncLegendHeight) {
+        legendSlotEl.style.height = `${curLegendH.toFixed(2)}px`;
+      }
+      plotArea.style.height = `${curPlotH.toFixed(2)}px`;
+      if (syncDialogHeight) {
+        dialog.style.height = `${(fromDialogH + (toDialogH - fromDialogH) * eased).toFixed(2)}px`;
+      }
+      if (expandSvg) {
+        expandSvg.style.transform = `rotate(${(curExpand * 180).toFixed(2)}deg)`;
+      }
+      if (legendInner) {
+        legendInner.style.opacity = curReveal.toFixed(3);
+      }
+      if (expandWrap) {
+        expandWrap.style.opacity = curReveal.toFixed(3);
+        expandWrap.style.transform = `translateY(${((1 - curReveal) * 3).toFixed(2)}px)`;
+      }
+      if (statusEl) {
+        if (whisperMode === "out") {
+          if (targetStatusText) {
+            if (rawT < 0.45) {
+              const outT = evalCubicBezier(0.45, 0, 0.55, 1, rawT / 0.45);
+              statusEl.style.opacity = (1 - outT).toFixed(3);
+              statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
+            } else {
+              if (!swappedToTargetStatus) {
+                swappedToTargetStatus = true;
+                statusEl.textContent = targetStatusText;
+              }
+              const inT = evalCubicBezier(0.45, 0, 0.55, 1, (rawT - 0.45) / 0.55);
+              statusEl.style.opacity = inT.toFixed(3);
+              statusEl.style.transform = `translateY(${(3 * (1 - inT)).toFixed(2)}px)`;
+            }
+          } else {
+            const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / 0.55));
+            statusEl.style.opacity = (1 - outT).toFixed(3);
+            statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
+          }
+        } else if (whisperMode === "in") {
+          const inRaw = Math.max(0, (rawT - 0.28) / 0.72);
+          const inT = evalCubicBezier(0.45, 0, 0.55, 1, inRaw);
+          statusEl.style.opacity = inT.toFixed(3);
+          statusEl.style.transform = `translateY(${(3 * (1 - inT)).toFixed(2)}px)`;
+        }
+      }
+
+      drawDetailSlatsChartCanvas();
+
+      if (rawT < 1) {
+        detailChartTransition.rafId = requestAnimationFrame(step);
+        return;
+      }
+
+      detailChartTransition.rafId = 0;
+      detailChartTransition.active = false;
+      detailChartTransition.pingExpandProgress = toExpand;
+      detailChartTransition.contentReveal = 1;
+      detailChartTransition.canvasMinHeight = 0;
+      detailChartTransition.anchorPlotBoxTop = null;
+      detailChartTransition.anchorPlotBoxH = null;
+      detailChartTransition.overrideHistory = null;
+      detailChartTransition.overrideTab = null;
+
+      legendSlotEl.style.height = "";
+      plotArea.style.height = `${toPlotH}px`;
+      dialog.style.height = "";
+      if (expandSvg) {
+        expandSvg.style.transition = "";
+        expandSvg.style.transform = "";
+      }
+      if (legendInner) {
+        legendInner.style.opacity = "";
+      }
+      if (expandWrap) {
+        expandWrap.style.opacity = "";
+        expandWrap.style.transform = "";
+      }
+      if (statusEl) {
+        statusEl.style.opacity = "";
+        statusEl.style.transform = "";
+      }
+      onComplete?.();
+      renderDetailChartStatus();
+      drawDetailSlatsChartCanvas();
+    };
+
+    detailChartTransition.rafId = requestAnimationFrame(step);
+  };
+
+  const animateDetailPingExpand = (nextExpanded) => {
+    const card = document.getElementById("detail-chart-card");
+    const plotArea = document.getElementById("detail-plot-area");
+    const livePingCount = getLivePingCount() ?? 0;
+    if (!card || !plotArea || !legendSlotEl || livePingCount <= DETAIL_PING_COLLAPSED_COUNT) return;
+
+    const wasIsolated = state.detailPingFocus >= 0;
+    const fromExpand = wasIsolated
+      ? 0
+      : (detailChartTransition.active
+        ? detailChartTransition.pingExpandProgress
+        : (state.detailPingExpanded ? 1 : 0));
+    const fromLegendH = legendSlotEl.offsetHeight || 24;
+    const fromPlotH = plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT;
+    const fromCardH = card.offsetHeight || 290;
+    const fromDialogH = dialog.offsetHeight;
+    const fromDialogScrollH = dialog.scrollHeight;
+
+    if (wasIsolated) {
+      state.detailPingFocus = -1;
+      syncPingFocusChipAttrs();
+    }
+    state.detailPingExpanded = nextExpanded;
     detailChartHoverCol = -1;
     if (detailTip) {
       detailTip.classList.add("hidden");
       detailTip.classList.remove("inline-flex");
     }
-    renderDetailHistoryStatus();
+
+    renderDetailPingExpandButton();
+    const toPlotH = detailPlotHeight("ping", livePingCount, nextExpanded);
+
+    // Top legend always shows all Ping nodes, so its height and plotBoxTop remain 100% frozen during expand/collapse
+    runDetailChartAnimation({
+      fromLegendH,
+      toLegendH: fromLegendH,
+      fromPlotH,
+      toPlotH,
+      fromCardH,
+      fromDialogH,
+      fromDialogScrollH,
+      fromExpand,
+      toExpand: nextExpanded ? 1 : 0,
+      fromReveal: wasIsolated ? 0 : 1,
+      toReveal: 1,
+      ease: DETAIL_EXPAND_EASE,
+      duration: 380,
+      animateChevron: true,
+      fadeLegend: false,
+      anchorPlotBoxTop: null,
+    });
+  };
+
+  renderDetailPingExpandButton();
+  drawDetailSlatsChartCanvas();
+  requestAnimationFrame(() => {
     drawDetailSlatsChartCanvas();
+  });
+  drawDetailNetSlatsCanvas();
+  requestAnimationFrame(() => {
+    drawDetailNetSlatsCanvas();
+  });
+
+  const syncDetailChartInPlace = (rebuildLegend, prevTab = state.detailTab) => {
+    const card = document.getElementById("detail-chart-card");
+    const plotArea = document.getElementById("detail-plot-area");
+    const fromLegendH = legendSlotEl ? (legendSlotEl.offsetHeight || 24) : 24;
+    const fromPlotH = plotArea ? (plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT) : DETAIL_PLOT_BASE_HEIGHT;
+    const fromCardH = card ? (card.offsetHeight || 290) : 290;
+    const fromDialogH = dialog.offsetHeight;
+    const fromDialogScrollH = dialog.scrollHeight;
+    const prevPlotTop = plotArea ? plotArea.offsetTop : 0;
+    const prevPingExpanded = state.detailPingExpanded;
+    const wasLoading = detailHistory?.[prevTab] === undefined;
+    const isNowLoading = detailHistory?.[state.detailTab] === undefined;
+    const livePingCount = getLivePingCount();
+
+    cancelDetailChartTransition();
+    if (state.detailTab === "load") {
+      state.detailPingExpanded = false;
+      detailChartTransition.pingExpandProgress = 0;
+    }
+
+    dialog.querySelectorAll("[data-dtab]").forEach((b) => {
+      const active = String(b.dataset.dtab === state.detailTab);
+      b.setAttribute("data-active", active);
+      b.setAttribute("aria-pressed", active);
+    });
+
+    const nextLegendHtml = rebuildLegend ? buildDetailLegendHtml() : null;
+    const toLegendH = rebuildLegend ? measureLegendHeight(nextLegendHtml) : fromLegendH;
+    const toPlotH = detailPlotHeight(state.detailTab, livePingCount, state.detailPingExpanded);
+
+    detailChartHoverCol = -1;
+    if (detailTip) {
+      detailTip.classList.add("hidden");
+      detailTip.classList.remove("inline-flex");
+    }
+
+    if (!wasLoading && isNowLoading && card && plotArea && legendSlotEl) {
+      // Completed -> Loading ease-in-out when switching from a loaded tab to a still-loading tab
+      const prevHist = detailHistory?.[prevTab];
+      const keepPrevPingLegend = prevTab === "ping";
+      if (!keepPrevPingLegend && rebuildLegend) {
+        legendSlotEl.innerHTML = nextLegendHtml;
+        bindPingFocusButtons();
+      }
+      runDetailChartAnimation({
+        fromLegendH,
+        toLegendH,
+        fromPlotH,
+        toPlotH,
+        fromCardH,
+        fromDialogH,
+        fromDialogScrollH,
+        fromExpand: prevPingExpanded ? 1 : 0,
+        toExpand: prevPingExpanded ? 1 : 0,
+        fromReveal: 1,
+        toReveal: 0,
+        ease: DETAIL_STATE_EASE,
+        duration: DETAIL_STATE_OUT_DURATION,
+        fadeLegend: keepPrevPingLegend ? "out" : false,
+        fadeExpandBtn: keepPrevPingLegend && (livePingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT ? "out" : false,
+        whisperMode: "in",
+        overrideHistory: prevHist,
+        overrideTab: prevTab,
+        anchorPlotBoxTop: prevPlotTop,
+        anchorPlotBoxH: fromPlotH,
+        onComplete: () => {
+          if (keepPrevPingLegend && rebuildLegend) {
+            legendSlotEl.innerHTML = nextLegendHtml;
+            bindPingFocusButtons();
+          }
+          renderDetailPingExpandButton();
+        },
+      });
+      return;
+    }
+
+    if (rebuildLegend && legendSlotEl) {
+      legendSlotEl.innerHTML = nextLegendHtml;
+      bindPingFocusButtons();
+    }
+    renderDetailPingExpandButton();
+
+    if (wasLoading && !isNowLoading && card && plotArea && legendSlotEl) {
+      // Loading -> Completed ease-in-out when switching from a loading tab to an already-loaded tab
+      const targetPlotBoxTop = prevPlotTop + (toLegendH - fromLegendH);
+      runDetailChartAnimation({
+        fromLegendH,
+        toLegendH,
+        fromPlotH,
+        toPlotH,
+        fromCardH,
+        fromDialogH,
+        fromDialogScrollH,
+        fromExpand: state.detailPingExpanded ? 1 : 0,
+        toExpand: state.detailPingExpanded ? 1 : 0,
+        fromReveal: 0,
+        toReveal: 1,
+        ease: DETAIL_STATE_EASE,
+        duration: DETAIL_STATE_IN_DURATION,
+        fadeLegend: "in",
+        fadeExpandBtn: state.detailTab === "ping" && (livePingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT ? "in" : false,
+        whisperMode: "out",
+        exitingWhisperHtml: buildDetailWhisperHtml(detailChartLoadingLabel(prevTab)),
+        targetStatusText: historyStatus(state.detailTab),
+        anchorPlotBoxTop: targetPlotBoxTop,
+        anchorPlotBoxH: toPlotH,
+      });
+      return;
+    }
+
+    renderDetailChartStatus();
+
+    const heightChanges = Math.abs(toLegendH - fromLegendH) >= 1 || Math.abs(toPlotH - fromPlotH) >= 1;
+    if (heightChanges && card && plotArea && legendSlotEl) {
+      const targetPlotBoxTop = prevPlotTop + (toLegendH - fromLegendH);
+      runDetailChartAnimation({
+        fromLegendH,
+        toLegendH,
+        fromPlotH,
+        toPlotH,
+        fromCardH,
+        fromDialogH,
+        fromDialogScrollH,
+        fromExpand: state.detailPingExpanded ? 1 : 0,
+        toExpand: state.detailPingExpanded ? 1 : 0,
+        fromReveal: 0,
+        toReveal: 1,
+        ease: DETAIL_EXPAND_EASE,
+        duration: 380,
+        animateChevron: false,
+        fadeLegend: "in",
+        anchorPlotBoxTop: targetPlotBoxTop,
+        anchorPlotBoxH: toPlotH,
+      });
+    } else {
+      if (legendSlotEl) legendSlotEl.style.height = "";
+      if (plotArea) plotArea.style.height = `${toPlotH}px`;
+      drawDetailSlatsChartCanvas();
+    }
+  };
+
+  const transitionToLoading = (prevHistory, prevTab, prevPingExpanded) => {
+    const card = document.getElementById("detail-chart-card");
+    const plotArea = document.getElementById("detail-plot-area");
+    const fromLegendH = legendSlotEl ? (legendSlotEl.offsetHeight || 24) : 24;
+    const fromPlotH = plotArea ? (plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT) : DETAIL_PLOT_BASE_HEIGHT;
+    const fromCardH = card ? (card.offsetHeight || 290) : 290;
+    const fromDialogH = dialog.offsetHeight;
+    const fromDialogScrollH = dialog.scrollHeight;
+    const prevPlotTop = plotArea ? plotArea.offsetTop : 0;
+
+    const wasChartLoaded = prevHistory?.[prevTab] !== undefined;
+    const wasNetLoaded = prevHistory?.load !== undefined;
+
+    detailChartHoverCol = -1;
+    detailNetHover = { kind: null, col: -1 };
+    if (detailTip) {
+      detailTip.classList.add("hidden");
+      detailTip.classList.remove("inline-flex");
+    }
+    if (dnetTip) dnetTip.classList.add("hidden");
+
+    if (wasNetLoaded) {
+      runDetailNetAnimation({
+        fromReveal: 1,
+        toReveal: 0,
+        whisperMode: "in",
+        overrideHistory: prevHistory.load,
+        ease: DETAIL_STATE_EASE,
+        duration: DETAIL_STATE_OUT_DURATION,
+      });
+    } else {
+      renderDetailNetStatus();
+      drawDetailNetSlatsCanvas();
+    }
+
+    if (wasChartLoaded && card && plotArea && legendSlotEl) {
+      const toLegendH = prevTab === "ping" ? 24 : fromLegendH;
+      const toPlotH = DETAIL_PLOT_BASE_HEIGHT;
+      const hadPingExpandBtn = prevTab === "ping" && (prevHistory?.ping?.series?.length ?? 0) > DETAIL_PING_COLLAPSED_COUNT;
+      runDetailChartAnimation({
+        fromLegendH,
+        toLegendH,
+        fromPlotH,
+        toPlotH,
+        fromCardH,
+        fromDialogH,
+        fromDialogScrollH,
+        fromExpand: prevPingExpanded ? 1 : 0,
+        toExpand: prevPingExpanded ? 1 : 0,
+        fromReveal: 1,
+        toReveal: 0,
+        ease: DETAIL_STATE_EASE,
+        duration: DETAIL_STATE_OUT_DURATION,
+        fadeLegend: prevTab === "ping" ? "out" : false,
+        fadeExpandBtn: hadPingExpandBtn ? "out" : false,
+        whisperMode: "in",
+        overrideHistory: prevHistory[prevTab],
+        overrideTab: prevTab,
+        anchorPlotBoxTop: prevPlotTop,
+        anchorPlotBoxH: fromPlotH,
+        onComplete: () => {
+          if (prevTab === "ping" && legendSlotEl) {
+            legendSlotEl.innerHTML = "";
+          }
+          renderDetailPingExpandButton();
+        },
+      });
+    } else {
+      renderDetailPingExpandButton();
+      renderDetailChartStatus();
+      drawDetailSlatsChartCanvas();
+    }
+  };
+
+  const onHistorySettled = (settledTab) => {
+    const card = document.getElementById("detail-chart-card");
+    const plotArea = document.getElementById("detail-plot-area");
+
+    if (settledTab === "load") {
+      runDetailNetAnimation({
+        fromReveal: 0,
+        toReveal: 1,
+        whisperMode: "out",
+        exitingWhisperHtml: buildDetailWhisperHtml(detailNetLoadingLabel()),
+        ease: DETAIL_STATE_EASE,
+        duration: DETAIL_STATE_IN_DURATION,
+      });
+
+      if (state.detailTab === "load" && card && plotArea && legendSlotEl) {
+        const curLegendH = legendSlotEl.offsetHeight || 24;
+        const curPlotH = plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT;
+        runDetailChartAnimation({
+          fromLegendH: curLegendH,
+          toLegendH: curLegendH,
+          fromPlotH: curPlotH,
+          toPlotH: curPlotH,
+          fromCardH: card.offsetHeight || 290,
+          fromDialogH: dialog.offsetHeight,
+          fromDialogScrollH: dialog.scrollHeight,
+          fromExpand: 0,
+          toExpand: 0,
+          fromReveal: 0,
+          toReveal: 1,
+          ease: DETAIL_STATE_EASE,
+          duration: DETAIL_STATE_IN_DURATION,
+          fadeLegend: false,
+          whisperMode: "out",
+          exitingWhisperHtml: buildDetailWhisperHtml(detailChartLoadingLabel("load")),
+          targetStatusText: historyStatus("load"),
+        });
+      }
+      return;
+    }
+
+    if (settledTab === "ping") {
+      const livePingCount = getLivePingCount();
+      if (livePingCount === 0) {
+        const headerLeftEl = document.getElementById("detail-chart-header-left");
+        if (headerLeftEl) headerLeftEl.innerHTML = staticLoadTitleHtml;
+        if (state.detailTab === "ping") {
+          state.detailTab = "load";
+          state.detailPingFocus = -1;
+          state.detailPingExpanded = false;
+          syncDetailChartInPlace(true, "ping");
+        }
+        return;
+      }
+      if (livePingCount !== undefined && livePingCount <= DETAIL_PING_COLLAPSED_COUNT) {
+        state.detailPingExpanded = false;
+      }
+      if (livePingCount !== undefined && state.detailPingFocus >= livePingCount) {
+        state.detailPingFocus = -1;
+      }
+      if (state.detailTab === "ping" && card && plotArea && legendSlotEl) {
+        const fromLegendH = legendSlotEl.offsetHeight || 24;
+        const fromPlotH = plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT;
+        const fromCardH = card.offsetHeight || 290;
+        const fromDialogH = dialog.offsetHeight;
+        const fromDialogScrollH = dialog.scrollHeight;
+        const prevPlotTop = plotArea.offsetTop;
+
+        const nextLegendHtml = buildDetailLegendHtml();
+        const toLegendH = measureLegendHeight(nextLegendHtml);
+        const toPlotH = detailPlotHeight("ping", livePingCount, state.detailPingExpanded);
+
+        legendSlotEl.innerHTML = nextLegendHtml;
+        bindPingFocusButtons();
+        renderDetailPingExpandButton();
+
+        const targetPlotBoxTop = prevPlotTop + (toLegendH - fromLegendH);
+        runDetailChartAnimation({
+          fromLegendH,
+          toLegendH,
+          fromPlotH,
+          toPlotH,
+          fromCardH,
+          fromDialogH,
+          fromDialogScrollH,
+          fromExpand: 0,
+          toExpand: state.detailPingExpanded ? 1 : 0,
+          fromReveal: 0,
+          toReveal: 1,
+          ease: DETAIL_STATE_EASE,
+          duration: DETAIL_STATE_IN_DURATION,
+          fadeLegend: nextLegendHtml ? "in" : false,
+          fadeExpandBtn: (livePingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT ? "in" : false,
+          whisperMode: "out",
+          exitingWhisperHtml: buildDetailWhisperHtml(detailChartLoadingLabel("ping")),
+          targetStatusText: historyStatus("ping"),
+          anchorPlotBoxTop: targetPlotBoxTop,
+          anchorPlotBoxH: toPlotH,
+        });
+      }
+    }
+  };
+
+  activeDetailModalHandlers = {
+    uuid: node.uuid,
+    onHistorySettled,
+    transitionToLoading,
   };
 
   renderDetailHistoryStatus();
@@ -4446,16 +5573,28 @@ function renderDetailModal() {
     b.addEventListener("click", () => {
       const nextTab = b.getAttribute("data-dtab");
       if (state.detailTab === nextTab) return;
+      const prevTab = state.detailTab;
       state.detailTab = nextTab;
-      syncDetailChartInPlace(true);
+      syncDetailChartInPlace(true, prevTab);
     });
   });
   dialog.querySelectorAll("[data-dhours]").forEach((b) => {
     b.addEventListener("click", () => {
       const nextHours = Number(b.getAttribute("data-dhours"));
       if (state.detailHours === nextHours) return;
+      const prevHistory = detailHistory;
+      const prevTab = state.detailTab;
+      const prevPingExpanded = state.detailPingExpanded;
       state.detailHours = nextHours;
-      renderDetailModal();
+      state.detailPingExpanded = false;
+      state.detailPingFocus = -1;
+      dialog.querySelectorAll("[data-dhours]").forEach((btn) => {
+        const active = String(Number(btn.dataset.dhours) === state.detailHours);
+        btn.setAttribute("data-active", active);
+        btn.setAttribute("aria-pressed", active);
+      });
+      ensureDetailHistory(node);
+      transitionToLoading(prevHistory, prevTab, prevPingExpanded);
     });
   });
   bindPingFocusButtons();
@@ -5505,6 +6644,91 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
         drawWorldMapCanvas();
       },
       onOpenDetailLoadingPreview: () => {
+        const ensurePreviewNode = () => {
+          if (!state.nodes.length) {
+            state.nodes = [{
+              uuid: 'preview-node-1',
+              name: 'Tokyo Edge · Preview',
+              region: 'JP',
+              flag: '🇯🇵',
+              group: 'Asia',
+              city: '东京',
+              lng: 139.69,
+              lat: 35.69,
+              os: 'Debian 12',
+              kernel: '6.1.0-amd64',
+              virt: 'KVM',
+              arch: 'x86_64',
+              cpu_name: 'AMD EPYC 7763',
+              cores: 4,
+              physicalCores: 4,
+              gpuName: '',
+              public_remark: '',
+              online: true,
+              hasTelemetry: true,
+              updatedAt: new Date().toISOString(),
+              weight: 1,
+              tags: ['Preview', 'Solid Glass'],
+              price: '',
+              billingAmount: '',
+              billingCycleDays: 0,
+              autoRenewal: false,
+              expiredDate: '',
+              expireDays: null,
+              uptimeSec: 1_240_000,
+              cpu: 24.6,
+              ramUsed: 3.8,
+              ramTotal: 8,
+              diskUsed: 18.4,
+              diskTotal: 80,
+              swapUsed: 0,
+              swapTotal: 2,
+              swapUsedGB: 0,
+              swapTotalGB: 2,
+              netIn: 18.4,
+              netOut: 42.7,
+              trafficUsedTB: 0.42,
+              trafficLimitTB: 2,
+              totalUpGB: 431,
+              totalDownGB: 367,
+              load: 0.42,
+              load5: 0.38,
+              load15: 0.35,
+              temp: 0,
+              proc: 128,
+              tcp: 64,
+              udp: 12,
+            }];
+          }
+          return state.nodes[0];
+        };
+        const previewNode = ensurePreviewNode();
+        clearTimeout(previewDetailTransitionTimer);
+        const modalEl = document.getElementById("detail-modal");
+        const reuseOpen = Boolean(modalEl?.open && activeDetailModalHandlers?.uuid === previewNode.uuid);
+        const prevHistory = detailHistory;
+        const prevTab = state.detailTab;
+        const prevPingExpanded = state.detailPingExpanded;
+        state.selectedNodeId = previewNode.uuid;
+        state.detailPingFocus = -1;
+        state.detailPingExpanded = false;
+        detailHistory = {
+          uuid: previewNode.uuid,
+          hours: state.detailHours,
+          load: undefined,
+          ping: undefined,
+          previewMode: 'static',
+          controller: new AbortController(),
+        };
+        if (reuseOpen) {
+          activeDetailModalHandlers.transitionToLoading(prevHistory, prevTab, prevPingExpanded);
+        } else {
+          cancelDetailChartTransition();
+          cancelDetailNetTransition();
+          renderDetailModal();
+        }
+      },
+      onOpenDetailTransitionPreview: () => {
         if (!state.nodes.length) {
           state.nodes = [{
             uuid: 'preview-node-1',
@@ -5560,14 +6784,15 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
             udp: 12,
           }];
         }
-        state.selectedNodeId = state.nodes[0].uuid;
-        detailHistory = {
-          uuid: state.nodes[0].uuid,
-          hours: state.detailHours,
-          load: undefined,
-          ping: undefined,
-          controller: new AbortController(),
-        };
+        const previewNode = state.nodes[0];
+        clearTimeout(previewDetailTransitionTimer);
+        state.selectedNodeId = previewNode.uuid;
+        state.detailTab = 'load';
+        state.detailPingFocus = -1;
+        state.detailPingExpanded = false;
+        cancelDetailChartTransition();
+        cancelDetailNetTransition();
+        detailHistory = { previewMode: 'transition' };
         renderDetailModal();
       },
       getStageLabel: (stage) => {

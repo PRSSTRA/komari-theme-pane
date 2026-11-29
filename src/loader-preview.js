@@ -21,6 +21,7 @@ export function mountLoaderPreview({
   onTriggerWordmarkShuffle,
   onSetEmbeddedActive,
   onOpenDetailLoadingPreview,
+  onOpenDetailTransitionPreview,
   getStageLabel,
 }) {
   const stage = document.getElementById('sg-stage');
@@ -77,6 +78,8 @@ export function mountLoaderPreview({
       <button type="button" data-slot="button" data-variant="outline" data-preview-replay class="${actionBtnCls}">重播入场</button>
 
       <button type="button" data-slot="button" data-variant="outline" data-preview-detail class="${actionBtnCls}">详情图表加载</button>
+
+      <button type="button" data-slot="button" data-variant="outline" data-preview-detail-transition class="${actionBtnCls}">详情加载→完成</button>
     </div>
   `;
 
@@ -203,6 +206,21 @@ export function mountLoaderPreview({
     onOpenDetailLoadingPreview?.();
     syncDock();
   });
+
+  dock.querySelector('[data-preview-detail-transition]').addEventListener('click', async () => {
+    onSetEmbeddedActive?.(false);
+    await globalLoader.hide({ immediate: true });
+    onOpenDetailTransitionPreview?.();
+    syncDock();
+  });
+
+  if (new URLSearchParams(window.location.search).get('demo') === 'detail') {
+    onSetEmbeddedActive?.(false);
+    void globalLoader.hide({ immediate: true }).then(() => {
+      onOpenDetailTransitionPreview?.();
+      syncDock();
+    });
+  }
 
   syncDock();
 }
