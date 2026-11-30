@@ -12,11 +12,18 @@
     </style>
     <script>
       try {
-        var p = JSON.parse(localStorage.getItem('komari-pane-preferences') || '{}');
-        var m = p && typeof p.appearance === 'string' ? p.appearance : 'dark';
-        var dark = m === 'system'
+        var appearance = localStorage.getItem('appearance');
+        var language = localStorage.getItem('language');
+        if (appearance === null || language === null) {
+          var preferences;
+          try { preferences = JSON.parse(localStorage.getItem('komari-pane-preferences')); } catch {}
+          appearance ??= preferences?.appearance;
+          language ??= preferences?.lang;
+        }
+        document.documentElement.lang = typeof language === 'string' && /^en(?:[-_]|$)/i.test(language) ? 'en' : 'zh-CN';
+        var dark = appearance === 'system'
           ? !(window.matchMedia && !window.matchMedia('(prefers-color-scheme: dark)').matches)
-          : m !== 'light';
+          : appearance !== 'light';
         if (dark) document.documentElement.classList.add('dark');
       } catch {
         document.documentElement.classList.add('dark');

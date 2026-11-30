@@ -19,8 +19,12 @@ const preferences = readPreferences();
 
 function readPreferences() {
   try {
-    const stored = JSON.parse(localStorage.getItem(preferencesKey));
-    return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+    const appearance = localStorage.getItem("appearance");
+    const language = localStorage.getItem("language");
+    let stored;
+    try { stored = JSON.parse(localStorage.getItem(preferencesKey)); } catch {}
+    const legacy = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+    return { ...legacy, appearance: appearance ?? legacy.appearance, lang: language ?? legacy.lang };
   } catch { return {}; }
 }
 
@@ -119,7 +123,7 @@ function resolveAppearance(mode) {
 const state = {
   appearance: preferences.appearance === "system" || preferences.appearance === "light" ? preferences.appearance : "dark",
   theme: "dark",      // resolved: "dark" | "light"
-  lang: preferences.lang === "en" ? "en" : "zh-CN",
+  lang: typeof preferences.lang === "string" && /^en(?:[-_]|$)/i.test(preferences.lang) ? "en" : "zh-CN",
   view: "card",
   group: "ALL",
   search: "",
@@ -5456,11 +5460,11 @@ function renderAll({ syncCharts = false } = {}) {
 // ---- Event Listeners ----
 let themeTransitionSeq = 0;
 
-function applyAppearanceChange(nextAppearance) {
+function applyAppearanceChange(nextAppearance, { persist = true } = {}) {
   const nextTheme = resolveAppearance(nextAppearance);
   const themeChanged = nextTheme !== state.theme;
   state.appearance = nextAppearance;
-  storePreferences();
+  if (persist) storePreferences({ syncKomari: true });
 
   const syncRender = () => renderAll({ syncCharts: true });
 
@@ -5495,7 +5499,7 @@ document.querySelectorAll("#theme-tabs [data-appearance]").forEach((tab) => {
 
 if (mediaDark && mediaDark.addEventListener) {
   mediaDark.addEventListener("change", () => {
-    if (state.appearance === "system") applyAppearanceChange("system");
+    if (state.appearance === "system") applyAppearanceChange("system", { persist: false });
   });
 }
 
@@ -5503,7 +5507,7 @@ document.getElementById("btn-view-card").addEventListener("click", () => { state
 document.getElementById("btn-view-table").addEventListener("click", () => { state.view = "table"; renderAll(); });
 document.getElementById("btn-lang").addEventListener("click", () => {
   state.lang = state.lang === "zh-CN" ? "en" : "zh-CN";
-  storePreferences();
+  storePreferences({ syncKomari: true });
   renderAll();
 });
 document.getElementById("btn-online-only").addEventListener("click", () => { state.onlyOnline = !state.onlyOnline; renderAll(); });
@@ -6297,11 +6301,17 @@ function emptyNodesMessage() {
   return t('empty');
 }
 
-function storePreferences() {
+function storePreferences({ syncKomari = false } = {}) {
   const { appearance, lang, mapOverlapMode, settings } = state;
   const local = pickDisplayPreferences(settings);
   preferences.settings = local;
-  try { localStorage.setItem(preferencesKey, JSON.stringify({ appearance, lang, mapOverlapMode, settings: local })); } catch {}
+  try {
+    if (syncKomari) {
+      localStorage.setItem("appearance", appearance);
+      localStorage.setItem("language", lang);
+    }
+    localStorage.setItem(preferencesKey, JSON.stringify({ appearance, lang, mapOverlapMode, settings: local }));
+  } catch {}
 }
 
 let saveTimer;
