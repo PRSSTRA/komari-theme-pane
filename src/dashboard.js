@@ -171,7 +171,6 @@ const I18N = {
     eventsAlerts: "异常",
     eventsHealthy: "全部节点运行平稳 · 实时监听中",
     eventsEmptyAlerts: "当前无异常告警",
-    todayTraffic: "今日",
     totalTraffic: "累计",
     online: "在线",
     highLoad: "高载",
@@ -200,7 +199,6 @@ const I18N = {
     eventsAlerts: "Alerts",
     eventsHealthy: "All nodes healthy · Listening",
     eventsEmptyAlerts: "No active alerts",
-    todayTraffic: "Today",
     totalTraffic: "Total",
     online: "Online",
     highLoad: "High Load",
@@ -2058,10 +2056,7 @@ function renderSummary({ draw = true } = {}) {
               <svg class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
               <span id="net-title-label"></span>
             </h2>
-            <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mono-num text-[10px] sm:text-[10.5px]">
-              <span id="net-today" class="pointer-events-auto whitespace-nowrap" style="color: var(--sg-subtle-fg);"><span id="net-today-label"></span> <strong class="font-medium" style="color: var(--foreground);">—</strong></span>
-              <span class="whitespace-nowrap" style="color: var(--sg-subtle-fg);"><span id="net-total-label"></span> <strong id="net-total-val" class="font-medium" style="color: var(--foreground);"></strong></span>
-            </div>
+            <span class="mono-num whitespace-nowrap text-[10px] sm:text-[10.5px]" style="color: var(--sg-subtle-fg);"><span id="net-total-label"></span> <strong id="net-total-val" class="font-medium" style="color: var(--foreground);"></strong></span>
           </div>
           <div class="flex items-baseline justify-between gap-2">
             <span id="net-up-label" class="whitespace-nowrap text-[10.5px]" style="color: var(--muted-foreground);"></span>
@@ -2162,8 +2157,6 @@ function renderSummary({ draw = true } = {}) {
   const upParts = formatRateParts(totalUp);
   const downParts = formatRateParts(totalDown);
   setTxt("net-title-label", t("networkTitle"));
-  setTxt("net-today-label", t("todayTraffic"));
-  document.getElementById("net-today").title = bilingual('Komari 未提供今日流量总计', 'Komari does not report a daily traffic total');
   setTxt("net-total-label", t("totalTraffic"));
   setTxt("net-total-val", state.nodes.length ? formatTrafficGB(totalTraffic) : "—");
   setTxt("net-up-label", `↑ ${upLabel}`);
