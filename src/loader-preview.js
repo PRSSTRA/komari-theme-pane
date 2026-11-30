@@ -147,8 +147,8 @@ export function mountLoaderPreview({
   });
 
   dock.querySelectorAll('[data-preview-theme]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      onAppearanceChange(btn.getAttribute('data-preview-theme'));
+    btn.addEventListener('click', async () => {
+      await onAppearanceChange(btn.getAttribute('data-preview-theme'));
       syncDock();
     });
   });
@@ -219,9 +219,10 @@ export function mountLoaderPreview({
   });
 
   dock.querySelector('[data-preview-replay]').addEventListener('click', async () => {
-    simSeq += 1;
+    const seq = ++simSeq;
     await globalLoader.hide({ immediate: true });
     await new Promise((r) => setTimeout(r, 180));
+    if (seq !== simSeq) return;
     currentStage = 'connecting';
     globalLoader.show({
       label: getStageLabel(currentStage),

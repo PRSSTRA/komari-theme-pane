@@ -87,14 +87,13 @@ for (const [file, content] of [['src/dashboard.html', dashboardHtml], ['src/dash
   );
 }
 
-const vignetteCalls = [...dashboardJs.matchAll(/fillEasedVignette\(([^)]+)\)/g)]
-  .map((m) => m[1])
-  .filter((args) => !args.startsWith('ctx, x0,'));
-for (const args of vignetteCalls) {
-  const parts = args.split(',').map((s) => s.trim());
+for (const name of ['fadeNetworkSlats', 'fadeDetailSlats']) {
+  const body = dashboardJs.match(new RegExp(`function ${name}\\([^\\n]+\\) \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? '';
+  const maskAt = body.indexOf('ctx.globalCompositeOperation = "destination-out"');
   assert(
-    parts[5] === 'vigRgb',
-    `src/dashboard.js fillEasedVignette(${args}) must use SLAT_GRID vignette token vigRgb instead of hardcoded RGB (${parts[5]}).`
+    body.indexOf('ctx.save()') >= 0 && body.indexOf('ctx.save()') < maskAt &&
+      maskAt < body.indexOf('fillEasedVignette(') && body.indexOf('ctx.restore()') > body.lastIndexOf('fillEasedVignette('),
+    `src/dashboard.js ${name} must attenuate chart edges with destination-out without painting over the glass.`
   );
 }
 

@@ -963,10 +963,7 @@ html:not(.dark) .sg-flag {
   padding: 1.5rem;
   background-color: var(--background);
   opacity: 1;
-  transition:
-    display 570ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 500ms cubic-bezier(0.22, 1, 0.36, 1);
-  transition-behavior: allow-discrete;
+  transition: opacity 500ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #global-loader .sg-loading-card {
@@ -1017,23 +1014,17 @@ html:not(.dark) .sg-flag {
   }
 }
 
-#global-loader:where([hidden], [data-closing]) {
+#global-loader[data-closing] {
   opacity: 0;
   pointer-events: none;
-  transition:
-    display 570ms cubic-bezier(0.22, 1, 0.36, 1) 70ms allow-discrete,
-    opacity 500ms cubic-bezier(0.22, 1, 0.36, 1) 70ms;
-  transition-behavior: allow-discrete;
+  transition: opacity 500ms cubic-bezier(0.22, 1, 0.36, 1) 70ms;
 }
 
-#global-loader[data-fast-exit]:where([hidden], [data-closing]) {
-  transition:
-    display 430ms cubic-bezier(0.22, 1, 0.36, 1) 0ms allow-discrete,
-    opacity 420ms cubic-bezier(0.22, 1, 0.36, 1) 0ms;
-  transition-behavior: allow-discrete;
+#global-loader[data-fast-exit][data-closing] {
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-#global-loader:where([hidden], [data-closing]) .sg-loading-card {
+#global-loader[data-closing] .sg-loading-card {
   opacity: 0;
   transform: translateY(-8px) scale(0.975);
   transition:
@@ -1153,13 +1144,13 @@ html:not(.dark) .sg-flag {
     transition: opacity 100ms ease-out 0ms;
   }
   #global-loader,
-  #global-loader:where([hidden], [data-closing]),
-  #global-loader[data-fast-exit]:where([hidden], [data-closing]) {
+  #global-loader[data-closing],
+  #global-loader[data-fast-exit][data-closing] {
     transition-duration: 100ms;
     transition-delay: 0ms;
   }
   #global-loader .sg-loading-card,
-  #global-loader:where([hidden], [data-closing]) .sg-loading-card {
+  #global-loader[data-closing] .sg-loading-card {
     transform: none;
     transition: opacity 100ms ease-out;
   }

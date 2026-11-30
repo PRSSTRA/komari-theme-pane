@@ -18,7 +18,10 @@ const cachedLoadingEffectKey = 'komari-pane-cached-loading-effect';
 const preferences = readPreferences();
 
 function readPreferences() {
-  try { return JSON.parse(localStorage.getItem(preferencesKey)) ?? {}; } catch { return {}; }
+  try {
+    const stored = JSON.parse(localStorage.getItem(preferencesKey));
+    return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+  } catch { return {}; }
 }
 
 function readCachedLoadingEffect() {
@@ -114,7 +117,7 @@ function resolveAppearance(mode) {
 }
 
 const state = {
-  appearance: preferences.appearance ?? "dark",
+  appearance: preferences.appearance === "system" || preferences.appearance === "light" ? preferences.appearance : "dark",
   theme: "dark",      // resolved: "dark" | "light"
   lang: preferences.lang === "en" ? "en" : "zh-CN",
   view: "card",
@@ -146,8 +149,8 @@ const state = {
 
 const globalLoader = createGlobalLoader(document.getElementById('global-loader'), {
   effect: normalizeEffect(state.settings.loading_effect),
+  statusEl: document.getElementById('global-loader-status'),
 });
-window.__komariLoader = globalLoader;
 let loaderPreviewController = null;
 
 const I18N = {
@@ -405,29 +408,26 @@ const CONTINENT_ALIAS = {
 
 const UNGROUPED_KEY = "__UNGROUPED__";
 
-function normalizeGroupName(raw) {
-  const key = String(raw || "").trim();
-  if (!key) return UNGROUPED_KEY;
-  return Object.hasOwn(CONTINENT_ALIAS, key) ? CONTINENT_ALIAS[key] : key;
+function groupKey(name) {
+  if (Object.hasOwn(CONTINENT_ALIAS, name)) return CONTINENT_ALIAS[name];
+  return CONTINENT_ORDER.includes(name) ? name : `custom:${name}`;
 }
 
 function formatGroupLabel(group) {
   if (group === "ALL") return t("all");
   if (group === UNGROUPED_KEY) return state.lang === "en" ? "Ungrouped" : "未分组";
   if (state.lang === "en" && Object.hasOwn(CONTINENT_EN, group)) return CONTINENT_EN[group];
-  return group;
+  return group.startsWith("custom:") ? group.slice(7) : group;
 }
 
 function getNodeGroupKeys(node) {
   const keys = [];
   const continent = continentForRegion(node?.region);
   if (continent) keys.push(continent);
-  const rawGroup = String(node?.group || "").trim();
-  if (rawGroup) {
-    const normalized = normalizeGroupName(rawGroup);
-    if (normalized && normalized !== UNGROUPED_KEY && !keys.includes(normalized)) {
-      keys.push(normalized);
-    }
+  const name = node.group.trim();
+  if (name) {
+    const key = groupKey(name);
+    if (key !== continent) keys.push(key);
   }
   return keys.length ? keys : [UNGROUPED_KEY];
 }
@@ -524,12 +524,13 @@ function getFilteredNodes() {
   const q = state.search.trim().toLowerCase();
   return state.nodes
     .filter((n) => {
+      if (state.onlyOnline && !n.online) return false;
+      if (state.group === "ALL" && !q) return true;
       const groupKeys = getNodeGroupKeys(n);
       if (state.group !== "ALL" && !groupKeys.includes(state.group)) return false;
-      if (state.onlyOnline && !n.online) return false;
       if (q) {
-        const groupSearch = groupKeys.map((g) => `${g} ${formatGroupLabel(g)}`).join(" ");
-        const hay = `${n.name} ${n.region} ${groupSearch} ${n.cpu_name} ${n.os} ${n.tags.join(" ")}`.toLowerCase();
+        const groupSearch = groupKeys.map(g => formatGroupLabel(g)).join(" ");
+        const hay = `${n.name} ${n.region} ${n.group} ${groupSearch} ${n.cpu_name} ${n.os} ${n.tags.join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1628,9 +1629,11 @@ function renderEventFeed() {
   const statusEl = document.getElementById("event-connection-status");
   if (statusEl) {
     const statusText = showHeaderConnectionStatus ? connectionMessage() : "";
-    statusEl.textContent = statusText;
-    if (statusText) statusEl.title = statusText;
-    else statusEl.removeAttribute("title");
+    if (statusEl.textContent !== statusText) {
+      statusEl.textContent = statusText;
+      if (statusText) statusEl.title = statusText;
+      else statusEl.removeAttribute("title");
+    }
   }
   const evAlertBadge = document.getElementById("event-feed-alert-badge");
   const evAlertNum = document.getElementById("event-feed-alert-num");
@@ -1725,18 +1728,20 @@ const netTelemetry = {
 
 let netUnifiedMeta = null;
 
-// Smooth optical edge vignettes strictly outside the lit bar bands (Zinc-calibrated, zero hue shift).
+// Attenuate the slats without painting over the underlying glass.
 function fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBarTopY, downBaseLineY, isDark, reveal = 1, loadingTopEnd = null, loadingBottomStart = null) {
-  const vigRgb = SLAT_GRID[isDark ? "dark" : "light"].vignette;
+  const mask = "0, 0, 0";
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-out";
   const verticalAlpha = isDark ? 0.38 : 0.42;
   const targetTopEnd = Math.min(H, Math.max(54, upBarTopY + 6));
   const topEnd = loadingTopEnd != null ? loadingTopEnd + (targetTopEnd - loadingTopEnd) * reveal : targetTopEnd;
-  fillEasedVignette(ctx, 0, 0, 0, topEnd, vigRgb, verticalAlpha, 0, 0, W, topEnd);
+  fillEasedVignette(ctx, 0, 0, 0, topEnd, mask, verticalAlpha, 0, 0, W, topEnd);
 
   if (reveal > 0.005) {
     const midStart = upBaseLineY + 2;
     const midEnd = Math.min(H, Math.max(downHeaderY + 26, downBarTopY + 4));
-    fillEasedVignette(ctx, 0, midStart, 0, midEnd, vigRgb, verticalAlpha * reveal, 0, midStart, W, Math.max(0, midEnd - midStart));
+    fillEasedVignette(ctx, 0, midStart, 0, midEnd, mask, verticalAlpha * reveal, 0, midStart, W, Math.max(0, midEnd - midStart));
   }
 
   const targetBottomStart = Math.min(H - 2, downBaseLineY + 2);
@@ -1744,7 +1749,7 @@ function fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBa
   const bottomAlpha = loadingBottomStart != null
     ? (isDark ? 0.36 + 0.02 * reveal : 0.40 + 0.02 * reveal)
     : verticalAlpha;
-  fillEasedVignette(ctx, 0, H, 0, bottomStart, vigRgb, bottomAlpha, 0, bottomStart, W, H - bottomStart);
+  fillEasedVignette(ctx, 0, H, 0, bottomStart, mask, bottomAlpha, 0, bottomStart, W, H - bottomStart);
 
   const rightWidth = loadingTopEnd != null
     ? Math.min(22, W * 0.08) + (Math.min(50, W * 0.22) - Math.min(22, W * 0.08)) * reveal
@@ -1752,7 +1757,7 @@ function fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBa
   const rightAlpha = loadingTopEnd != null
     ? (isDark ? 0.20 + 0.08 * reveal : 0.22 + 0.08 * reveal)
     : (isDark ? 0.28 : 0.30);
-  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, vigRgb, rightAlpha, W - rightWidth, 0, rightWidth, H);
+  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, mask, rightAlpha, W - rightWidth, 0, rightWidth, H);
 
   const leftWidth = loadingTopEnd != null
     ? Math.min(54, W * 0.2) + (Math.min(22, W * 0.09) - Math.min(54, W * 0.2)) * reveal
@@ -1760,24 +1765,28 @@ function fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBa
   const leftAlpha = loadingTopEnd != null
     ? (isDark ? 0.42 - 0.24 * reveal : 0.46 - 0.26 * reveal)
     : (isDark ? 0.18 : 0.20);
-  fillEasedVignette(ctx, 0, 0, leftWidth, 0, vigRgb, leftAlpha, 0, 0, leftWidth, H);
+  fillEasedVignette(ctx, 0, 0, leftWidth, 0, mask, leftAlpha, 0, 0, leftWidth, H);
+  ctx.restore();
 }
 
 // Smooth optical edge vignettes over detail chart outer ticks + downward separator at gapRowY.
 function fadeDetailSlats(ctx, W, H, topEnd, bottomStart, isDark, midBand = null) {
-  const vigRgb = SLAT_GRID[isDark ? "dark" : "light"].vignette;
-  fillEasedVignette(ctx, 0, 0, 0, topEnd, vigRgb, isDark ? 0.38 : 0.42, 0, 0, W, topEnd);
+  const mask = "0, 0, 0";
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-out";
+  fillEasedVignette(ctx, 0, 0, 0, topEnd, mask, isDark ? 0.38 : 0.42, 0, 0, W, topEnd);
   if (midBand && midBand.end > midBand.start) {
     const midScale = midBand.alphaScale ?? 1;
     if (midScale > 0.005) {
-      fillEasedVignette(ctx, 0, midBand.start, 0, midBand.end, vigRgb, (isDark ? 0.38 : 0.40) * midScale, 0, midBand.start, W, midBand.end - midBand.start);
+      fillEasedVignette(ctx, 0, midBand.start, 0, midBand.end, mask, (isDark ? 0.38 : 0.40) * midScale, 0, midBand.start, W, midBand.end - midBand.start);
     }
   }
   const leftWidth = Math.min(54, W * 0.2);
-  fillEasedVignette(ctx, 0, 0, leftWidth, 0, vigRgb, isDark ? 0.42 : 0.46, 0, 0, leftWidth, H);
-  fillEasedVignette(ctx, 0, H, 0, bottomStart, vigRgb, isDark ? 0.36 : 0.40, 0, bottomStart, W, H - bottomStart);
+  fillEasedVignette(ctx, 0, 0, leftWidth, 0, mask, isDark ? 0.42 : 0.46, 0, 0, leftWidth, H);
+  fillEasedVignette(ctx, 0, H, 0, bottomStart, mask, isDark ? 0.36 : 0.40, 0, bottomStart, W, H - bottomStart);
   const rightWidth = Math.min(22, W * 0.08);
-  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, vigRgb, isDark ? 0.20 : 0.22, W - rightWidth, 0, rightWidth, H);
+  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, mask, isDark ? 0.20 : 0.22, W - rightWidth, 0, rightWidth, H);
+  ctx.restore();
 }
 
 function drawNetSlatsChartCanvas() {
@@ -2016,7 +2025,7 @@ function drawNetSlatsChartCanvas() {
   setTxt("net-down-xend", times[times.length - 1] || "");
 }
 
-function renderSummary() {
+function renderSummary({ draw = true } = {}) {
   if (!state.settings.show_summary_bar) return;
   const el = document.getElementById("summary-bar");
 
@@ -2154,7 +2163,7 @@ function renderSummary() {
   setTxt("net-down-rate", downParts.value);
   setTxt("net-down-unit", downParts.unit);
 
-  drawNetSlatsChartCanvas();
+  if (draw) drawNetSlatsChartCanvas();
 }
 
 function clampMenuInViewport(rootEl, menuEl) {
@@ -2442,22 +2451,19 @@ function renderPinnedNodesDrawer() {
 
   const q = (state.pinnedSearch || "").trim().toLowerCase();
   let visibleCount = 0;
-  state.nodes.forEach((n) => {
-    const row = listEl.querySelector(`[data-pin-row="${CSS.escape(n.uuid)}"]`);
-    const sw = listEl.querySelector(`[data-pin-sw="${CSS.escape(n.uuid)}"]`);
+  const nodesById = new Map(state.nodes.map(n => [n.uuid, n]));
+  for (const row of listEl.querySelectorAll("[data-pin-row]")) {
+    const n = nodesById.get(row.dataset.pinRow);
+    if (!n) continue;
+    const sw = row.querySelector("[data-pin-sw]");
     const checked = pinnedSet.has(n.uuid);
-    if (sw) {
-      sw.setAttribute("aria-checked", String(checked));
-      sw.toggleAttribute("data-checked", checked);
-    }
-    if (row) {
-      const groupSearch = getNodeGroupKeys(n).map((g) => `${g} ${formatGroupLabel(g)}`).join(" ");
-      const hay = `${n.name} ${n.region} ${n.city} ${escapeHtml(formatCityName(n.city))} ${groupSearch}`.toLowerCase();
-      const match = !q || hay.includes(q);
-      row.classList.toggle("hidden", !match);
-      if (match) visibleCount += 1;
-    }
-  });
+    sw.setAttribute("aria-checked", String(checked));
+    sw.toggleAttribute("data-checked", checked);
+    const hay = q ? `${n.name} ${n.region} ${n.city} ${formatCityName(n.city)} ${n.group} ${formatNodeGroupsLabel(n)}`.toLowerCase() : "";
+    const match = !q || hay.includes(q);
+    row.classList.toggle("hidden", !match);
+    if (match) visibleCount += 1;
+  }
   if (emptyEl) emptyEl.classList.toggle("hidden", visibleCount > 0);
 }
 
@@ -2685,13 +2691,13 @@ function renderHeader() {
     if (effectListEl) {
       loaderPreviewController = mountLoadingEffectPreviews(effectListEl);
       effectListEl.querySelectorAll("[data-loading-effect]").forEach((btn) => {
-        btn.addEventListener("click", () => {
+        btn.addEventListener("click", async () => {
           if (!state.loggedIn) return;
           const nextEffect = normalizeEffect(btn.getAttribute("data-loading-effect"));
+          if (!await saveSiteSettings({ loading_effect: nextEffect })) return;
           state.settings.loading_effect = nextEffect;
           cacheLoadingEffect(nextEffect);
           globalLoader.setEffect(nextEffect);
-          void saveSiteSettings({ loading_effect: nextEffect });
           renderHeader();
         });
       });
@@ -2787,7 +2793,7 @@ function renderGroups() {
   const groups = ["ALL", ...presentGroups];
 
   const container = document.getElementById("group-tabs");
-  const groupSig = `${state.lang}|${groups.map((g) => `${g}:${counts[g]}`).join(",")}`;
+  const groupSig = JSON.stringify([state.lang, groups.map(g => [g, counts[g]])]);
   if (container.dataset.sig !== groupSig) {
     container.dataset.sig = groupSig;
     container.innerHTML = groups.map((g, idx) => {
@@ -3107,6 +3113,7 @@ let detailChartTransition = {
   anchorPlotBoxH: null,
   overrideHistory: null,
   overrideTab: null,
+  overridePingFocus: -1,
 };
 let detailNetTransition = {
   rafId: 0,
@@ -3737,7 +3744,8 @@ function drawDetailSlatsChartCanvas() {
     // ---- Mode B: Dynamic N-Track Separated Micro Slats Ping + L1 Packet Loss (1 deleted blank row between tracks) ----
     const allSeriesDefs = pingSeries(samples.series);
     const maxY = Math.max(120, Math.ceil(Math.max(...allSeriesDefs.map(series => series.maxLatency ?? 0)) / 40) * 40);
-    const focusIdx = state.detailPingFocus >= 0 && state.detailPingFocus < allSeriesDefs.length ? state.detailPingFocus : -1;
+    const focus = detailChartTransition.overrideTab === null ? state.detailPingFocus : detailChartTransition.overridePingFocus;
+    const focusIdx = focus >= 0 && focus < allSeriesDefs.length ? focus : -1;
     const expandProgress = hasPingExpand
       ? (detailChartTransition.active ? detailChartTransition.pingExpandProgress : (state.detailPingExpanded ? 1 : 0))
       : 0;
@@ -4038,7 +4046,7 @@ function drawDetailSlatsChartCanvas() {
   const xTicksEl = document.getElementById("detail-xticks");
   if (xTicksEl) {
     const labels = Array.from({ length: 6 }, (_, i) => {
-      const minutes = Math.round(state.detailHours * 12 * (5 - i));
+      const minutes = Math.round((history.endTime - history.startTime) * (5 - i) / (5 * 60_000));
       return i === 5 ? "Now" : minutes < 60 ? `-${minutes}m` : `-${Math.round(minutes / 60)}h`;
     });
     const topPx = gridBottomY - actualPlotBoxTop + 9;
@@ -4674,7 +4682,7 @@ function renderDetailModal() {
   ].filter(Boolean);
 
   const staticLoadTitleHtml = `<h2 class="sg-detail-title h-8"><svg aria-hidden="true" class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>${t("loadTab")}</span></h2>`;
-  const chartHeaderLeftHtml = pingCount !== 0
+  const buildChartHeaderLeft = () => getLivePingCount() !== 0
     ? renderDetailSegments("data-dtab", [["load", t("loadTab"), DETAIL_LOAD_ICON_SVG], ["ping", t("pingTab"), DETAIL_PING_ICON_SVG]], state.detailTab, isZh ? "图表类型" : "Chart type", { titleTabs: true })
     : staticLoadTitleHtml;
 
@@ -4724,7 +4732,7 @@ function renderDetailModal() {
       <canvas id="detail-slats-canvas" class="absolute top-0 left-0 block cursor-crosshair" aria-hidden="true"></canvas>
       <div class="relative z-10 px-4 pt-3.5 pb-0.5">
         <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div id="detail-chart-header-left" class="contents">${chartHeaderLeftHtml}</div>
+          <div id="detail-chart-header-left" class="contents">${buildChartHeaderLeft()}</div>
           ${renderDetailSegments("data-dhours", [[1, "1h"], [6, "6h"], [24, "24h"]], state.detailHours, isZh ? "时间范围" : "Time range")}
         </div>
         <div id="detail-legend-slot" class="sg-detail-legend-slot">${legendHtml}</div>
@@ -4823,7 +4831,11 @@ function renderDetailModal() {
   if (detailCanvas && detailTip) {
     detailCanvas.addEventListener("mousemove", (evt) => {
       const meta = detailChartMeta;
-      if (!meta) return;
+      if (!meta || detailChartTransition.overrideTab !== null) {
+        detailTip.classList.add("hidden");
+        detailTip.classList.remove("inline-flex");
+        return;
+      }
       const r = detailCanvas.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) return;
       const mx = ((evt.clientX - r.left) * meta.W) / r.width;
@@ -4900,7 +4912,10 @@ function renderDetailModal() {
   if (dnetCanvas && dnetTip) {
     dnetCanvas.addEventListener("mousemove", (evt) => {
       const meta = detailNetMeta;
-      if (!meta) return;
+      if (!meta || detailNetTransition.overrideHistory !== null) {
+        dnetTip.classList.add("hidden");
+        return;
+      }
       const r = dnetCanvas.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) return;
       const mx = ((evt.clientX - r.left) * meta.rectW) / r.width;
@@ -4964,7 +4979,7 @@ function renderDetailModal() {
         const nextFocus = state.detailPingFocus === idx ? -1 : idx;
         const card = document.getElementById("detail-chart-card");
         const plotArea = document.getElementById("detail-plot-area");
-        const wasExpanded = Boolean(state.detailPingExpanded);
+        const wasExpanded = state.detailPingExpanded && state.detailPingFocus < 0;
         const fromExpand = detailChartTransition.active
           ? detailChartTransition.pingExpandProgress
           : (wasExpanded ? 1 : 0);
@@ -4975,10 +4990,6 @@ function renderDetailModal() {
         const fromDialogScrollH = dialog.scrollHeight;
 
         state.detailPingFocus = nextFocus;
-        // Isolating a single route always displays at the standard single-track height (never stretched)
-        if (nextFocus >= 0 && state.detailPingExpanded) {
-          state.detailPingExpanded = false;
-        }
         syncPingFocusChipAttrs();
         renderDetailPingExpandButton();
         detailChartHoverCol = -1;
@@ -4988,7 +4999,8 @@ function renderDetailModal() {
         }
 
         const toPlotH = detailPlotHeight("ping", getLivePingCount() ?? 0, state.detailPingExpanded);
-        if (card && plotArea && legendSlotEl && (Math.abs(toPlotH - fromPlotH) >= 1 || wasExpanded !== Boolean(state.detailPingExpanded))) {
+        const toExpand = state.detailPingExpanded && nextFocus < 0 ? 1 : 0;
+        if (card && plotArea && legendSlotEl && (Math.abs(toPlotH - fromPlotH) >= 1 || fromExpand !== toExpand)) {
           runDetailChartAnimation({
             fromLegendH,
             toLegendH: fromLegendH,
@@ -4998,7 +5010,7 @@ function renderDetailModal() {
             fromDialogH,
             fromDialogScrollH,
             fromExpand,
-            toExpand: 0,
+            toExpand,
             fromReveal: 0,
             toReveal: 1,
             ease: DETAIL_EXPAND_EASE,
@@ -5088,7 +5100,7 @@ function renderDetailModal() {
     overrideTab = null,
     anchorPlotBoxTop = null,
     anchorPlotBoxH = null,
-    onComplete = null,
+    overridePingFocus = -1,
   }) => {
     const card = document.getElementById("detail-chart-card");
     const plotArea = document.getElementById("detail-plot-area");
@@ -5159,6 +5171,7 @@ function renderDetailModal() {
     detailChartTransition.anchorPlotBoxH = anchorPlotBoxH;
     detailChartTransition.overrideHistory = overrideHistory;
     detailChartTransition.overrideTab = overrideTab;
+    detailChartTransition.overridePingFocus = overridePingFocus;
 
     drawDetailSlatsChartCanvas();
 
@@ -5254,7 +5267,6 @@ function renderDetailModal() {
         statusEl.style.opacity = "";
         statusEl.style.transform = "";
       }
-      onComplete?.();
       renderDetailChartStatus();
       drawDetailSlatsChartCanvas();
     };
@@ -5317,15 +5329,9 @@ function renderDetailModal() {
 
   renderDetailPingExpandButton();
   drawDetailSlatsChartCanvas();
-  requestAnimationFrame(() => {
-    drawDetailSlatsChartCanvas();
-  });
   drawDetailNetSlatsCanvas();
-  requestAnimationFrame(() => {
-    drawDetailNetSlatsCanvas();
-  });
 
-  const syncDetailChartInPlace = (rebuildLegend, prevTab = state.detailTab) => {
+  const syncDetailChartInPlace = (prevTab) => {
     const card = document.getElementById("detail-chart-card");
     const plotArea = document.getElementById("detail-plot-area");
     const fromLegendH = legendSlotEl ? (legendSlotEl.offsetHeight || 24) : 24;
@@ -5335,6 +5341,7 @@ function renderDetailModal() {
     const fromDialogScrollH = dialog.scrollHeight;
     const prevPlotTop = plotArea ? plotArea.offsetTop : 0;
     const prevPingExpanded = state.detailPingExpanded;
+    const prevPingFocus = state.detailPingFocus;
     const wasLoading = detailHistory?.[prevTab] === undefined;
     const isNowLoading = detailHistory?.[state.detailTab] === undefined;
     const livePingCount = getLivePingCount();
@@ -5351,8 +5358,11 @@ function renderDetailModal() {
       b.setAttribute("aria-pressed", active);
     });
 
-    const nextLegendHtml = rebuildLegend ? buildDetailLegendHtml() : null;
-    const toLegendH = rebuildLegend ? measureLegendHeight(nextLegendHtml) : fromLegendH;
+    const nextLegendHtml = buildDetailLegendHtml();
+    const toLegendH = measureLegendHeight(nextLegendHtml);
+    legendSlotEl.innerHTML = nextLegendHtml;
+    bindPingFocusButtons();
+    renderDetailPingExpandButton();
     const toPlotH = detailPlotHeight(state.detailTab, livePingCount, state.detailPingExpanded);
 
     detailChartHoverCol = -1;
@@ -5364,11 +5374,6 @@ function renderDetailModal() {
     if (!wasLoading && isNowLoading && card && plotArea && legendSlotEl) {
       // Completed -> Loading ease-in-out when switching from a loaded tab to a still-loading tab
       const prevHist = detailHistory?.[prevTab];
-      const keepPrevPingLegend = prevTab === "ping";
-      if (!keepPrevPingLegend && rebuildLegend) {
-        legendSlotEl.innerHTML = nextLegendHtml;
-        bindPingFocusButtons();
-      }
       runDetailChartAnimation({
         fromLegendH,
         toLegendH,
@@ -5383,29 +5388,15 @@ function renderDetailModal() {
         toReveal: 0,
         ease: DETAIL_STATE_EASE,
         duration: DETAIL_STATE_OUT_DURATION,
-        fadeLegend: keepPrevPingLegend ? "out" : false,
-        fadeExpandBtn: keepPrevPingLegend && (livePingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT ? "out" : false,
         whisperMode: "in",
         overrideHistory: prevHist,
         overrideTab: prevTab,
         anchorPlotBoxTop: prevPlotTop,
         anchorPlotBoxH: fromPlotH,
-        onComplete: () => {
-          if (keepPrevPingLegend && rebuildLegend) {
-            legendSlotEl.innerHTML = nextLegendHtml;
-            bindPingFocusButtons();
-          }
-          renderDetailPingExpandButton();
-        },
+        overridePingFocus: prevPingFocus,
       });
       return;
     }
-
-    if (rebuildLegend && legendSlotEl) {
-      legendSlotEl.innerHTML = nextLegendHtml;
-      bindPingFocusButtons();
-    }
-    renderDetailPingExpandButton();
 
     if (wasLoading && !isNowLoading && card && plotArea && legendSlotEl) {
       // Loading -> Completed ease-in-out when switching from a loading tab to an already-loaded tab
@@ -5466,7 +5457,7 @@ function renderDetailModal() {
     }
   };
 
-  const transitionToLoading = (prevHistory, prevTab, prevPingExpanded) => {
+  const transitionToLoading = (prevHistory, prevTab, prevPingExpanded, prevPingFocus) => {
     const card = document.getElementById("detail-chart-card");
     const plotArea = document.getElementById("detail-plot-area");
     const fromLegendH = legendSlotEl ? (legendSlotEl.offsetHeight || 24) : 24;
@@ -5478,6 +5469,13 @@ function renderDetailModal() {
 
     const wasChartLoaded = Boolean(prevHistory?.[prevTab]) && (prevTab === "load" || Boolean(prevHistory[prevTab]?.series?.length));
     const wasNetLoaded = Boolean(prevHistory?.load);
+    cancelDetailChartTransition();
+    cancelDetailNetTransition();
+    syncChartHeader();
+    const nextLegendHtml = buildDetailLegendHtml();
+    const toLegendH = measureLegendHeight(nextLegendHtml);
+    legendSlotEl.innerHTML = nextLegendHtml;
+    renderDetailPingExpandButton();
 
     detailChartHoverCol = -1;
     detailNetHover = { kind: null, col: -1 };
@@ -5502,9 +5500,7 @@ function renderDetailModal() {
     }
 
     if (wasChartLoaded && card && plotArea && legendSlotEl) {
-      const toLegendH = prevTab === "ping" ? 24 : fromLegendH;
       const toPlotH = DETAIL_PLOT_BASE_HEIGHT;
-      const hadPingExpandBtn = prevTab === "ping" && (prevHistory?.ping?.series?.length ?? 0) > DETAIL_PING_COLLAPSED_COUNT;
       runDetailChartAnimation({
         fromLegendH,
         toLegendH,
@@ -5519,22 +5515,15 @@ function renderDetailModal() {
         toReveal: 0,
         ease: DETAIL_STATE_EASE,
         duration: DETAIL_STATE_OUT_DURATION,
-        fadeLegend: prevTab === "ping" ? "out" : false,
-        fadeExpandBtn: hadPingExpandBtn ? "out" : false,
         whisperMode: "in",
         overrideHistory: prevHistory[prevTab],
         overrideTab: prevTab,
         anchorPlotBoxTop: prevPlotTop,
         anchorPlotBoxH: fromPlotH,
-        onComplete: () => {
-          if (prevTab === "ping" && legendSlotEl) {
-            legendSlotEl.innerHTML = "";
-          }
-          renderDetailPingExpandButton();
-        },
+        overridePingFocus: prevPingFocus,
       });
     } else {
-      renderDetailPingExpandButton();
+      if (plotArea) plotArea.style.height = `${DETAIL_PLOT_BASE_HEIGHT}px`;
       renderDetailChartStatus();
       drawDetailSlatsChartCanvas();
     }
@@ -5559,11 +5548,12 @@ function renderDetailModal() {
       if (state.detailTab === "load" && card && plotArea && legendSlotEl) {
         const curLegendH = legendSlotEl.offsetHeight || 24;
         const curPlotH = plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT;
+        const toLegendH = measureLegendHeight(buildDetailLegendHtml());
         runDetailChartAnimation({
           fromLegendH: curLegendH,
-          toLegendH: curLegendH,
+          toLegendH,
           fromPlotH: curPlotH,
-          toPlotH: curPlotH,
+          toPlotH: DETAIL_PLOT_BASE_HEIGHT,
           fromCardH: card.offsetHeight || 290,
           fromDialogH: dialog.offsetHeight,
           fromDialogScrollH: dialog.scrollHeight,
@@ -5585,16 +5575,16 @@ function renderDetailModal() {
     if (settledTab === "ping") {
       const livePingCount = getLivePingCount();
       if (livePingCount === 0) {
-        const headerLeftEl = document.getElementById("detail-chart-header-left");
-        if (headerLeftEl) headerLeftEl.innerHTML = staticLoadTitleHtml;
         if (state.detailTab === "ping") {
           state.detailTab = "load";
           state.detailPingFocus = -1;
           state.detailPingExpanded = false;
-          syncDetailChartInPlace(true, "ping");
+          syncDetailChartInPlace("ping");
         }
+        syncChartHeader();
         return;
       }
+      syncChartHeader();
       if (livePingCount !== undefined && livePingCount <= DETAIL_PING_COLLAPSED_COUNT) {
         state.detailPingExpanded = false;
       }
@@ -5666,14 +5656,20 @@ function renderDetailModal() {
       detailPinBtn.setAttribute("title", nowPinned ? (isZh ? "取消置顶" : "Unpin server") : (isZh ? "置顶服务器" : "Pin server"));
     });
   }
-  dialog.querySelectorAll("[data-dtab]").forEach((b) => {
-    b.addEventListener("click", () => {
-      const nextTab = b.getAttribute("data-dtab");
-      if (state.detailTab === nextTab) return;
-      const prevTab = state.detailTab;
-      state.detailTab = nextTab;
-      syncDetailChartInPlace(true, prevTab);
-    });
+  const chartHeader = document.getElementById("detail-chart-header-left");
+  const syncChartHeader = () => {
+    const hasTabs = Boolean(chartHeader.querySelector("[data-dtab]"));
+    if (hasTabs === (getLivePingCount() !== 0)) return;
+    const hadFocus = chartHeader.contains(document.activeElement);
+    chartHeader.innerHTML = buildChartHeaderLeft();
+    if (hadFocus) dialog.querySelector('[data-dhours][aria-pressed="true"]')?.focus();
+  };
+  chartHeader.addEventListener("click", (event) => {
+    const nextTab = event.target.closest("[data-dtab]")?.dataset.dtab;
+    if (!nextTab || state.detailTab === nextTab) return;
+    const prevTab = state.detailTab;
+    state.detailTab = nextTab;
+    syncDetailChartInPlace(prevTab);
   });
   dialog.querySelectorAll("[data-dhours]").forEach((b) => {
     b.addEventListener("click", () => {
@@ -5682,6 +5678,7 @@ function renderDetailModal() {
       const prevHistory = detailHistory;
       const prevTab = state.detailTab;
       const prevPingExpanded = state.detailPingExpanded;
+      const prevPingFocus = state.detailPingFocus;
       state.detailHours = nextHours;
       state.detailPingExpanded = false;
       state.detailPingFocus = -1;
@@ -5691,23 +5688,25 @@ function renderDetailModal() {
         btn.setAttribute("aria-pressed", active);
       });
       ensureDetailHistory(node);
-      transitionToLoading(prevHistory, prevTab, prevPingExpanded);
+      transitionToLoading(prevHistory, prevTab, prevPingExpanded, prevPingFocus);
     });
   });
   bindPingFocusButtons();
 }
 
-function renderAll() {
+function renderAll({ syncCharts = false } = {}) {
   renderHeader();
   renderOverviewLayout();
-  renderSummary();
+  renderSummary({ draw: false });
   renderEventFeed();
   renderGroups();
   renderNodes();
-  requestAnimationFrame(() => {
+  const drawOverview = () => {
     renderMapMarkers();
     drawNetSlatsChartCanvas();
-  });
+  };
+  if (syncCharts) drawOverview();
+  else requestAnimationFrame(drawOverview);
   if (state.selectedNodeId) renderDetailModal();
 }
 
@@ -5720,15 +5719,7 @@ function applyAppearanceChange(nextAppearance) {
   state.appearance = nextAppearance;
   storePreferences();
 
-  const syncRender = () => {
-    renderAll();
-    renderMapMarkers();
-    drawNetSlatsChartCanvas();
-    if (state.selectedNodeId) {
-      drawDetailSlatsChartCanvas();
-      drawDetailNetSlatsCanvas();
-    }
-  };
+  const syncRender = () => renderAll({ syncCharts: true });
 
   const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!themeChanged || reducedMotion || typeof document.startViewTransition !== "function") {
@@ -5750,6 +5741,7 @@ function applyAppearanceChange(nextAppearance) {
   });
   transition.ready.then(clearSwitching, clearSwitching);
   transition.finished.then(clearSwitching, clearSwitching);
+  return transition.updateCallbackDone;
 }
 
 document.querySelectorAll("#theme-tabs [data-appearance]").forEach((tab) => {
@@ -6574,13 +6566,15 @@ let settingsWrite = Promise.resolve();
 
 function saveSiteSettings(changes) {
   settingsWrite = settingsWrite.then(async () => {
-    if (!state.loggedIn) return;
+    if (!state.loggedIn) return false;
     const status = document.getElementById('settings-status');
     try {
       await saveThemeSettings(changes);
       status.textContent = '';
+      return true;
     } catch {
       status.textContent = bilingual('未能保存主题配置', 'Theme settings could not be saved');
+      return false;
     }
   });
   return settingsWrite;
@@ -6649,7 +6643,6 @@ async function refreshDashboard() {
     void globalLoader.hide();
   } else {
     state.loadingStage = 'telemetry';
-    globalLoader.setLabel(loaderStageLabel('telemetry'));
   }
   renderAll();
   if (state.privateSite) return;
@@ -6686,12 +6679,10 @@ async function refreshDashboard() {
           if (version === dashboardVersion) initHeroWordmarkShuffle({ startLeadMs: skippedCard ? 60 : 130 });
         },
       });
-    } else {
-      void globalLoader.hide();
     }
   }, status => {
     state.connection = status;
-    if (status !== 'connecting') {
+    if (status === 'disconnected' || status === 'stale') {
       state.loading = false;
       void globalLoader.hide();
     }

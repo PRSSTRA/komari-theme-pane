@@ -102,7 +102,7 @@ export const EFFECT_META = {
 
 // Track live effect metadata only (native in-component loaders animate directly on their own canvases/DOM).
 export function normalizeEffect(effect) {
-  const key = String(effect || 'drive').toLowerCase();
+  const key = typeof effect === 'string' ? effect.toLowerCase() : 'drive';
   return SWEEP_EFFECTS.includes(key) ? key : 'drive';
 }
 
@@ -131,30 +131,12 @@ export function renderLoadingStateMarkup({
     ? `<span class="sg-loading-elapsed mono-num">${escapeHtml(elapsed)}</span>`
     : '';
   return `
-    <div data-slot="loading-state" data-effect="${key}" data-size="${size}" role="status" aria-live="polite" aria-atomic="true" class="${surfaceClass}">
+    <div data-slot="loading-state" data-effect="${key}" data-size="${size}" class="${surfaceClass}">
       <canvas class="sg-loading-canvas" aria-hidden="true"></canvas>
       <span class="sg-loading-label">${escapeHtml(label)}</span>
       ${elapsedHtml}
     </div>
   `.trim();
-}
-
-// Probe discrete `display` transition support (Firefox parses allow-discrete
-// without transitioning `display`, bug 1882408).
-let supportsDisplayTransition;
-function canTransitionDisplay() {
-  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
-  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
-    return false;
-  }
-  const probe = document.createElement('div');
-  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
-  document.body.appendChild(probe);
-  getComputedStyle(probe).display;
-  probe.style.display = 'none';
-  supportsDisplayTransition = getComputedStyle(probe).display === 'block';
-  probe.remove();
-  return supportsDisplayTransition;
 }
 
 // Exact 5-slat-wide asymmetric pulse: 1-slat sharp leading edge, 1-slat bright crest, 3-slat eased tail.
@@ -460,7 +442,7 @@ function renderSlatEffectFrame(ctx, layout, {
   }
 }
 
-export function createGlobalLoader(overlayEl, { effect = 'drive', label = '' } = {}) {
+export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', statusEl } = {}) {
   let currentEffect = normalizeEffect(effect);
   let currentLabel = label;
   let startedAt = 0;
@@ -486,6 +468,9 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '' } =
   function setStageLoaderActive(active, revealMode = null) {
     const stage = document.getElementById('sg-stage');
     if (!stage) return;
+    for (const region of stage.querySelectorAll(':scope > :is(header, main, footer)')) {
+      region.inert = active;
+    }
     if (active) {
       stage.removeAttribute('data-reveal-mode');
       stage.setAttribute('data-loader-active', 'true');
@@ -669,7 +654,7 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '' } =
     overlayEl.removeAttribute('data-closing');
     overlayEl.removeAttribute('data-fast-exit');
     overlayEl.hidden = false;
-    overlayEl.setAttribute('aria-busy', 'true');
+    if (statusEl) statusEl.textContent = currentLabel;
     setStageLoaderActive(true);
     visible = true;
 
@@ -698,7 +683,9 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '' } =
     const resolved = String(nextLabel ?? '');
     const labelEl = overlayEl.querySelector('.sg-loading-label');
     const changed = resolved !== currentLabel;
+    if (!changed && animate) return;
     currentLabel = resolved;
+    if (statusEl && visible) statusEl.textContent = resolved;
     if (!labelEl) return;
 
     const now = performance.now();
@@ -706,7 +693,6 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '' } =
       !animate ||
       !visible ||
       !cardVisible ||
-      !changed ||
       reducedMotionQuery?.matches ||
       now - shownAt < STAGE_LABEL_QUIET_MS ||
       now - lastLabelChangedAt < STAGE_LABEL_QUIET_MS;
@@ -752,8 +738,8 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '' } =
 
   async function hide({ immediate = false, onExitStart } = {}) {
     clearPendingCardReveal();
-    if (!visible && overlayEl.hidden) {
-      onExitStart?.({ skippedCard: true });
+    if (!visible && (!immediate || overlayEl.hidden)) {
+      onExitStart?.({ skippedCard: overlayEl.hasAttribute('data-fast-exit') || overlayEl.hidden });
       return;
     }
     const seq = ++hideSeq;
@@ -771,7 +757,9 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '' } =
     const skippedCard = !wasCardVisible;
     visible = false;
     cardVisible = false;
-    overlayEl.setAttribute('aria-busy', 'false');
+    clearTimeout(labelSwapTimer);
+    overlayEl.querySelector('.sg-loading-label')?.removeAttribute('data-swapping');
+    if (statusEl) statusEl.textContent = '';
 
     if (skippedCard) {
       overlayEl.setAttribute('data-fast-exit', 'true');
@@ -992,6 +980,8 @@ export function mountLoadingEffectPreviews(containerEl) {
     if (reducedMotionQuery?.matches) {
       item.mode = 'idle';
       item.velocity = 0;
+      item.phase = item.meta.midPhase ?? 0;
+      item.simSec = item.meta.midSec ?? 1.45;
       stopItemLoop(item);
       drawItem(item);
       return;
@@ -1065,6 +1055,10 @@ export function mountLoadingEffectPreviews(containerEl) {
   const redrawAll = () => {
     for (const item of items) drawItem(item);
   };
+  const syncMotionPreference = () => {
+    for (const item of items) updateItemInteraction(item);
+  };
+  reducedMotionQuery?.addEventListener('change', syncMotionPreference);
 
   const themeObserver = typeof MutationObserver === 'function'
     ? new MutationObserver(redrawAll)
@@ -1081,6 +1075,7 @@ export function mountLoadingEffectPreviews(containerEl) {
     destroy: () => {
       resizeObserver?.disconnect();
       themeObserver?.disconnect();
+      reducedMotionQuery?.removeEventListener('change', syncMotionPreference);
       for (const item of items) stopItemLoop(item);
     },
   };
