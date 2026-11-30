@@ -2470,6 +2470,63 @@ function renderPinnedNodesDrawer() {
   if (emptyEl) emptyEl.classList.toggle("hidden", visibleCount > 0);
 }
 
+const noticeTags = new Set(["a", "strong", "b", "em", "i", "code", "br"]);
+const noticeLinkProtocols = new Set(["http:", "https:", "mailto:"]);
+let renderedNotice;
+
+function appendNoticeNodes(target, source) {
+  for (const node of source.childNodes) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      target.append(node.data);
+      continue;
+    }
+    if (node.namespaceURI !== "http://www.w3.org/1999/xhtml") continue;
+    const tag = node.localName;
+    if (tag === "script" || tag === "style") continue;
+
+    let clean = target;
+    if (tag === "a") {
+      const href = node.getAttribute("href")?.trim();
+      let url;
+      try { if (href) url = new URL(href, location.href); } catch {}
+      if (url && noticeLinkProtocols.has(url.protocol)) {
+        clean = document.createElement("a");
+        clean.href = url.href;
+        clean.target = "_blank";
+        clean.rel = "noopener noreferrer";
+        clean.className = "underline underline-offset-2";
+      }
+    } else if (noticeTags.has(tag)) {
+      clean = document.createElement(tag);
+    }
+    appendNoticeNodes(clean, node);
+    if (clean !== target) target.appendChild(clean);
+  }
+}
+
+function renderSiteNotice(notice) {
+  if (notice === renderedNotice) return;
+  renderedNotice = notice;
+  const content = document.getElementById("notice-text");
+  const hasMarkup = /<(?:\/?[a-z]|[!?])/i.test(notice);
+  if (hasMarkup) {
+    // Parse in inert template content and insert only newly created, allowlisted nodes.
+    const template = document.createElement("template");
+    template.innerHTML = notice;
+    const fragment = document.createDocumentFragment();
+    appendNoticeNodes(fragment, template.content);
+    content.replaceChildren(fragment);
+  } else {
+    content.textContent = notice;
+  }
+  content.classList.toggle("truncate", !hasMarkup);
+  content.classList.toggle("wrap-anywhere", hasMarkup);
+  const visible = Boolean(content.textContent.trim());
+  const bar = document.getElementById("notice-bar");
+  bar.classList.toggle("hidden", !visible);
+  bar.classList.toggle("flex", visible);
+}
+
 function renderHeader() {
   state.theme = resolveAppearance(state.appearance);
   document.documentElement.lang = state.lang;
@@ -2764,11 +2821,7 @@ function renderHeader() {
   renderSortSelect();
   renderViewOptionsMenu();
 
-  const noticeBar = document.getElementById("notice-bar");
-  const hasNotice = Boolean(state.settings.site_notice && state.settings.site_notice.trim());
-  noticeBar.classList.toggle("hidden", !hasNotice);
-  noticeBar.classList.toggle("flex", hasNotice);
-  document.getElementById("notice-text").textContent = state.settings.site_notice;
+  renderSiteNotice(state.settings.site_notice);
 }
 
 function renderGroups() {
