@@ -3,7 +3,27 @@
 /* Komari layout, telemetry colours and native control behaviour. */
 #sg-stage {
   min-height: 100vh;
-  transition: background-color 180ms ease, color 180ms ease;
+}
+
+/* Synchronized whole-page cross-fade when switching between light and dark themes. */
+html[data-theme-switching="true"],
+html[data-theme-switching="true"] *,
+html[data-theme-switching="true"] *::before,
+html[data-theme-switching="true"] *::after {
+  transition: none !important;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 280ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 1ms;
+  }
 }
 
 :root {
@@ -58,6 +78,7 @@
   --sg-series-cpu: #4476a4;
   --sg-tick-fg: #3e4450;
   --sg-tick-shadow: 0 1px 2px rgba(255, 255, 255, 0.78);
+  --sg-loader-text-shadow: 0 1px 2px oklch(0.985 0.008 286 / 90%), 0 0 8px oklch(0.955 0.008 286 / 78%);
   --sg-wordmark-top: rgba(22, 24, 34, 0.28);
   --sg-wordmark-bot: rgba(22, 24, 34, 0.07);
   --sg-wordmark-alert-top: rgba(217, 107, 99, 0.44);
@@ -82,6 +103,7 @@
   --sg-series-cpu: #96c4ec;
   --sg-tick-fg: #c8ccd2;
   --sg-tick-shadow: 0 1px 2px rgba(0, 0, 0, 0.68);
+  --sg-loader-text-shadow: 0 1px 2px oklch(0.14 0.006 286 / 84%), 0 0 8px oklch(0.16 0.006 286 / 70%);
   --sg-wordmark-top: rgba(255, 255, 255, 0.28);
   --sg-wordmark-bot: rgba(255, 255, 255, 0.07);
   --sg-wordmark-alert-top: rgba(218, 114, 105, 0.44);
@@ -133,10 +155,21 @@
   white-space: nowrap;
 }
 
-/* Detail chart panels and readout shells sit on their parent glass without a second blur or lift. */
-:is(#detail-chart-card, #detail-net-cell, .sg-spec-shell, .sg-table-shell) {
+/* Static in-flow panels and cards sit on uniform page ground: disabling backdrop-filter here prevents
+   browser blur(26px) viewport edge-bleed darkening when cards scroll past the top or bottom edge.
+   Hero panels overlapping #hero-wordmark-wrap, floating .bg-popover surfaces, and .glass-control keep their native blur. */
+:is(.glass-panel, .bg-card) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+#hero-stage > #notice-bar,
+#overview-hero > .glass-panel {
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+/* Detail chart panels and readout shells sit on their parent glass without a second lift. */
+:is(#detail-chart-card, #detail-net-cell, .sg-spec-shell, .sg-table-shell) {
   box-shadow:
     inset 0 1px 0 var(--glass-rim),
     inset 0 0 0 1px var(--glass-inner),
@@ -367,7 +400,10 @@ dialog.sg-native-dialog::backdrop {
   border-end-start-radius: var(--radius);
   height: 100svh;
   /* Solid Glass Drawer: right-edge slide, with a shorter exit. */
+  transform-origin: right center;
   transform: translate3d(calc(100% + 2px), 0, 0);
+  will-change: transform;
+  contain: layout style;
   transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 #managed-drawer[data-open="true"] #managed-drawer-panel {
@@ -376,11 +412,20 @@ dialog.sg-native-dialog::backdrop {
 }
 #managed-drawer::backdrop {
   opacity: 0;
+  will-change: opacity;
   transition: opacity 400ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 #managed-drawer[data-open="true"]::backdrop {
   opacity: 1;
   transition-duration: 450ms;
+}
+@starting-style {
+  #managed-drawer[data-open="true"] #managed-drawer-panel {
+    transform: translate3d(calc(100% + 2px), 0, 0);
+  }
+  #managed-drawer[data-open="true"]::backdrop {
+    opacity: 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   #managed-drawer-panel,
@@ -442,6 +487,17 @@ dialog.sg-native-dialog::backdrop {
     transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
     visibility 0ms linear 0ms;
 }
+/* Raise opacity on toolbar menus nested inside #nodes-panel's backdrop root so card text stays unobtrusive, and match the softer control rim. */
+#view-options-menu,
+#sort-select-menu {
+  background-color: color-mix(in oklch, var(--popover) 30%, var(--pane-solid-popover));
+  box-shadow:
+    inset 0 1px 0 var(--glass-control-rim),
+    inset 0 -1px 0 var(--popover-under),
+    0 0 0 1px var(--popover-edge),
+    0 24px 60px -18px var(--glass-shade),
+    0 6px 16px -6px var(--glass-lift);
+}
 #detail-dialog,
 #auth-dialog {
   opacity: 0;
@@ -475,18 +531,81 @@ dialog.sg-native-dialog::backdrop {
 [data-slot="tag"] {
   border-radius: calc(var(--radius-control) * 0.6);
 }
+.sg-detail-legend-slot {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  margin-inline: -8px;
+  padding-inline: 8px;
+  overflow: hidden;
+}
 .sg-legend-chip {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
+  max-width: 100%;
   border-radius: calc(var(--radius-control) * 0.6);
   padding: 2px 7px;
-  margin: -2px 0;
   background: transparent;
   border: 1px solid transparent;
   color: var(--muted-foreground);
+  text-align: left;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease, color 140ms ease;
+}
+.sg-legend-chip:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: -1px;
+}
+.sg-ping-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-edge);
+  background-color: color-mix(in oklch, var(--popover) 80%, transparent);
+  background-clip: padding-box;
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 var(--glass-control-rim),
+    0 1px 2px var(--glass-contact);
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+@media (hover: hover) {
+  .sg-ping-expand-btn:hover {
+    background-color: var(--hover);
+    color: var(--foreground);
+  }
+}
+.sg-ping-expand-btn:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
+}
+.sg-ping-expand-btn svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  transform: rotate(0deg);
+  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sg-ping-expand-btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-ping-expand-btn svg {
+    transition-duration: 1ms;
+  }
 }
 .sg-legend-chip:hover {
   background: var(--hover);
@@ -757,4 +876,380 @@ html:not(.dark) .sg-flag {
 [data-node]:focus-visible {
   outline: 2px solid var(--focus-line);
   outline-offset: -2px;
+}
+
+/* ---- Global Solid Glass Loading Curtain & Choreographed Homepage Reveal ---- */
+#sg-stage > .km-navbar,
+#hero-wordmark-wrap {
+  transition:
+    transform 760ms cubic-bezier(0.16, 1, 0.3, 1) 110ms,
+    opacity 640ms cubic-bezier(0.22, 1, 0.36, 1) 110ms;
+}
+
+#notice-bar,
+#overview-hero > .glass-panel {
+  transition:
+    transform 840ms cubic-bezier(0.16, 1, 0.3, 1) 260ms,
+    opacity 700ms cubic-bezier(0.22, 1, 0.36, 1) 260ms;
+  transform-origin: center top;
+}
+
+#nodes-panel,
+#sg-stage > .km-footer {
+  transition:
+    transform 900ms cubic-bezier(0.16, 1, 0.3, 1) 420ms,
+    opacity 740ms cubic-bezier(0.22, 1, 0.36, 1) 420ms;
+  transform-origin: center top;
+}
+
+#sg-stage[data-reveal-mode="fast"] > .km-navbar,
+#sg-stage[data-reveal-mode="fast"] #hero-wordmark-wrap {
+  transition:
+    transform 620ms cubic-bezier(0.16, 1, 0.3, 1) 40ms,
+    opacity 520ms cubic-bezier(0.22, 1, 0.36, 1) 40ms;
+}
+
+#sg-stage[data-reveal-mode="fast"] #notice-bar,
+#sg-stage[data-reveal-mode="fast"] #overview-hero > .glass-panel {
+  transition:
+    transform 680ms cubic-bezier(0.16, 1, 0.3, 1) 160ms,
+    opacity 560ms cubic-bezier(0.22, 1, 0.36, 1) 160ms;
+}
+
+#sg-stage[data-reveal-mode="fast"] #nodes-panel,
+#sg-stage[data-reveal-mode="fast"] > .km-footer {
+  transition:
+    transform 740ms cubic-bezier(0.16, 1, 0.3, 1) 290ms,
+    opacity 600ms cubic-bezier(0.22, 1, 0.36, 1) 290ms;
+}
+
+#sg-stage[data-loader-active="true"] > .km-navbar {
+  transform: translateY(10px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 200ms ease;
+}
+
+#sg-stage[data-loader-active="true"] #hero-wordmark-wrap {
+  transform: translateY(8px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 200ms ease;
+}
+
+#sg-stage[data-loader-active="true"] #notice-bar,
+#sg-stage[data-loader-active="true"] #overview-hero > .glass-panel {
+  transform: translateY(14px) scale(0.994);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 200ms ease;
+}
+
+#sg-stage[data-loader-active="true"] #nodes-panel,
+#sg-stage[data-loader-active="true"] > .km-footer {
+  transform: translateY(16px) scale(0.994);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 200ms ease;
+}
+
+#global-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background-color: var(--background);
+  opacity: 1;
+  transition: opacity 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#global-loader .sg-loading-card {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 46px;
+  padding: 12px 16px 12px 50px;
+  max-width: min(92vw, 26rem);
+  overflow: hidden;
+  user-select: none;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  will-change: opacity, transform;
+  transition:
+    opacity 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 340ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#global-loader[data-pending="true"] .sg-loading-card {
+  opacity: 0;
+  transform: translateY(6px) scale(0.975);
+  pointer-events: none;
+  transition: none;
+}
+
+/* Keep the Solid Glass top light rim and bottom shade crisp above the full-bleed Micro Slats canvas. */
+#global-loader .sg-loading-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 -1px 0 var(--popover-under);
+}
+
+@starting-style {
+  #global-loader {
+    opacity: 0;
+  }
+  #global-loader:not([data-pending="true"]) .sg-loading-card {
+    opacity: 0;
+    transform: translateY(8px) scale(0.965);
+  }
+}
+
+#global-loader[data-closing] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 500ms cubic-bezier(0.22, 1, 0.36, 1) 70ms;
+}
+
+#global-loader[data-fast-exit][data-closing] {
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#global-loader[data-closing] .sg-loading-card {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.975);
+  transition:
+    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#global-loader[hidden] {
+  display: none;
+}
+
+/* ---- Detail Chart Inline Loading Whisper ---- */
+.sg-skel-dot {
+  border-radius: 1.5px;
+  background-color: var(--sg-subtle-fg);
+  opacity: 0.32;
+}
+
+.sg-detail-loading-whisper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--muted-foreground);
+  text-shadow: var(--sg-loader-text-shadow);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-skel-dot {
+    animation: sg-skel-pulse 1.5s ease-in-out var(--sg-skel-delay, 0ms) infinite;
+  }
+}
+
+@keyframes sg-skel-pulse {
+  0%,
+  100% {
+    opacity: 0.24;
+  }
+  40% {
+    opacity: 0.82;
+  }
+}
+
+.sg-loading-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.sg-loading-label {
+  position: relative;
+  z-index: 1;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+  text-shadow: var(--sg-loader-text-shadow);
+  white-space: nowrap;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 120ms ease,
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sg-loading-label[data-swapping="out"] {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+
+.sg-loading-label[data-swapping="in"] {
+  opacity: 0;
+  transform: translateY(3px);
+  transition: none;
+}
+
+.sg-loading-elapsed {
+  position: relative;
+  z-index: 1;
+  min-width: 2.5rem;
+  text-align: right;
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--muted-foreground);
+  text-shadow: var(--sg-tick-shadow);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #sg-stage > .km-navbar,
+  #hero-wordmark-wrap,
+  #notice-bar,
+  #overview-hero > .glass-panel,
+  #nodes-panel,
+  #sg-stage > .km-footer,
+  #sg-stage[data-reveal-mode="fast"] > .km-navbar,
+  #sg-stage[data-reveal-mode="fast"] #hero-wordmark-wrap,
+  #sg-stage[data-reveal-mode="fast"] #notice-bar,
+  #sg-stage[data-reveal-mode="fast"] #overview-hero > .glass-panel,
+  #sg-stage[data-reveal-mode="fast"] #nodes-panel,
+  #sg-stage[data-reveal-mode="fast"] > .km-footer,
+  #sg-stage[data-loader-active="true"] > .km-navbar,
+  #sg-stage[data-loader-active="true"] #hero-wordmark-wrap,
+  #sg-stage[data-loader-active="true"] #notice-bar,
+  #sg-stage[data-loader-active="true"] #overview-hero > .glass-panel,
+  #sg-stage[data-loader-active="true"] #nodes-panel,
+  #sg-stage[data-loader-active="true"] > .km-footer {
+    transform: none;
+    transition: opacity 100ms ease-out 0ms;
+  }
+  #global-loader,
+  #global-loader[data-closing],
+  #global-loader[data-fast-exit][data-closing] {
+    transition-duration: 100ms;
+    transition-delay: 0ms;
+  }
+  #global-loader .sg-loading-card,
+  #global-loader[data-closing] .sg-loading-card {
+    transform: none;
+    transition: opacity 100ms ease-out;
+  }
+  @starting-style {
+    #global-loader:not([data-pending="true"]) .sg-loading-card {
+      transform: none;
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  .sg-loading-label,
+  .sg-loading-elapsed {
+    color: CanvasText;
+    text-shadow: none;
+  }
+}
+
+/* ---- Drawer Loading-Effect Visual Option Strips ---- */
+.sg-loader-option {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 38px;
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+  border-radius: max(0px, calc(var(--radius) - 6px));
+  background-color: var(--sg-well-surface);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-edge),
+    inset 0 1px 2px var(--well-shade);
+  transition: box-shadow 160ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sg-loader-option:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .sg-loader-option:hover:not([data-active="true"]) {
+    box-shadow:
+      inset 0 1px 0 var(--glass-control-rim),
+      0 0 0 1px var(--glass-state-edge),
+      0 1px 2px var(--glass-contact);
+  }
+}
+
+.sg-loader-option[data-active="true"] {
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    0 0 0 1.5px var(--focus-line),
+    0 2px 8px -3px var(--glass-lift);
+}
+
+.sg-loader-option-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.sg-loader-option-check {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  transform: translateY(-50%) scale(0.84);
+  opacity: 0;
+  pointer-events: none;
+  background-color: var(--popover);
+  color: var(--foreground);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    0 0 0 1px var(--popover-edge),
+    0 1px 3px var(--glass-contact);
+  transition:
+    opacity 150ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sg-loader-option[data-active="true"] .sg-loader-option-check {
+  opacity: 1;
+  transform: translateY(-50%) scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sg-loader-option,
+  .sg-loader-option-check {
+    transition-duration: 1ms;
+  }
 }

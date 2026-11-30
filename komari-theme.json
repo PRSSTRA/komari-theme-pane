@@ -2,7 +2,7 @@
   "name": "Pane",
   "short": "pane",
   "description": { "zh-CN": "基于 Solid Glass 设计系统的厚重烟熏玻璃风格 Komari 监控主题", "en": "A Solid Glass theme for Komari Monitor" },
-  "version": "1.0.2",
+  "version": "1.0.3",
   "author": "Prstra",
   "url": "https://github.com/PRSSTRA/komari-theme-pane",
   "preview": "preview.png",
@@ -12,7 +12,8 @@
     "data": [
       { "key": "hero_title", "name": { "zh-CN": "顶部自定义标语", "en": "Hero Wordmark" }, "type": "string", "default": "Komari Pane" },
       { "key": "featured_nodes", "name": { "zh-CN": "置顶服务器", "en": "Pinned Servers" }, "type": "nodes", "default": "[]" },
-      { "key": "site_notice", "name": { "zh-CN": "公告", "en": "Announcement" }, "type": "richtext", "default": "" }
+      { "key": "site_notice", "name": { "zh-CN": "公告", "en": "Announcement" }, "type": "richtext", "default": "" },
+      { "key": "loading_effect", "name": { "zh-CN": "加载动画", "en": "Loading Animation" }, "type": "select", "options": "drive,blade,radar,ripple,chart,telemetry", "default": "drive" }
     ]
   }
 }

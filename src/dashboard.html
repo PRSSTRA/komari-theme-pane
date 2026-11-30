@@ -1,6 +1,6 @@
-<div id="sg-stage" data-theme="dark" data-glass="translucent" class="km-layout flex flex-col">
+<div id="sg-stage" data-theme="dark" data-glass="translucent" data-loader-active="true" class="km-layout flex flex-col">
   <!-- Top utility controls without a navbar container. -->
-  <header class="km-navbar relative z-30 flex w-full items-center justify-end px-4 pt-4 sm:px-7">
+  <header inert class="km-navbar relative z-30 flex w-full items-center justify-end px-4 pt-4 sm:px-7">
     <div class="flex flex-wrap items-center justify-end gap-2 sm:gap-2.5">
       <!-- Leftmost: Theme Mode Tabs (Dark / Light / System) with rounded-rectangle outer edges -->
       <div id="theme-tabs" data-slot="tabs-list" data-variant="default" role="tablist" aria-label="外观主题" class="inline-flex items-center gap-0.5 rounded-lg bg-muted p-[3px] h-9 shrink-0">
@@ -43,7 +43,7 @@
   </header>
 
   <!-- Full-width overview and server list. -->
-  <main class="km-main flex w-full flex-1 flex-col gap-4 px-5 pb-5 pt-1 sm:px-7">
+  <main inert class="km-main flex w-full flex-1 flex-col gap-4 px-5 pb-5 pt-1 sm:px-7">
     <!-- Keep the wordmark and its overlaid overview panels in one stacking context. -->
     <div id="hero-stage" class="relative isolate w-full">
       <!-- Centered Backdrop Wordmark positioned behind the middle top edge of the overview panels -->
@@ -51,7 +51,7 @@
         <svg id="sg-shuffle-defs-svg" class="pointer-events-none absolute h-0 w-0 overflow-hidden" aria-hidden="true">
           <defs id="sg-shuffle-defs"></defs>
         </svg>
-        <h1 id="hero-wordmark" class="sg-hero-wordmark mx-auto" aria-label="Komari Pane">Komari Pane</h1>
+        <h1 id="hero-wordmark" class="sg-hero-wordmark mx-auto" aria-label="Komari Pane"></h1>
       </div>
 
       <!-- Optional Announcement Strip (retained in managed config, hidden by default when empty) -->
@@ -175,7 +175,7 @@
   </main>
 
   <!-- Footer -->
-  <footer class="km-footer mt-auto px-5 py-5 sm:px-7">
+  <footer inert class="km-footer mt-auto px-5 py-5 sm:px-7">
     <div class="flex w-full flex-wrap items-center justify-between gap-2 border-t pt-4 text-xs" style="border-color: var(--border); color: var(--sg-subtle-fg);">
       <div>Powered by Komari Monitor.</div>
     </div>
@@ -280,4 +280,8 @@
 
   <!-- Global Top-Layer Solid Glass Tooltip (replaces native browser title tooltips everywhere including inside dialogs) -->
   <div id="sg-tooltip" popover="manual" role="tooltip" data-slot="tooltip-content" data-side="top" data-open="false" class="pointer-events-none rounded-sm fixed m-0 max-w-xs border-0 px-2.5 py-1.5 text-[11px] font-medium leading-snug"></div>
+
+  <!-- Global Solid Glass Loading Overlay -->
+  <p id="global-loader-status" class="sr-only" role="status"></p>
+  <div id="global-loader" hidden aria-hidden="true"></div>
 </div>
