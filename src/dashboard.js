@@ -6,6 +6,7 @@ import { loadNodeHistory } from './history.js';
 import { continentForRegion } from './country-continents.js';
 import {
   createGlobalLoader,
+  LOADING_INDICATOR_DELAY_MS,
   SWEEP_EFFECTS,
   EFFECT_META,
   normalizeEffect,
@@ -823,6 +824,9 @@ function ensurePatternWavesField(width, height, isLight, showTerminator) {
   // Pass 2: screen-space SDF normalization (sinAlt / |grad sinAlt|) for a uniformly crisp Pattern Waves terminator highlight
   if (showTerminator) {
     const shineScale = pwClamp(PW_CFG.shine / 0.75, 0.2, 2.0);
+    const coreWidth = isLight ? 0.95 : 1.0;
+    const haloWidth = isLight ? 2.1 : 2.5;
+    const haloStrength = isLight ? 0.22 : 0.24;
     for (let r = 0; r < rows; r++) {
       const rUp = r > 0 ? r - 1 : 0;
       const rDn = r < rows - 1 ? r + 1 : rows - 1;
@@ -837,11 +841,11 @@ function ensurePatternWavesField(width, height, isLight, showTerminator) {
         const gradMag = Math.max(Math.hypot(dsx, dsy), 0.0045);
         const dCells = s / gradMag;
 
-        // Day/night smooth transition across terminator + crisp 3-cell specular terminator ribbon
+        // Keep the day/night transition independent of the narrow specular ribbon.
         const dayF = pwSmoothstep(-2.4, 3.4, dCells);
         const dome = Math.pow(pwClamp(s, 0, 1), 0.85);
-        const coreGlow = Math.exp(-Math.pow(dCells / (isLight ? 1.42 : 1.5), 2));
-        const haloGlow = Math.exp(-Math.pow(dCells / (isLight ? 3.5 : 4.2), 2)) * (isLight ? 0.22 : 0.24);
+        const coreGlow = Math.exp(-Math.pow(dCells / coreWidth, 2));
+        const haloGlow = Math.exp(-Math.pow(dCells / haloWidth, 2)) * haloStrength;
         const tGlow = pwClamp((coreGlow + haloGlow) * shineScale, 0, 1);
 
         dayFactor[idx] = dayF;
@@ -1809,8 +1813,7 @@ function drawNetSlatsChartCanvas() {
   const cell = document.getElementById("network-traffic-cell");
   if (!canvas || !cell) return;
 
-  // Use unscaled layout metrics (offsetWidth/offsetHeight) instead of getBoundingClientRect()
-  // so #overview-hero's scale(0.994) reveal transform never under-sizes the chart or shifts ticks on settle.
+  // Use layout dimensions so the canvas grid stays aligned with the chart ticks.
   const W = cell.offsetWidth;
   const H = cell.offsetHeight;
   if (W < 10 || H < 10) return;
@@ -2054,9 +2057,9 @@ function renderSummary({ draw = true } = {}) {
           <div class="sg-panel-header flex-wrap">
             <h2 class="sg-panel-title shrink-0">
               <svg class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-              <span id="net-title-label"></span>
+              <span id="net-title-label" class="sg-panel-text"></span>
             </h2>
-            <span class="mono-num whitespace-nowrap text-[10px] sm:text-[10.5px]" style="color: var(--sg-subtle-fg);"><span id="net-total-label"></span> <strong id="net-total-val" class="font-medium" style="color: var(--foreground);"></strong></span>
+            <span class="sg-panel-meta sg-panel-text block mono-num whitespace-nowrap text-[10px] sm:text-[10.5px]" style="color: var(--sg-subtle-fg);"><span id="net-total-label"></span> <strong id="net-total-val" class="font-medium" style="color: var(--foreground);"></strong></span>
           </div>
           <div class="flex items-baseline justify-between gap-2">
             <span id="net-up-label" class="whitespace-nowrap text-[10.5px]" style="color: var(--muted-foreground);"></span>
@@ -2303,11 +2306,12 @@ function renderViewOptionsMenu() {
               <div class="flex min-w-0 items-center gap-2">
                 <span data-vo-icon="${f.key}" class="inline-flex shrink-0 items-center transition-colors duration-150">${icon}</span>
                 <div class="min-w-0">
-                  <div class="truncate text-xs" style="color: var(--foreground);">${f.label}</div>
+                  <div id="vo-label-${f.key}" class="truncate text-xs" style="color: var(--foreground);">${f.label}</div>
+                  ${f.key === "show_tags" ? `<div id="vo-tags-unavailable" hidden class="text-[10px] text-muted-foreground">${en ? "No servers have tags" : "暂无带标签的服务器"}</div>` : ""}
                   ${f.sub ? `<div class="mono-num truncate text-[10px]" style="color: var(--sg-subtle-fg);">${f.sub}</div>` : ""}
                 </div>
               </div>
-              <button type="button" role="switch" data-slot="switch" data-vo-sw="${f.key}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+              <button type="button" role="switch" data-slot="switch" data-vo-sw="${f.key}" aria-labelledby="vo-label-${f.key}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
                 <span data-slot="switch-thumb"></span>
               </button>
             </div>
@@ -2331,10 +2335,10 @@ function renderViewOptionsMenu() {
         const k = btn.getAttribute("data-vo-sw");
         const next = !state.settings[k];
         state.settings[k] = next;
-        // One-way open coupling: turning ON either Node Tags or Load & Temp enables both; turning OFF acts independently
+        // Enabling either item also enables its companion when available.
         if (next) {
           if (k === "show_tags") state.settings.show_load_temp = true;
-          else if (k === "show_load_temp") state.settings.show_tags = true;
+          else if (k === "show_load_temp" && !menu.querySelector('[data-vo-sw="show_tags"]').disabled) state.settings.show_tags = true;
         }
         storePreferences();
         renderAll();
@@ -2347,9 +2351,14 @@ function renderViewOptionsMenu() {
     const active = btn.getAttribute("data-vo-density") === state.settings.card_density;
     btn.setAttribute("data-active", String(active));
   });
+  const hasNodeTags = state.nodes.some((node) => node.tags.length > 0);
+  menu.querySelector("#vo-tags-unavailable").hidden = hasNodeTags;
   menu.querySelectorAll("[data-vo-sw]").forEach((btn) => {
     const k = btn.getAttribute("data-vo-sw");
-    const checked = Boolean(state.settings[k]);
+    btn.disabled = k === "show_tags" && !hasNodeTags;
+    if (btn.disabled) btn.setAttribute("aria-describedby", "vo-tags-unavailable");
+    else btn.removeAttribute("aria-describedby");
+    const checked = !btn.disabled && Boolean(state.settings[k]);
     btn.setAttribute("aria-checked", String(checked));
     btn.toggleAttribute("data-checked", checked);
     const ic = menu.querySelector(`[data-vo-icon="${k}"]`);
@@ -2905,6 +2914,9 @@ function renderCardGrid(list) {
         const diskPct = n.diskTotal > 0 ? n.diskUsed / n.diskTotal * 100 : 0;
         const quotaPct = n.trafficLimitTB > 0 ? (n.trafficUsedTB / n.trafficLimitTB) * 100 : 0;
         const dotColor = nodeStatusColor(n);
+        const showTags = state.settings.show_tags && n.tags.length > 0;
+        const showLoad = state.settings.show_load_temp && n.online;
+        const showBilling = state.loggedIn && state.settings.show_pricing && (Boolean(n.price) || n.expireDays !== null);
 
         return `
           <article data-slot="card" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-node-card bg-card hover:bg-card/80 relative flex cursor-pointer flex-col rounded-lg ${compact ? "gap-3 p-4" : "gap-4 p-5"} ${!n.online ? "opacity-65" : ""}">
@@ -2952,15 +2964,15 @@ function renderCardGrid(list) {
               ` : ""}
             </div>
 
-            ${(state.settings.show_tags || state.settings.show_load_temp || (state.loggedIn && state.settings.show_pricing)) ? `
-              <div class="mt-auto flex min-h-[24px] flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]" style="color: var(--sg-subtle-fg);">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  ${state.settings.show_tags ? n.tags.slice(0, compact ? 2 : 3).map(renderTag).join("") : ""}
-                </div>
-                <div class="flex items-center gap-2 mono-num">
-                  ${state.settings.show_load_temp && n.online ? `<span data-m-load>L ${n.load.toFixed(2)}</span>${n.temp > 0 ? `<span>${n.temp.toFixed(0)}°C</span>` : ""}` : ""}
-                  ${state.loggedIn && state.settings.show_pricing && (Boolean(n.price) || n.expireDays !== null) ? `<span style="color: var(--muted-foreground);">${escapeHtml(formatPriceLabel(n.price))}${n.price && n.expireDays !== null ? " · " : ""}${n.expireDays !== null ? `${n.expireDays}d` : ""}</span>` : ""}
-                </div>
+            ${showTags || showLoad || showBilling ? `
+              <div class="mt-auto flex min-h-[24px] flex-wrap items-center ${showTags ? "justify-between" : "justify-end"} gap-2 pt-0.5 text-[11px]" style="color: var(--sg-subtle-fg);">
+                ${showTags ? `<div class="flex flex-wrap items-center gap-1.5">${n.tags.slice(0, compact ? 2 : 3).map(renderTag).join("")}</div>` : ""}
+                ${showLoad || showBilling ? `
+                  <div class="flex items-center gap-2 mono-num">
+                    ${showLoad ? `<span data-m-load>L ${n.load.toFixed(2)}</span>${n.temp > 0 ? `<span>${n.temp.toFixed(0)}°C</span>` : ""}` : ""}
+                    ${showBilling ? `<span style="color: var(--muted-foreground);">${escapeHtml(formatPriceLabel(n.price))}${n.price && n.expireDays !== null ? " · " : ""}${n.expireDays !== null ? `${n.expireDays}d` : ""}</span>` : ""}
+                  </div>
+                ` : ""}
               </div>
             ` : ""}
           </article>
@@ -3141,6 +3153,7 @@ const DETAIL_PLOT_BASE_HEIGHT = 212;
 const DETAIL_PING_COLLAPSED_COUNT = 2;
 const DETAIL_PING_TRACK_ROWS = 9;
 const DETAIL_EXPAND_EASE = [0.22, 1, 0.36, 1];
+// Detail history timing from v1.0.3, separate from the loading-indicator threshold.
 const DETAIL_STATE_EASE = [0.55, 0, 0.35, 1];
 const DETAIL_STATE_IN_DURATION = 420;
 const DETAIL_STATE_OUT_DURATION = 340;
@@ -3382,25 +3395,24 @@ function ensureDetailHistory(node) {
 
 function historyStatus(tab) {
   const data = detailHistory?.[tab];
-  if (data === undefined) return bilingual('正在读取记录…', 'Loading records…');
   if (data === false) return bilingual('读取记录失败', 'Could not load records');
   if (tab === 'load' ? data.empty : data.series.length === 0) return bilingual('暂无历史记录', 'No history records');
   return '';
 }
 
 function buildDetailWhisperHtml(label) {
-  return `<span class="sg-detail-loading-whisper"><span class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
+  return `<span class="sg-detail-loading-whisper" style="--sg-loading-delay: ${LOADING_INDICATOR_DELAY_MS}ms"><span aria-hidden="true" class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
 }
 
 function setDetailWhisper(el, label) {
-  if (!el) return;
-  const existing = el.querySelector(':scope > .sg-detail-loading-whisper');
-  if (existing) {
-    const labelEl = existing.lastElementChild;
-    if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
-    return;
+  if (!el.querySelector(".sg-detail-loading-whisper")) {
+    el.innerHTML = buildDetailWhisperHtml(label);
   }
-  el.innerHTML = buildDetailWhisperHtml(label);
+}
+
+function isDetailWhisperVisible(el) {
+  const whisper = el.querySelector(".sg-detail-loading-whisper");
+  return !!whisper && getComputedStyle(whisper).visibility === "visible" && Number(getComputedStyle(el).opacity) > 0;
 }
 
 function detailChartLoadingLabel(tab = state.detailTab) {
@@ -4068,6 +4080,23 @@ function drawDetailNetSlatsCanvas() {
   const node = state.nodes.find((n) => n.uuid === state.selectedNodeId);
   if (!canvas || !cell || !node) return;
 
+  const setTxt = (id, txt) => {
+    const el = document.getElementById(id);
+    if (el && el.textContent !== txt) el.textContent = txt;
+  };
+
+  // Populate the labels before measuring: the first frame must use the same
+  // line height and wrapping as a live redraw.
+  for (const [direction, rate, total] of [
+    ["up", node.online ? node.netOut : 0, node.totalUpGB],
+    ["down", node.online ? node.netIn : 0, node.totalDownGB],
+  ]) {
+    const { value, unit } = formatRateParts(rate);
+    setTxt(`dnet-${direction}-rate`, value);
+    setTxt(`dnet-${direction}-unit`, unit);
+    setTxt(`dnet-${direction}-total`, formatTrafficGB(total));
+  }
+
   const W = cell.offsetWidth;
   const H = cell.offsetHeight;
   if (W < 20 || H < 20) return;
@@ -4135,11 +4164,6 @@ function drawDetailNetSlatsCanvas() {
   const { upSamples, downSamples, times, startLabel, endLabel } = liveNetworkWindow(cols, node.uuid, liveNetworkColumns(homeWidth));
   const isDark = state.theme === "dark";
   const grid = SLAT_GRID[state.theme];
-
-  const setTxt = (id, txt) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = txt;
-  };
 
   const calcNodeCeiling = (arr) => {
     const peak = Math.max(0, ...arr);
@@ -4263,15 +4287,6 @@ function drawDetailNetSlatsCanvas() {
   setTxt("dnet-down-ymid", fmtRateTick(downMax * 0.5));
   setTxt("dnet-down-xstart", startLabel);
   setTxt("dnet-down-xend", endLabel);
-  for (const [direction, rate, total] of [
-    ["up", node.online ? node.netOut : 0, node.totalUpGB],
-    ["down", node.online ? node.netIn : 0, node.totalDownGB],
-  ]) {
-    const { value, unit } = formatRateParts(rate);
-    setTxt(`dnet-${direction}-rate`, value);
-    setTxt(`dnet-${direction}-unit`, unit);
-    setTxt(`dnet-${direction}-total`, formatTrafficGB(total));
-  }
 }
 
 function renderDetailSegments(attribute, options, selected, label, { titleTabs = false } = {}) {
@@ -4306,9 +4321,6 @@ function renderDetailModal() {
     state.detailPingFocus = -1;
     state.detailPingExpanded = false;
   } else {
-    if (pingCount !== undefined && pingCount <= DETAIL_PING_COLLAPSED_COUNT) {
-      state.detailPingExpanded = false;
-    }
     if (pingCount !== undefined && state.detailPingFocus >= pingCount) {
       state.detailPingFocus = -1;
     }
@@ -4538,8 +4550,8 @@ function renderDetailModal() {
     <div id="detail-chart-card" class="km-load-chart glass-panel relative mt-4 overflow-hidden rounded-lg">
       <canvas id="detail-slats-canvas" class="absolute top-0 left-0 block cursor-crosshair" aria-hidden="true"></canvas>
       <div class="relative z-10 px-4 pt-3.5 pb-0.5">
-        <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div id="detail-chart-header-left" class="contents">${buildChartHeaderLeft()}</div>
+        <div class="sg-detail-chart-toolbar mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div id="detail-chart-header-left">${buildChartHeaderLeft()}</div>
           ${renderDetailSegments("data-dhours", [[1, "1h"], [6, "6h"], [24, "24h"]], state.detailHours, isZh ? "时间范围" : "Time range")}
         </div>
         <div id="detail-legend-slot" class="sg-detail-legend-slot">${legendHtml}</div>
@@ -4899,7 +4911,6 @@ function renderDetailModal() {
     fadeLegend = false,
     fadeExpandBtn = false,
     whisperMode = null,
-    exitingWhisperLabel = "",
     targetStatusText = "",
     overrideHistory = null,
     overrideTab = null,
@@ -4913,6 +4924,7 @@ function renderDetailModal() {
     if (!card || !plotArea || !legendSlotEl) return;
 
     const statusEl = whisperMode ? document.getElementById("detail-history-status") : null;
+    const fadeStatus = whisperMode !== "out" || isDetailWhisperVisible(statusEl);
     const startWhisperOpacity =
       detailChartTransition.active && statusEl && statusEl.style.opacity !== ""
         ? Math.max(0, Math.min(1, Number(statusEl.style.opacity)))
@@ -4954,8 +4966,11 @@ function renderDetailModal() {
       expandWrap.style.transform = `translateY(${((1 - fromReveal) * 3).toFixed(2)}px)`;
     }
     if (statusEl) {
-      if (whisperMode === "out") {
-        setDetailWhisper(statusEl, exitingWhisperLabel || detailChartLoadingLabel());
+      if (!fadeStatus) {
+        statusEl.textContent = targetStatusText;
+        statusEl.style.opacity = "";
+        statusEl.style.transform = "";
+      } else if (whisperMode === "out") {
         statusEl.style.opacity = startWhisperOpacity.toFixed(3);
         statusEl.style.transform = "translateY(0px)";
       } else if (whisperMode === "in") {
@@ -5009,28 +5024,22 @@ function renderDetailModal() {
         expandWrap.style.opacity = curReveal.toFixed(3);
         expandWrap.style.transform = `translateY(${((1 - curReveal) * 3).toFixed(2)}px)`;
       }
-      if (statusEl) {
+      if (statusEl && fadeStatus) {
         if (whisperMode === "out") {
-          if (targetStatusText) {
-            if (rawT < 0.45) {
-              const outT = evalCubicBezier(0.45, 0, 0.55, 1, rawT / 0.45);
-              statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
-              statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
-            } else {
-              if (!swappedToTargetStatus) {
-                swappedToTargetStatus = true;
-                statusEl.textContent = targetStatusText;
-              }
-              const inT = evalCubicBezier(0.45, 0, 0.55, 1, (rawT - 0.45) / 0.55);
-              statusEl.style.opacity = inT.toFixed(3);
-              statusEl.style.transform = `translateY(${(3 * (1 - inT)).toFixed(2)}px)`;
+          if (targetStatusText && rawT >= 0.45) {
+            if (!swappedToTargetStatus) {
+              swappedToTargetStatus = true;
+              statusEl.textContent = targetStatusText;
             }
+            const inT = evalCubicBezier(0.45, 0, 0.55, 1, (rawT - 0.45) / 0.55);
+            statusEl.style.opacity = inT.toFixed(3);
+            statusEl.style.transform = `translateY(${(3 * (1 - inT)).toFixed(2)}px)`;
           } else {
-            const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / 0.55));
+            const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / (targetStatusText ? 0.45 : 0.55)));
             statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
             statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
           }
-        } else if (whisperMode === "in") {
+        } else {
           const inRaw = Math.max(0, (rawT - 0.28) / 0.72);
           const inT = evalCubicBezier(0.45, 0, 0.55, 1, inRaw);
           statusEl.style.opacity = inT.toFixed(3);
@@ -5077,7 +5086,7 @@ function renderDetailModal() {
         onFinish();
         return;
       }
-      renderDetailChartStatus();
+      if (statusEl) renderDetailChartStatus();
       drawDetailSlatsChartCanvas();
     };
 
@@ -5142,291 +5151,151 @@ function renderDetailModal() {
   drawDetailSlatsChartCanvas();
   drawDetailNetSlatsCanvas();
 
-  const syncDetailChartInPlace = (prevTab) => {
-    const card = document.getElementById("detail-chart-card");
-    const plotArea = document.getElementById("detail-plot-area");
-    const fromLegendH = legendSlotEl ? (legendSlotEl.offsetHeight || 24) : 24;
-    const fromPlotH = plotArea ? (plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT) : DETAIL_PLOT_BASE_HEIGHT;
-    const fromCardH = card ? (card.offsetHeight || 290) : 290;
-    const fromDialogH = dialog.offsetHeight;
-    const fromDialogScrollH = dialog.scrollHeight;
-    const prevPlotTop = plotArea ? plotArea.offsetTop : 0;
-    const prevPingExpanded = state.detailPingExpanded;
-    const prevPingFocus = state.detailPingFocus;
-    const wasLoading = detailHistory?.[prevTab] === undefined;
-    const isNowLoading = detailHistory?.[state.detailTab] === undefined;
-    const livePingCount = getLivePingCount();
+  const chartCard = document.getElementById("detail-chart-card");
+  const historyPlot = document.getElementById("detail-plot-area");
+  const historyStatusEl = document.getElementById("detail-history-status");
+  const historyExpandWrap = document.getElementById("detail-ping-expand-wrap");
 
-    cancelDetailChartTransition();
-    if (state.detailTab === "load") {
-      state.detailPingExpanded = false;
-      detailChartTransition.pingExpandProgress = 0;
-    }
+  const measureHistoryFrame = () => ({
+    fromLegendH: legendSlotEl.offsetHeight,
+    fromPlotH: historyPlot.offsetHeight,
+    fromCardH: chartCard.offsetHeight,
+    fromDialogH: dialog.offsetHeight,
+    fromDialogScrollH: dialog.scrollHeight,
+  });
 
-    dialog.querySelectorAll("[data-dtab]").forEach((b) => {
-      const active = String(b.dataset.dtab === state.detailTab);
-      b.setAttribute("data-active", active);
-      b.setAttribute("aria-pressed", active);
-    });
+  const clearHistoryHover = () => {
+    detailChartHoverCol = -1;
+    detailTip?.classList.add("hidden");
+    detailTip?.classList.remove("inline-flex");
+  };
 
+  const revealDetailHistory = (wasLoading) => {
+    const frame = measureHistoryFrame();
+    const prevPlotTop = historyPlot.offsetTop;
+    if (!wasLoading || legendSlotEl.inert) cancelDetailChartTransition();
+    clearHistoryHover();
     const nextLegendHtml = buildDetailLegendHtml();
     const toLegendH = measureLegendHeight(nextLegendHtml);
     legendSlotEl.innerHTML = nextLegendHtml;
     bindPingFocusButtons();
     renderDetailPingExpandButton();
-    const toPlotH = detailPlotHeight(state.detailTab, livePingCount, state.detailPingExpanded);
 
-    detailChartHoverCol = -1;
-    if (detailTip) {
-      detailTip.classList.add("hidden");
-      detailTip.classList.remove("inline-flex");
+    const ping = state.detailTab === "ping";
+    const pingCount = getLivePingCount();
+    const toPlotH = detailPlotHeight(state.detailTab, pingCount, state.detailPingExpanded);
+    const expand = state.detailPingExpanded ? 1 : 0;
+    if (!wasLoading) {
+      renderDetailChartStatus();
+      if (Math.abs(toLegendH - frame.fromLegendH) < 1 && Math.abs(toPlotH - frame.fromPlotH) < 1) {
+        historyPlot.style.height = `${toPlotH}px`;
+        drawDetailSlatsChartCanvas();
+        return;
+      }
     }
-
-    if (!wasLoading && isNowLoading && card && plotArea && legendSlotEl) {
-      // Completed -> Loading ease-in-out when switching from a loaded tab to a still-loading tab
-      const prevHist = detailHistory?.[prevTab];
-      runDetailChartAnimation({
-        fromLegendH,
-        toLegendH,
-        fromPlotH,
-        toPlotH,
-        fromCardH,
-        fromDialogH,
-        fromDialogScrollH,
-        fromExpand: prevPingExpanded ? 1 : 0,
-        toExpand: prevPingExpanded ? 1 : 0,
-        fromReveal: 1,
-        toReveal: 0,
-        ease: DETAIL_STATE_EASE,
-        duration: DETAIL_STATE_OUT_DURATION,
-        whisperMode: "in",
-        overrideHistory: prevHist,
-        overrideTab: prevTab,
-        anchorPlotBoxTop: prevPlotTop,
-        anchorPlotBoxH: fromPlotH,
-        overridePingFocus: prevPingFocus,
-      });
-      return;
-    }
-
-    if (wasLoading && !isNowLoading && card && plotArea && legendSlotEl) {
-      // Loading -> Completed ease-in-out when switching from a loading tab to an already-loaded tab
-      const targetPlotBoxTop = prevPlotTop + (toLegendH - fromLegendH);
-      runDetailChartAnimation({
-        fromLegendH,
-        toLegendH,
-        fromPlotH,
-        toPlotH,
-        fromCardH,
-        fromDialogH,
-        fromDialogScrollH,
-        fromExpand: state.detailPingExpanded ? 1 : 0,
-        toExpand: state.detailPingExpanded ? 1 : 0,
-        fromReveal: 0,
-        toReveal: 1,
-        ease: DETAIL_STATE_EASE,
-        duration: DETAIL_STATE_IN_DURATION,
-        fadeLegend: "in",
-        fadeExpandBtn: state.detailTab === "ping" && (livePingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT ? "in" : false,
-        whisperMode: "out",
-        exitingWhisperLabel: detailChartLoadingLabel(prevTab),
-        targetStatusText: historyStatus(state.detailTab),
-        anchorPlotBoxTop: targetPlotBoxTop,
-        anchorPlotBoxH: toPlotH,
-      });
-      return;
-    }
-
-    renderDetailChartStatus();
-
-    const heightChanges = Math.abs(toLegendH - fromLegendH) >= 1 || Math.abs(toPlotH - fromPlotH) >= 1;
-    if (heightChanges && card && plotArea && legendSlotEl) {
-      const targetPlotBoxTop = prevPlotTop + (toLegendH - fromLegendH);
-      runDetailChartAnimation({
-        fromLegendH,
-        toLegendH,
-        fromPlotH,
-        toPlotH,
-        fromCardH,
-        fromDialogH,
-        fromDialogScrollH,
-        fromExpand: state.detailPingExpanded ? 1 : 0,
-        toExpand: state.detailPingExpanded ? 1 : 0,
-        fromReveal: 0,
-        toReveal: 1,
-        ease: DETAIL_EXPAND_EASE,
-        duration: 380,
-        animateChevron: false,
-        fadeLegend: "in",
-        anchorPlotBoxTop: targetPlotBoxTop,
-        anchorPlotBoxH: toPlotH,
-      });
-    } else {
-      if (legendSlotEl) legendSlotEl.style.height = "";
-      if (plotArea) plotArea.style.height = `${toPlotH}px`;
-      drawDetailSlatsChartCanvas();
-    }
+    runDetailChartAnimation({
+      ...frame,
+      toLegendH,
+      toPlotH,
+      fromExpand: expand,
+      toExpand: expand,
+      fromReveal: 0,
+      fadeLegend: Boolean(nextLegendHtml) && (ping || !wasLoading),
+      fadeExpandBtn: wasLoading && ping && (pingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT,
+      whisperMode: wasLoading ? "out" : null,
+      targetStatusText: historyStatus(state.detailTab),
+      ease: wasLoading ? DETAIL_STATE_EASE : DETAIL_EXPAND_EASE,
+      duration: wasLoading ? DETAIL_STATE_IN_DURATION : 380,
+      anchorPlotBoxTop: prevPlotTop + (toLegendH - frame.fromLegendH),
+      anchorPlotBoxH: toPlotH,
+    });
   };
 
-  const transitionToLoading = (prevHistory, prevTab, prevPingExpanded, prevPingFocus) => {
-    if (legendSlotEl.inert) return; // The outgoing Ping frame already owns this fade.
-    const card = document.getElementById("detail-chart-card");
-    const plotArea = document.getElementById("detail-plot-area");
-    const fromLegendH = legendSlotEl ? (legendSlotEl.offsetHeight || 24) : 24;
-    const fromPlotH = plotArea ? (plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT) : DETAIL_PLOT_BASE_HEIGHT;
-    const fromCardH = card ? (card.offsetHeight || 290) : 290;
-    const fromDialogH = dialog.offsetHeight;
-    const fromDialogScrollH = dialog.scrollHeight;
-    const prevPlotTop = plotArea ? plotArea.offsetTop : 0;
-
-    const wasChartLoaded = Boolean(prevHistory?.[prevTab]) && (prevTab === "load" || Boolean(prevHistory[prevTab]?.series?.length));
-    cancelDetailChartTransition();
-    syncChartHeader();
-    // The existing frame stays visible but inert until its canvas and controls reach zero opacity.
-    const fadePing = wasChartLoaded && prevTab === "ping" && Boolean(legendSlotEl.firstElementChild);
-    const pingExpandWrap = document.getElementById("detail-ping-expand-wrap");
-    const nextLegendHtml = buildDetailLegendHtml();
-    const toLegendH = fadePing ? fromLegendH : measureLegendHeight(nextLegendHtml);
-    if (fadePing) {
-      legendSlotEl.inert = true;
-      pingExpandWrap.inert = true;
-    } else {
-      legendSlotEl.innerHTML = nextLegendHtml;
+  const finishDetailFadeOut = (reservedLegendH) => {
+    if (legendSlotEl.inert) {
+      legendSlotEl.inert = false;
+      historyExpandWrap.inert = false;
+      legendSlotEl.replaceChildren();
       renderDetailPingExpandButton();
     }
-
-    detailChartHoverCol = -1;
-    if (detailTip) {
-      detailTip.classList.add("hidden");
-      detailTip.classList.remove("inline-flex");
-    }
-
-    if (wasChartLoaded && card && plotArea && legendSlotEl) {
-      const toPlotH = DETAIL_PLOT_BASE_HEIGHT;
-      runDetailChartAnimation({
-        fromLegendH,
-        toLegendH,
-        fromPlotH,
-        toPlotH,
-        fromCardH,
-        fromDialogH,
-        fromDialogScrollH,
-        fromExpand: prevPingExpanded ? 1 : 0,
-        toExpand: prevPingExpanded ? 1 : 0,
-        fromReveal: 1,
-        toReveal: 0,
-        ease: DETAIL_STATE_EASE,
-        duration: DETAIL_STATE_OUT_DURATION,
-        fadeLegend: fadePing,
-        fadeExpandBtn: fadePing && Boolean(pingExpandWrap.firstElementChild),
-        whisperMode: "in",
-        overrideHistory: prevHistory[prevTab],
-        overrideTab: prevTab,
-        anchorPlotBoxTop: prevPlotTop,
-        anchorPlotBoxH: fromPlotH,
-        overridePingFocus: prevPingFocus,
-        onFinish: fadePing ? () => {
-          legendSlotEl.inert = false;
-          pingExpandWrap.inert = false;
-          if (detailHistory?.ping !== undefined) {
-            onHistorySettled("ping");
-          } else {
-            legendSlotEl.replaceChildren();
-            renderDetailPingExpandButton();
-            renderDetailChartStatus();
-            drawDetailSlatsChartCanvas();
-          }
-        } : undefined,
-      });
+    if (reservedLegendH) legendSlotEl.style.height = `${reservedLegendH}px`;
+    if (detailHistory?.[state.detailTab] !== undefined) {
+      onHistorySettled(state.detailTab);
     } else {
-      if (plotArea) plotArea.style.height = `${DETAIL_PLOT_BASE_HEIGHT}px`;
       renderDetailChartStatus();
       drawDetailSlatsChartCanvas();
     }
   };
 
-  const onHistorySettled = (settledTab) => {
-    const card = document.getElementById("detail-chart-card");
-    const plotArea = document.getElementById("detail-plot-area");
-
-    if (settledTab === "load") {
-      if (state.detailTab === "load" && card && plotArea && legendSlotEl) {
-        const curLegendH = legendSlotEl.offsetHeight || 24;
-        const curPlotH = plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT;
-        const toLegendH = measureLegendHeight(buildDetailLegendHtml());
-        runDetailChartAnimation({
-          fromLegendH: curLegendH,
-          toLegendH,
-          fromPlotH: curPlotH,
-          toPlotH: DETAIL_PLOT_BASE_HEIGHT,
-          fromCardH: card.offsetHeight || 290,
-          fromDialogH: dialog.offsetHeight,
-          fromDialogScrollH: dialog.scrollHeight,
-          fromExpand: 0,
-          toExpand: 0,
-          fromReveal: 0,
-          toReveal: 1,
-          ease: DETAIL_STATE_EASE,
-          duration: DETAIL_STATE_IN_DURATION,
-          fadeLegend: false,
-          whisperMode: "out",
-          exitingWhisperLabel: detailChartLoadingLabel("load"),
-          targetStatusText: historyStatus("load"),
-        });
-      }
+  const transitionToLoading = (prevHistory, prevTab, prevPingExpanded, prevPingFocus) => {
+    syncChartHeader();
+    historyStatusEl.replaceChildren();
+    if (detailChartTransition.overrideTab !== null) {
+      renderDetailChartStatus();
       return;
     }
+    const frame = measureHistoryFrame();
+    const prevPlotTop = historyPlot.offsetTop;
+    cancelDetailChartTransition();
+    clearHistoryHover();
+    const wasChartLoaded = Boolean(prevHistory?.[prevTab]) && (prevTab === "load" || Boolean(prevHistory[prevTab].series.length));
+    const keepExpanded = state.detailTab === "ping" && state.detailPingExpanded;
+    const fadePing = wasChartLoaded && prevTab === "ping" && Boolean(legendSlotEl.firstElementChild);
+    const nextLegendHtml = buildDetailLegendHtml();
+    const toLegendH = fadePing || keepExpanded ? frame.fromLegendH : measureLegendHeight(nextLegendHtml);
+    const toPlotH = keepExpanded ? frame.fromPlotH : DETAIL_PLOT_BASE_HEIGHT;
+    if (fadePing) {
+      legendSlotEl.inert = true;
+      historyExpandWrap.inert = true;
+    } else {
+      legendSlotEl.innerHTML = nextLegendHtml;
+      bindPingFocusButtons();
+      renderDetailPingExpandButton();
+    }
+    if (!wasChartLoaded) {
+      if (keepExpanded) legendSlotEl.style.height = `${toLegendH}px`;
+      historyPlot.style.height = `${toPlotH}px`;
+      renderDetailChartStatus();
+      drawDetailSlatsChartCanvas();
+      return;
+    }
+    runDetailChartAnimation({
+      ...frame,
+      toLegendH,
+      toPlotH,
+      fromExpand: prevPingExpanded ? 1 : 0,
+      toExpand: prevPingExpanded ? 1 : 0,
+      fromReveal: 1,
+      toReveal: 0,
+      ease: DETAIL_STATE_EASE,
+      duration: DETAIL_STATE_OUT_DURATION,
+      fadeLegend: fadePing,
+      fadeExpandBtn: fadePing && Boolean(historyExpandWrap.firstElementChild),
+      whisperMode: "in",
+      overrideHistory: prevHistory[prevTab],
+      overrideTab: prevTab,
+      anchorPlotBoxTop: prevPlotTop,
+      anchorPlotBoxH: frame.fromPlotH,
+      overridePingFocus: prevPingFocus,
+      onFinish: () => finishDetailFadeOut(keepExpanded ? toLegendH : 0),
+    });
+  };
 
+  const onHistorySettled = (settledTab) => {
+    if (state.detailTab === settledTab && detailChartTransition.overrideTab !== null && !isDetailWhisperVisible(historyStatusEl)) {
+      // Let the current graph finish fading without showing the loading hint.
+      historyStatusEl.replaceChildren();
+      return;
+    }
+    if (settledTab === "ping" && legendSlotEl.inert) return;
     if (settledTab === "ping") {
-      if (legendSlotEl.inert) return;
-      const livePingCount = getLivePingCount();
+      const livePingCount = getLivePingCount() ?? 0;
+      if (state.detailPingFocus >= livePingCount) state.detailPingFocus = -1;
+      if (state.detailTab !== settledTab) syncChartHeader();
+    }
+    if (state.detailTab === settledTab) {
+      revealDetailHistory(true);
       syncChartHeader();
-      if (livePingCount !== undefined && livePingCount <= DETAIL_PING_COLLAPSED_COUNT) {
-        state.detailPingExpanded = false;
-      }
-      if (livePingCount !== undefined && state.detailPingFocus >= livePingCount) {
-        state.detailPingFocus = -1;
-      }
-      if (state.detailTab === "ping" && card && plotArea && legendSlotEl) {
-        const fromLegendH = legendSlotEl.offsetHeight || 24;
-        const fromPlotH = plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT;
-        const fromCardH = card.offsetHeight || 290;
-        const fromDialogH = dialog.offsetHeight;
-        const fromDialogScrollH = dialog.scrollHeight;
-        const prevPlotTop = plotArea.offsetTop;
-
-        const nextLegendHtml = buildDetailLegendHtml();
-        const toLegendH = measureLegendHeight(nextLegendHtml);
-        const toPlotH = detailPlotHeight("ping", livePingCount, state.detailPingExpanded);
-
-        legendSlotEl.innerHTML = nextLegendHtml;
-        bindPingFocusButtons();
-        renderDetailPingExpandButton();
-
-        const targetPlotBoxTop = prevPlotTop + (toLegendH - fromLegendH);
-        runDetailChartAnimation({
-          fromLegendH,
-          toLegendH,
-          fromPlotH,
-          toPlotH,
-          fromCardH,
-          fromDialogH,
-          fromDialogScrollH,
-          fromExpand: 0,
-          toExpand: state.detailPingExpanded ? 1 : 0,
-          fromReveal: 0,
-          toReveal: 1,
-          ease: DETAIL_STATE_EASE,
-          duration: DETAIL_STATE_IN_DURATION,
-          fadeLegend: nextLegendHtml ? "in" : false,
-          fadeExpandBtn: (livePingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT ? "in" : false,
-          whisperMode: "out",
-          exitingWhisperLabel: detailChartLoadingLabel("ping"),
-          targetStatusText: historyStatus("ping"),
-          anchorPlotBoxTop: targetPlotBoxTop,
-          anchorPlotBoxH: toPlotH,
-        });
-      }
     }
   };
 
@@ -5464,8 +5333,20 @@ function renderDetailModal() {
     const nextTab = event.target.closest("[data-dtab]")?.dataset.dtab;
     if (!nextTab || state.detailTab === nextTab) return;
     const prevTab = state.detailTab;
+    const wasLoading = detailHistory[prevTab] === undefined;
+    const prevPingExpanded = state.detailPingExpanded;
     state.detailTab = nextTab;
-    syncDetailChartInPlace(prevTab);
+    if (nextTab === "load") state.detailPingExpanded = false;
+    for (const button of chartHeader.querySelectorAll("[data-dtab]")) {
+      const active = String(button.dataset.dtab === nextTab);
+      button.setAttribute("data-active", active);
+      button.setAttribute("aria-pressed", active);
+    }
+    if (detailHistory[nextTab] === undefined) {
+      transitionToLoading(detailHistory, prevTab, prevPingExpanded, state.detailPingFocus);
+    } else {
+      revealDetailHistory(wasLoading);
+    }
   });
   dialog.querySelectorAll("[data-dhours]").forEach((b) => {
     b.addEventListener("click", () => {
@@ -5476,7 +5357,6 @@ function renderDetailModal() {
       const prevPingExpanded = state.detailPingExpanded;
       const prevPingFocus = state.detailPingFocus;
       state.detailHours = nextHours;
-      state.detailPingExpanded = false;
       state.detailPingFocus = -1;
       dialog.querySelectorAll("[data-dhours]").forEach((btn) => {
         const active = String(Number(btn.dataset.dhours) === state.detailHours);
@@ -6395,6 +6275,12 @@ function loaderStageLabel(stage) {
   return bilingual('正在连接 Komari', 'Connecting to Komari');
 }
 
+function finishHomepageReveal() {
+  void globalLoader.hide({
+    onReveal: mode => initHeroWordmarkShuffle({ startLeadMs: mode === 'fast' ? 60 : mode === 'standard' ? 130 : 0 }),
+  });
+}
+
 async function refreshDashboard() {
   const version = ++dashboardVersion;
   stopTelemetry?.();
@@ -6407,17 +6293,18 @@ async function refreshDashboard() {
   eventFeed.highCpuSet.clear();
   netTelemetry.frames.length = 0;
   closeDetailModal();
-  renderAll();
   globalLoader.show({ label: loaderStageLabel('connecting'), resetTimer: true });
   let dashboard;
   try {
-    dashboard = await loadDashboard();
+    const request = loadDashboard();
+    renderAll();
+    dashboard = await request;
   } catch (error) {
     if (version !== dashboardVersion) return;
     state.loading = false;
     state.connection = 'disconnected';
     renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
-    void globalLoader.hide();
+    globalLoader.hide();
     renderAll();
     throw error;
   }
@@ -6439,7 +6326,7 @@ async function refreshDashboard() {
   renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
   state.loading = !state.privateSite;
   if (state.privateSite) {
-    void globalLoader.hide();
+    globalLoader.hide();
   } else {
     state.loadingStage = 'telemetry';
   }
@@ -6472,18 +6359,15 @@ async function refreshDashboard() {
     if (state.selectedNodeId) drawDetailNetSlatsCanvas();
     if (isFirstSnapshot) {
       receivedSnapshot = true;
+      renderViewOptionsMenu();
       if (loggedIn && state.drawerOpen) renderPinnedNodesDrawer();
-      void globalLoader.hide({
-        onExitStart: ({ skippedCard } = {}) => {
-          if (version === dashboardVersion) initHeroWordmarkShuffle({ startLeadMs: skippedCard ? 60 : 130 });
-        },
-      });
+      finishHomepageReveal();
     }
   }, status => {
     state.connection = status;
     if (status === 'disconnected' || status === 'stale') {
       state.loading = false;
-      void globalLoader.hide();
+      globalLoader.hide();
     }
     renderEventFeed();
     if (!state.nodes.length) renderNodes();
@@ -6521,7 +6405,7 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
         globalLoader.setEffect(effect);
         renderHeader();
       },
-      onTriggerWordmarkShuffle: (opts) => initHeroWordmarkShuffle(opts),
+      onFinishHomepageReveal: finishHomepageReveal,
       onSetEmbeddedActive: (active) => {
         state.connection = active ? 'connecting' : 'live';
         state.loading = active;
