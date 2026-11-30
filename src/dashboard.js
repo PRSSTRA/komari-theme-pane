@@ -3,6 +3,7 @@ import morphdom from 'morphdom';
 import { bindTooltips, positionMenu } from './floating.js';
 import { loadDashboard, normalizeNodes, watchTelemetry, login, saveThemeSettings, readFeaturedNodes } from './komari.js';
 import { loadNodeHistory } from './history.js';
+import { continentForRegion } from './country-continents.js';
 import {
   createGlobalLoader,
   SWEEP_EFFECTS,
@@ -417,6 +418,24 @@ function formatGroupLabel(group) {
   return group;
 }
 
+function getNodeGroupKeys(node) {
+  const keys = [];
+  const continent = continentForRegion(node?.region);
+  if (continent) keys.push(continent);
+  const rawGroup = String(node?.group || "").trim();
+  if (rawGroup) {
+    const normalized = normalizeGroupName(rawGroup);
+    if (normalized && normalized !== UNGROUPED_KEY && !keys.includes(normalized)) {
+      keys.push(normalized);
+    }
+  }
+  return keys.length ? keys : [UNGROUPED_KEY];
+}
+
+function formatNodeGroupsLabel(node) {
+  return getNodeGroupKeys(node).map(formatGroupLabel).join(" / ");
+}
+
 const PIN_BADGE_ICON_SVG = `<svg class="h-2.5 w-2.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
 const PIN_BTN_ICON_SVG = `<svg class="sg-pin-icon h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
 
@@ -505,11 +524,12 @@ function getFilteredNodes() {
   const q = state.search.trim().toLowerCase();
   return state.nodes
     .filter((n) => {
-      const groupKey = normalizeGroupName(n.group);
-      if (state.group !== "ALL" && groupKey !== state.group) return false;
+      const groupKeys = getNodeGroupKeys(n);
+      if (state.group !== "ALL" && !groupKeys.includes(state.group)) return false;
       if (state.onlyOnline && !n.online) return false;
       if (q) {
-        const hay = `${n.name} ${n.region} ${groupKey} ${formatGroupLabel(groupKey)} ${n.cpu_name} ${n.os} ${n.tags.join(" ")}`.toLowerCase();
+        const groupSearch = groupKeys.map((g) => `${g} ${formatGroupLabel(g)}`).join(" ");
+        const hay = `${n.name} ${n.region} ${groupSearch} ${n.cpu_name} ${n.os} ${n.tags.join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -2431,7 +2451,8 @@ function renderPinnedNodesDrawer() {
       sw.toggleAttribute("data-checked", checked);
     }
     if (row) {
-      const hay = `${n.name} ${n.region} ${n.city} ${escapeHtml(formatCityName(n.city))} ${normalizeGroupName(n.group)} ${escapeHtml(formatGroupLabel(normalizeGroupName(n.group)))}`.toLowerCase();
+      const groupSearch = getNodeGroupKeys(n).map((g) => `${g} ${formatGroupLabel(g)}`).join(" ");
+      const hay = `${n.name} ${n.region} ${n.city} ${escapeHtml(formatCityName(n.city))} ${groupSearch}`.toLowerCase();
       const match = !q || hay.includes(q);
       row.classList.toggle("hidden", !match);
       if (match) visibleCount += 1;
@@ -2744,9 +2765,9 @@ function renderHeader() {
 function renderGroups() {
   const counts = Object.assign(Object.create(null), { ALL: state.nodes.length });
   state.nodes.forEach((n) => {
-    const g = normalizeGroupName(n.group);
-    if (!g) return;
-    counts[g] = (counts[g] || 0) + 1;
+    for (const g of getNodeGroupKeys(n)) {
+      counts[g] = (counts[g] || 0) + 1;
+    }
   });
   const presentGroups = Object.keys(counts)
     .filter((g) => g !== "ALL" && counts[g] > 0)
@@ -2954,7 +2975,7 @@ function renderTableView(list) {
                           <span class="truncate font-medium">${escapeHtml(n.name)}</span>
                           ${isNodeFeatured(n) ? renderPinnedBadge(n.uuid, true) : ""}
                         </div>
-                        <div class="mt-0.5 truncate pl-3.5 text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(formatGroupLabel(normalizeGroupName(n.group)))}${state.settings.show_tags && n.tags.length ? ` · ${escapeHtml(n.tags.slice(0, 2).join(" / "))}` : ""}</div>
+                        <div class="mt-0.5 truncate pl-3.5 text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(formatNodeGroupsLabel(n))}${state.settings.show_tags && n.tags.length ? ` · ${escapeHtml(n.tags.slice(0, 2).join(" / "))}` : ""}</div>
                       </div>
                       <div role="cell" class="min-w-0 px-2.5 mono-num">
                         <div data-m-val="cpu" style="color: ${n.cpu >= 70 ? toneColor(n.cpu) : "var(--foreground)"};">${n.online ? `${n.cpu.toFixed(1)}%` : "—"}</div>
@@ -4592,7 +4613,7 @@ function renderDetailModal() {
   }
   sysRows.push([
     node.tags.length > 0 ? (isZh ? "分组 / 标签" : "Group / Tags") : (isZh ? "分组" : "Group"),
-    `<span class="inline-flex flex-wrap items-center justify-end gap-1"><span style="color: var(--foreground);">${escapeHtml(formatGroupLabel(normalizeGroupName(node.group)))}</span>${node.tags.map(renderTag).join("")}</span>`,
+    `<span class="inline-flex flex-wrap items-center justify-end gap-1"><span style="color: var(--foreground);">${escapeHtml(formatNodeGroupsLabel(node))}</span>${node.tags.map(renderTag).join("")}</span>`,
   ]);
 
   const DETAIL_LOAD_ICON_SVG = `<svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>`;
@@ -4648,7 +4669,7 @@ function renderDetailModal() {
 
   const subtitleParts = [
     formatCityName(node.city),
-    formatGroupLabel(normalizeGroupName(node.group)),
+    formatNodeGroupsLabel(node),
     [node.os, node.arch ? `(${node.arch})` : ""].filter(Boolean).join(" "),
   ].filter(Boolean);
 
