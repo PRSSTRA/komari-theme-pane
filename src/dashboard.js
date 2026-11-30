@@ -1549,6 +1549,8 @@ function updateEvents(previous, at) {
   renderEventFeed();
 }
 
+let lastEventListHtml = null;
+
 function renderEventFeed() {
   if (!state.settings.show_event_feed) return;
   const inner = document.getElementById("event-feed-inner");
@@ -1564,8 +1566,9 @@ function renderEventFeed() {
 
   if (!inner.dataset.inited) {
     inner.dataset.inited = "1";
+    lastEventListHtml = null;
     inner.innerHTML = `
-      <div class="sg-panel-header shrink-0 px-4 pt-3.5 pb-2">
+      <div class="sg-panel-header shrink-0 px-4 pt-3.5 pb-0.5">
         <div class="flex min-w-0 items-center gap-2">
           <h2 class="sg-panel-title">
             <svg class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
@@ -1584,7 +1587,7 @@ function renderEventFeed() {
           ],
         })}
       </div>
-      <p id="event-connection-status" role="status" class="empty:hidden px-4 pb-2 text-[11px]" style="color: var(--sg-warn);"></p>
+      <p id="event-connection-status" role="status" class="h-5 shrink-0 truncate px-4 text-[11px] leading-5" style="color: var(--sg-warn);"></p>
       <div id="event-feed-list" class="sg-scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-2.5"></div>
     `;
     inner.querySelectorAll("[data-evfilter]").forEach((btn) => {
@@ -1595,9 +1598,20 @@ function renderEventFeed() {
     });
   }
 
+  const showHeaderConnectionStatus = !state.privateSite && (
+    state.connection === "disconnected" ||
+    state.connection === "stale" ||
+    (state.nodes.length > 0 && state.connection !== "live")
+  );
   const evTitleEl = document.getElementById("event-feed-title");
   if (evTitleEl) evTitleEl.textContent = t("eventsTitle");
-  document.getElementById("event-connection-status").textContent = state.nodes.length && state.connection !== 'live' ? connectionMessage() : '';
+  const statusEl = document.getElementById("event-connection-status");
+  if (statusEl) {
+    const statusText = showHeaderConnectionStatus ? connectionMessage() : "";
+    statusEl.textContent = statusText;
+    if (statusText) statusEl.title = statusText;
+    else statusEl.removeAttribute("title");
+  }
   const evAlertBadge = document.getElementById("event-feed-alert-badge");
   const evAlertNum = document.getElementById("event-feed-alert-num");
   if (evAlertBadge && evAlertNum) {
@@ -1621,7 +1635,7 @@ function renderEventFeed() {
   const listEl = document.getElementById("event-feed-list");
   if (!listEl) return;
 
-  listEl.innerHTML = visibleItems.length ? visibleItems.map((ev) => {
+  const nextListHtml = visibleItems.length ? visibleItems.map((ev) => {
     const evNode = state.nodes.find((x) => x.uuid === ev.nodeUuid);
     const evRegion = ev.region || (evNode ? evNode.region : "");
     return `
@@ -1639,19 +1653,23 @@ function renderEventFeed() {
       </div>
     </button>
   `;
-  }).join("") : `
+  }).join("") : showHeaderConnectionStatus ? "" : `
     <div class="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 text-center text-[11.5px]" style="color: var(--muted-foreground);">
       <span class="h-[6px] w-[6px] rounded-[1.5px]" style="background: ${state.connection === 'live' ? 'var(--sg-success)' : 'var(--sg-warn)'};"></span>
       <span>${state.connection === 'live' ? t(state.eventFilter === "alert" ? "eventsEmptyAlerts" : "eventsHealthy") : connectionMessage()}</span>
     </div>
   `;
 
-  listEl.querySelectorAll("[data-event-node]").forEach((row) => {
-    row.addEventListener("click", () => {
-      state.selectedNodeId = row.getAttribute("data-event-node");
-      renderDetailModal();
+  if (nextListHtml !== lastEventListHtml) {
+    lastEventListHtml = nextListHtml;
+    listEl.innerHTML = nextListHtml;
+    listEl.querySelectorAll("[data-event-node]").forEach((row) => {
+      row.addEventListener("click", () => {
+        state.selectedNodeId = row.getAttribute("data-event-node");
+        renderDetailModal();
+      });
     });
-  });
+  }
 }
 
 // ---- Real-time Network Throughput rolling buffers & timestamps ----
@@ -3324,6 +3342,17 @@ function buildDetailWhisperHtml(label) {
   return `<span class="sg-detail-loading-whisper"><span class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
 }
 
+function setDetailWhisper(el, label) {
+  if (!el) return;
+  const existing = el.querySelector(':scope > .sg-detail-loading-whisper');
+  if (existing) {
+    const labelEl = existing.lastElementChild;
+    if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
+    return;
+  }
+  el.innerHTML = buildDetailWhisperHtml(label);
+}
+
 function detailChartLoadingLabel(tab = state.detailTab) {
   return tab === 'load'
     ? bilingual('正在读取负载历史…', 'Loading load history…')
@@ -3340,25 +3369,29 @@ function renderDetailChartStatus() {
   const tab = state.detailTab;
   const isLoading = detailHistory?.[tab] === undefined;
   if (isLoading) {
-    el.innerHTML = buildDetailWhisperHtml(detailChartLoadingLabel(tab));
+    setDetailWhisper(el, detailChartLoadingLabel(tab));
   } else {
     el.textContent = historyStatus(tab);
   }
 }
 
 function renderDetailNetStatus() {
-  const isLoadPending = detailHistory?.load === undefined;
+  const loadData = detailHistory?.load;
+  const isLoadPending = loadData === undefined;
+  const isLoadFailed = loadData === false;
   const netStatusEl = document.getElementById('dnet-status');
   if (netStatusEl) {
     if (isLoadPending) {
-      netStatusEl.innerHTML = buildDetailWhisperHtml(detailNetLoadingLabel());
+      setDetailWhisper(netStatusEl, detailNetLoadingLabel());
+    } else if (isLoadFailed) {
+      netStatusEl.textContent = historyStatus('load');
     } else {
       netStatusEl.textContent = '';
     }
   }
   for (const id of ['dnet-up-header', 'dnet-down-header']) {
     const headerEl = document.getElementById(id);
-    if (headerEl) headerEl.classList.toggle('invisible', isLoadPending);
+    if (headerEl) headerEl.classList.toggle('invisible', isLoadPending || isLoadFailed);
   }
 }
 
@@ -3449,7 +3482,6 @@ function drawDetailSlatsChartCanvas() {
   const gridTopY = originY + plotRowStart * pitchY;
   let gridBottomY = originY + plotRowEnd * pitchY + slatH;
 
-  const isHistoryLoading = history === undefined;
   if (!history || (!isLoad && !history.series.length)) {
     detailChartMeta = null;
     for (const id of ['detail-xticks', 'detail-yticks']) {
@@ -3457,23 +3489,21 @@ function drawDetailSlatsChartCanvas() {
       el.replaceChildren();
       delete el.dataset.sig;
     }
-    if (isHistoryLoading) {
-      // Calm uniform dormant Micro Slats backdrop (no dashed guides) under the centered loading whisper.
-      const isDark = state.theme === "dark";
-      const { rgb: dormantBaseRgb, alpha: dormantAlpha } = SLAT_GRID[state.theme];
+    // Calm uniform dormant Micro Slats backdrop (no dashed guides) under loading, failed, or empty status text.
+    const isDark = state.theme === "dark";
+    const { rgb: dormantBaseRgb, alpha: dormantAlpha } = SLAT_GRID[state.theme];
 
-      ctx.fillStyle = `rgba(${dormantBaseRgb[0]}, ${dormantBaseRgb[1]}, ${dormantBaseRgb[2]}, ${dormantAlpha.toFixed(4)})`;
-      for (let c = 0; c < cols; c++) {
-        for (let r = 0; r < rows; r++) {
-          const x = originX + c * pitchX;
-          const y = originY + r * pitchY;
-          drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
-          ctx.fill();
-        }
+    ctx.fillStyle = `rgba(${dormantBaseRgb[0]}, ${dormantBaseRgb[1]}, ${dormantBaseRgb[2]}, ${dormantAlpha.toFixed(4)})`;
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const x = originX + c * pitchX;
+        const y = originY + r * pitchY;
+        drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
+        ctx.fill();
       }
-
-      fadeDetailSlats(ctx, W, visH, gridTopY, originY + plotRowEnd * pitchY + slatH, isDark);
     }
+
+    fadeDetailSlats(ctx, W, visH, gridTopY, originY + plotRowEnd * pitchY + slatH, isDark);
     return;
   }
   const samples = isLoad ? history.sample(plotCols, node.ramTotal * 2 ** 30) : history.sample(plotCols);
@@ -4088,8 +4118,8 @@ function drawDetailNetSlatsCanvas() {
   const history = detailNetTransition.overrideHistory !== null
     ? detailNetTransition.overrideHistory
     : detailHistory?.load;
-  const isNetLoading = history === undefined;
-  const netReveal = detailNetTransition.active ? detailNetTransition.contentReveal : (isNetLoading ? 0 : 1);
+  const isNetBackdropOnly = !history;
+  const netReveal = detailNetTransition.active ? detailNetTransition.contentReveal : (isNetBackdropOnly ? 0 : 1);
   const isDark = state.theme === "dark";
   const grid = SLAT_GRID[state.theme];
 
@@ -4098,9 +4128,9 @@ function drawDetailNetSlatsCanvas() {
     if (el) el.textContent = txt;
   };
 
-  if (isNetLoading || netReveal <= 0.004) {
-    // Calm uniform dormant Micro Slats backdrop matching Load History loading state (no middle gradient band, no dashed guides, no rate/tick text)
-    if (isNetLoading) detailNetMeta = null;
+  if (isNetBackdropOnly || netReveal <= 0.004) {
+    // Calm uniform dormant Micro Slats backdrop matching Load History loading/failed state (no middle gradient band, no dashed guides, no rate/tick text)
+    if (isNetBackdropOnly) detailNetMeta = null;
     ctx.fillStyle = `rgba(${grid.rgb[0]}, ${grid.rgb[1]}, ${grid.rgb[2]}, ${grid.alpha.toFixed(4)})`;
     for (let c = 0; c < cols; c++) {
       for (let r = 0; r < rows; r++) {
@@ -4111,7 +4141,7 @@ function drawDetailNetSlatsCanvas() {
       }
     }
     fadeDetailSlats(ctx, W, H, loadingTopEnd, loadingBottomStart, isDark);
-    if (isNetLoading) {
+    if (isNetBackdropOnly) {
       for (const id of [
         "dnet-up-ymax",
         "dnet-up-ymid",
@@ -4299,32 +4329,39 @@ function runDetailNetAnimation({
   fromReveal,
   toReveal,
   whisperMode = null,
-  exitingWhisperHtml = "",
+  exitingWhisperLabel = "",
+  targetStatusText = "",
   overrideHistory = null,
   ease = DETAIL_STATE_EASE,
   duration = toReveal > fromReveal ? DETAIL_STATE_IN_DURATION : DETAIL_STATE_OUT_DURATION,
 }) {
   const cell = document.getElementById("detail-net-cell");
   if (!cell) return;
+  const statusEl = document.getElementById("dnet-status");
+  const startWhisperOpacity =
+    detailNetTransition.active && statusEl && statusEl.style.opacity !== ""
+      ? Math.max(0, Math.min(1, Number(statusEl.style.opacity)))
+      : 1;
   cancelDetailNetTransition();
 
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
   const effDuration = reducedMotion ? 1 : duration;
-  const statusEl = document.getElementById("dnet-status");
   const contentEls = DNET_CONTENT_IDS.map((id) => document.getElementById(id)).filter(Boolean);
+  const showNetHeaders = fromReveal > 0 || toReveal > 0;
+  let swappedToTargetStatus = false;
 
   for (const id of ["dnet-up-header", "dnet-down-header"]) {
     const el = document.getElementById(id);
-    if (el) el.classList.remove("invisible");
+    if (el) el.classList.toggle("invisible", !showNetHeaders);
   }
 
   if (statusEl) {
     if (whisperMode === "out") {
-      statusEl.innerHTML = exitingWhisperHtml || buildDetailWhisperHtml(detailNetLoadingLabel());
-      statusEl.style.opacity = "1";
+      setDetailWhisper(statusEl, exitingWhisperLabel || detailNetLoadingLabel());
+      statusEl.style.opacity = startWhisperOpacity.toFixed(3);
       statusEl.style.transform = "translateY(0px)";
     } else if (whisperMode === "in") {
-      statusEl.innerHTML = buildDetailWhisperHtml(detailNetLoadingLabel());
+      setDetailWhisper(statusEl, detailNetLoadingLabel());
       statusEl.style.opacity = "0";
       statusEl.style.transform = "translateY(3px)";
     }
@@ -4349,9 +4386,25 @@ function runDetailNetAnimation({
 
     if (statusEl) {
       if (whisperMode === "out") {
-        const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / 0.55));
-        statusEl.style.opacity = (1 - outT).toFixed(3);
-        statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
+        if (targetStatusText) {
+          if (rawT < 0.45) {
+            const outT = evalCubicBezier(0.45, 0, 0.55, 1, rawT / 0.45);
+            statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
+            statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
+          } else {
+            if (!swappedToTargetStatus) {
+              swappedToTargetStatus = true;
+              statusEl.textContent = targetStatusText;
+            }
+            const inT = evalCubicBezier(0.45, 0, 0.55, 1, (rawT - 0.45) / 0.55);
+            statusEl.style.opacity = inT.toFixed(3);
+            statusEl.style.transform = `translateY(${(3 * (1 - inT)).toFixed(2)}px)`;
+          }
+        } else {
+          const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / 0.55));
+          statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
+          statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
+        }
       } else if (whisperMode === "in") {
         const inRaw = Math.max(0, (rawT - 0.28) / 0.72);
         const inT = evalCubicBezier(0.45, 0, 0.55, 1, inRaw);
@@ -4681,7 +4734,7 @@ function renderDetailModal() {
               <span class="whitespace-nowrap">↓ <strong class="font-medium" style="color: var(--foreground);">${formatTrafficGB(node.totalDownGB)}</strong></span>
             </div>
           </div>
-          <div id="dnet-up-header" class="flex items-baseline justify-between gap-2${detailHistory?.load === undefined ? " invisible" : ""}">
+          <div id="dnet-up-header" class="flex items-baseline justify-between gap-2${!detailHistory?.load ? " invisible" : ""}">
             <span class="whitespace-nowrap text-[10.5px]" style="color: var(--muted-foreground);">↑ ${isZh ? "上行" : "Upload"}</span>
             ${(() => { const p = formatRateParts(node.online ? node.netOut : 0); return `<span class="mono-num whitespace-nowrap text-[11.5px] font-semibold">${p.value} <span class="text-[9.5px] font-normal" style="color: var(--sg-subtle-fg);">${p.unit}</span></span>`; })()}
           </div>
@@ -4694,7 +4747,7 @@ function renderDetailModal() {
           <span id="dnet-up-xend"></span>
         </div>
 
-        <div id="dnet-down-header" class="pointer-events-none absolute inset-x-0 z-10 flex items-baseline justify-between gap-2 px-4${detailHistory?.load === undefined ? " invisible" : ""}">
+        <div id="dnet-down-header" class="pointer-events-none absolute inset-x-0 z-10 flex items-baseline justify-between gap-2 px-4${!detailHistory?.load ? " invisible" : ""}">
           <span class="text-[10.5px]" style="color: var(--muted-foreground);">↓ ${isZh ? "下行" : "Download"}</span>
           ${(() => { const p = formatRateParts(node.online ? node.netIn : 0); return `<span class="mono-num text-[11.5px] font-semibold">${p.value} <span class="text-[9.5px] font-normal" style="color: var(--sg-subtle-fg);">${p.unit}</span></span>`; })()}
         </div>
@@ -5008,7 +5061,7 @@ function renderDetailModal() {
     fadeLegend = false,
     fadeExpandBtn = false,
     whisperMode = null,
-    exitingWhisperHtml = "",
+    exitingWhisperLabel = "",
     targetStatusText = "",
     overrideHistory = null,
     overrideTab = null,
@@ -5019,6 +5072,12 @@ function renderDetailModal() {
     const card = document.getElementById("detail-chart-card");
     const plotArea = document.getElementById("detail-plot-area");
     if (!card || !plotArea || !legendSlotEl) return;
+
+    const statusEl = whisperMode ? document.getElementById("detail-history-status") : null;
+    const startWhisperOpacity =
+      detailChartTransition.active && statusEl && statusEl.style.opacity !== ""
+        ? Math.max(0, Math.min(1, Number(statusEl.style.opacity)))
+        : 1;
 
     if (detailChartTransition.rafId) {
       cancelAnimationFrame(detailChartTransition.rafId);
@@ -5035,7 +5094,6 @@ function renderDetailModal() {
     const expandSvg = animateChevron ? document.querySelector("#btn-detail-ping-expand svg") : null;
     const legendInner = fadeLegend ? legendSlotEl.firstElementChild : null;
     const expandWrap = fadeExpandBtn ? document.getElementById("detail-ping-expand-wrap") : null;
-    const statusEl = whisperMode ? document.getElementById("detail-history-status") : null;
     let swappedToTargetStatus = false;
 
     if (expandSvg) {
@@ -5058,11 +5116,11 @@ function renderDetailModal() {
     }
     if (statusEl) {
       if (whisperMode === "out") {
-        statusEl.innerHTML = exitingWhisperHtml || buildDetailWhisperHtml(detailChartLoadingLabel());
-        statusEl.style.opacity = "1";
+        setDetailWhisper(statusEl, exitingWhisperLabel || detailChartLoadingLabel());
+        statusEl.style.opacity = startWhisperOpacity.toFixed(3);
         statusEl.style.transform = "translateY(0px)";
       } else if (whisperMode === "in") {
-        statusEl.innerHTML = buildDetailWhisperHtml(detailChartLoadingLabel());
+        setDetailWhisper(statusEl, detailChartLoadingLabel());
         statusEl.style.opacity = "0";
         statusEl.style.transform = "translateY(3px)";
       }
@@ -5116,7 +5174,7 @@ function renderDetailModal() {
           if (targetStatusText) {
             if (rawT < 0.45) {
               const outT = evalCubicBezier(0.45, 0, 0.55, 1, rawT / 0.45);
-              statusEl.style.opacity = (1 - outT).toFixed(3);
+              statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
               statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
             } else {
               if (!swappedToTargetStatus) {
@@ -5129,7 +5187,7 @@ function renderDetailModal() {
             }
           } else {
             const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / 0.55));
-            statusEl.style.opacity = (1 - outT).toFixed(3);
+            statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
             statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
           }
         } else if (whisperMode === "in") {
@@ -5348,7 +5406,7 @@ function renderDetailModal() {
         fadeLegend: "in",
         fadeExpandBtn: state.detailTab === "ping" && (livePingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT ? "in" : false,
         whisperMode: "out",
-        exitingWhisperHtml: buildDetailWhisperHtml(detailChartLoadingLabel(prevTab)),
+        exitingWhisperLabel: detailChartLoadingLabel(prevTab),
         targetStatusText: historyStatus(state.detailTab),
         anchorPlotBoxTop: targetPlotBoxTop,
         anchorPlotBoxH: toPlotH,
@@ -5397,8 +5455,8 @@ function renderDetailModal() {
     const fromDialogScrollH = dialog.scrollHeight;
     const prevPlotTop = plotArea ? plotArea.offsetTop : 0;
 
-    const wasChartLoaded = prevHistory?.[prevTab] !== undefined;
-    const wasNetLoaded = prevHistory?.load !== undefined;
+    const wasChartLoaded = Boolean(prevHistory?.[prevTab]) && (prevTab === "load" || Boolean(prevHistory[prevTab]?.series?.length));
+    const wasNetLoaded = Boolean(prevHistory?.load);
 
     detailChartHoverCol = -1;
     detailNetHover = { kind: null, col: -1 };
@@ -5466,11 +5524,13 @@ function renderDetailModal() {
     const plotArea = document.getElementById("detail-plot-area");
 
     if (settledTab === "load") {
+      const hasLoadData = Boolean(detailHistory?.load);
       runDetailNetAnimation({
         fromReveal: 0,
-        toReveal: 1,
+        toReveal: hasLoadData ? 1 : 0,
         whisperMode: "out",
-        exitingWhisperHtml: buildDetailWhisperHtml(detailNetLoadingLabel()),
+        exitingWhisperLabel: detailNetLoadingLabel(),
+        targetStatusText: hasLoadData ? "" : historyStatus("load"),
         ease: DETAIL_STATE_EASE,
         duration: DETAIL_STATE_IN_DURATION,
       });
@@ -5494,7 +5554,7 @@ function renderDetailModal() {
           duration: DETAIL_STATE_IN_DURATION,
           fadeLegend: false,
           whisperMode: "out",
-          exitingWhisperHtml: buildDetailWhisperHtml(detailChartLoadingLabel("load")),
+          exitingWhisperLabel: detailChartLoadingLabel("load"),
           targetStatusText: historyStatus("load"),
         });
       }
@@ -5554,7 +5614,7 @@ function renderDetailModal() {
           fadeLegend: nextLegendHtml ? "in" : false,
           fadeExpandBtn: (livePingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT ? "in" : false,
           whisperMode: "out",
-          exitingWhisperHtml: buildDetailWhisperHtml(detailChartLoadingLabel("ping")),
+          exitingWhisperLabel: detailChartLoadingLabel("ping"),
           targetStatusText: historyStatus("ping"),
           anchorPlotBoxTop: targetPlotBoxTop,
           anchorPlotBoxH: toPlotH,
