@@ -1,6 +1,6 @@
 # Komari Pane
 
-![Version](https://img.shields.io/badge/version-v1.0.2-18181b?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.0.3-18181b?style=flat-square)
 ![Design System](https://img.shields.io/badge/Solid%20Glass-3--Tier%20Materiality-3f3f46?style=flat-square)
 ![Theme](https://img.shields.io/badge/Komari%20Monitor-Theme-52525b?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-63ba89?style=flat-square)
@@ -35,10 +35,10 @@
 
 ### 安装与使用
 
-1. 按下方步骤构建主题 ZIP，例如 `temp/komari-theme-pane-1.0.2.zip`，无需解压。
+1. 按下方步骤构建主题 ZIP，例如 `temp/komari-theme-pane-1.0.3.zip`，无需解压。
 2. 登录你的 Komari Monitor 管理后台，进入 **主题管理（Theme Management）**。
 3. 上传 ZIP 并启用 **Komari Pane**，打开站点首页查看节点。
-4. 可在后台主题设置中修改顶部自定义标语、置顶服务器和公告。
+4. 可在后台主题设置中修改顶部自定义标语、置顶服务器、公告和加载动画。
 
 ---
 
@@ -85,10 +85,10 @@ VITE_API_TARGET=http://127.0.0.1:25774 npm run dev
 ---
 ### Quick Start
 
-1. Build the theme ZIP as shown below, for example `temp/komari-theme-pane-1.0.2.zip`. Do not extract it.
+1. Build the theme ZIP as shown below, for example `temp/komari-theme-pane-1.0.3.zip`. Do not extract it.
 2. Open your Komari Admin panel → **Theme Management**.
 3. Upload the ZIP, activate **Komari Pane**, and open your site's home page to view its nodes.
-4. Optionally set the hero wordmark, pinned servers, and announcement in the admin theme settings.
+4. Optionally set the hero wordmark, pinned servers, announcement, and loading animation in the admin theme settings.
 
 ---
 ### Development & Build
