@@ -1747,15 +1747,20 @@ function drawNetSlatsChartCanvas() {
   const cell = document.getElementById("network-traffic-cell");
   if (!canvas || !cell) return;
 
-  const rect = cell.getBoundingClientRect();
-  if (rect.width < 10 || rect.height < 10) return;
+  // Use unscaled layout metrics (offsetWidth/offsetHeight) instead of getBoundingClientRect()
+  // so #overview-hero's scale(0.994) reveal transform never under-sizes the chart or shifts ticks on settle.
+  const W = cell.offsetWidth;
+  const H = cell.offsetHeight;
+  if (W < 10 || H < 10) return;
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(rect.width * dpr);
-  canvas.height = Math.round(rect.height * dpr);
+  const targetPixelW = Math.round(W * dpr);
+  const targetPixelH = Math.round(H * dpr);
+  if (canvas.width !== targetPixelW) canvas.width = targetPixelW;
+  if (canvas.height !== targetPixelH) canvas.height = targetPixelH;
   const ctx = canvas.getContext("2d");
-  ctx.scale(dpr, dpr);
-  ctx.clearRect(0, 0, rect.width, rect.height);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
 
   // Unified square finer Micro Slats synced 1:1 with Load History & Ping Latency
   const slatW = 5.5;
@@ -1766,13 +1771,13 @@ function drawNetSlatsChartCanvas() {
   const pitchX = slatW + gapX;
   const pitchY = slatH + gapY;
 
-  const cols = Math.max(18, Math.ceil((rect.width + gapX) / pitchX) + 1);
-  const rows = Math.max(22, Math.ceil((rect.height + gapY) / pitchY) + 1);
+  const cols = Math.max(18, Math.ceil((W + gapX) / pitchX) + 1);
+  const rows = Math.max(22, Math.ceil((H + gapY) / pitchY) + 1);
 
   const totalGridW = cols * pitchX - gapX;
   const totalGridH = rows * pitchY - gapY;
-  const originX = (rect.width - totalGridW) * 0.5;
-  const originY = (rect.height - totalGridH) * 0.5;
+  const originX = (W - totalGridW) * 0.5;
+  const originY = (H - totalGridH) * 0.5;
   const radius = Math.max(0.6, roundness * Math.min(slatW * 0.5, slatH * 0.5));
 
   // Bars strictly above bottom timestamps (reserving >= 25px below Download baseline for timestamps + breathing room)
@@ -1780,7 +1785,7 @@ function drawNetSlatsChartCanvas() {
   const topClearY = topHeaderEl ? topHeaderEl.offsetTop + topHeaderEl.offsetHeight + 4 : 46;
   const downBaseRow = Math.max(
     14,
-    Math.min(rows - 2, Math.floor((rect.height - 25 - slatH - originY) / pitchY))
+    Math.min(rows - 2, Math.floor((H - 25 - slatH - originY) / pitchY))
   );
   const downBaseLineY = originY + downBaseRow * pitchY + slatH;
 
@@ -1839,8 +1844,8 @@ function drawNetSlatsChartCanvas() {
     upBarTopY,
     downBarTopY,
     downHeaderY,
-    rectW: rect.width,
-    rectH: rect.height,
+    rectW: W,
+    rectH: H,
   };
 
   const isDark = state.theme === "dark";
@@ -1877,15 +1882,15 @@ function drawNetSlatsChartCanvas() {
       const cx = x + slatW * 0.5;
       const cy = y + slatH * 0.5;
 
-      const { light, tint } = computeSlatWave(cx, cy, rect.width, rect.height);
+      const { light, tint } = computeSlatWave(cx, cy, W, H);
       drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
 
       // Smooth outer tick/edge attenuation shared with Detail chart
-      const rightTickFade = 0.66 + 0.34 * sgSmoothstep(rect.width - 2, rect.width - 44, cx);
+      const rightTickFade = 0.66 + 0.34 * sgSmoothstep(W - 2, W - 44, cx);
       const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
       const xBottomFade = isUpHalf
         ? 0.30 + 0.70 * sgSmoothstep(upBaseLineY + 6, upBaseLineY - 2, cy)
-        : 0.28 + 0.72 * sgSmoothstep(rect.height - 2, downBaseLineY - 2, cy);
+        : 0.28 + 0.72 * sgSmoothstep(H - 2, downBaseLineY - 2, cy);
 
       if (isLit) {
         const isCrest = r === topLitRow;
@@ -1922,7 +1927,7 @@ function drawNetSlatsChartCanvas() {
     }
   }
 
-  fadeNetworkSlats(ctx, rect.width, rect.height, upBarTopY, upBaseLineY, downHeaderY, downBarTopY, downBaseLineY, isDark);
+  fadeNetworkSlats(ctx, W, H, upBarTopY, upBaseLineY, downHeaderY, downBarTopY, downBaseLineY, isDark);
 
   ctx.save();
   ctx.strokeStyle = grid.guide;
@@ -1932,7 +1937,7 @@ function drawNetSlatsChartCanvas() {
     const yLine = Math.round(gy) + 0.5;
     ctx.beginPath();
     ctx.moveTo(0, yLine);
-    ctx.lineTo(rect.width, yLine);
+    ctx.lineTo(W, yLine);
     ctx.stroke();
   });
   ctx.restore();
@@ -2045,8 +2050,9 @@ function renderSummary() {
         const meta = netUnifiedMeta;
         if (!meta) return;
         const r = netCanvas.getBoundingClientRect();
-        const mx = evt.clientX - r.left;
-        const my = evt.clientY - r.top;
+        if (r.width < 1 || r.height < 1) return;
+        const mx = ((evt.clientX - r.left) * meta.rectW) / r.width;
+        const my = ((evt.clientY - r.top) * meta.rectH) / r.height;
         const c = Math.floor((mx - meta.originX) / meta.pitchX);
         const rowIdx = Math.floor((my - meta.originY) / meta.pitchY);
         const inUp = rowIdx >= 0 && rowIdx <= meta.upBaseRow;
@@ -2067,8 +2073,8 @@ function renderSummary() {
           tipEl.classList.remove("hidden");
           const tipW = tipEl.offsetWidth || 120;
           const barCenterX = meta.originX + c * meta.pitchX + meta.slatW * 0.5;
-          const preferredLeft = barCenterX > r.width * 0.58 ? barCenterX - tipW - 6 : barCenterX + 6;
-          const clampedLeft = Math.max(8, Math.min(r.width - tipW - 8, preferredLeft));
+          const preferredLeft = barCenterX > meta.rectW * 0.58 ? barCenterX - tipW - 6 : barCenterX + 6;
+          const clampedLeft = Math.max(8, Math.min(meta.rectW - tipW - 8, preferredLeft));
           tipEl.style.left = `${Math.round(clampedLeft)}px`;
           tipEl.style.top = isUp
             ? `${Math.max(46, Math.round(meta.upBarTopY - 4))}px`

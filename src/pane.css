@@ -157,10 +157,15 @@ html[data-theme-switching="true"] *::after {
 
 /* Static in-flow panels and cards sit on uniform page ground: disabling backdrop-filter here prevents
    browser blur(26px) viewport edge-bleed darkening when cards scroll past the top or bottom edge.
-   Floating .bg-popover surfaces and .glass-control elements keep their native blur. */
+   Hero panels overlapping #hero-wordmark-wrap, floating .bg-popover surfaces, and .glass-control keep their native blur. */
 :is(.glass-panel, .bg-card) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+#hero-stage > #notice-bar,
+#overview-hero > .glass-panel {
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 
 /* Detail chart panels and readout shells sit on their parent glass without a second lift. */
@@ -882,7 +887,7 @@ html:not(.dark) .sg-flag {
 }
 
 #notice-bar,
-#overview-hero {
+#overview-hero > .glass-panel {
   transition:
     transform 840ms cubic-bezier(0.16, 1, 0.3, 1) 260ms,
     opacity 700ms cubic-bezier(0.22, 1, 0.36, 1) 260ms;
@@ -905,7 +910,7 @@ html:not(.dark) .sg-flag {
 }
 
 #sg-stage[data-reveal-mode="fast"] #notice-bar,
-#sg-stage[data-reveal-mode="fast"] #overview-hero {
+#sg-stage[data-reveal-mode="fast"] #overview-hero > .glass-panel {
   transition:
     transform 680ms cubic-bezier(0.16, 1, 0.3, 1) 160ms,
     opacity 560ms cubic-bezier(0.22, 1, 0.36, 1) 160ms;
@@ -933,7 +938,7 @@ html:not(.dark) .sg-flag {
 }
 
 #sg-stage[data-loader-active="true"] #notice-bar,
-#sg-stage[data-loader-active="true"] #overview-hero {
+#sg-stage[data-loader-active="true"] #overview-hero > .glass-panel {
   transform: translateY(14px) scale(0.994);
   opacity: 0;
   pointer-events: none;
@@ -1129,19 +1134,19 @@ html:not(.dark) .sg-flag {
   #sg-stage > .km-navbar,
   #hero-wordmark-wrap,
   #notice-bar,
-  #overview-hero,
+  #overview-hero > .glass-panel,
   #nodes-panel,
   #sg-stage > .km-footer,
   #sg-stage[data-reveal-mode="fast"] > .km-navbar,
   #sg-stage[data-reveal-mode="fast"] #hero-wordmark-wrap,
   #sg-stage[data-reveal-mode="fast"] #notice-bar,
-  #sg-stage[data-reveal-mode="fast"] #overview-hero,
+  #sg-stage[data-reveal-mode="fast"] #overview-hero > .glass-panel,
   #sg-stage[data-reveal-mode="fast"] #nodes-panel,
   #sg-stage[data-reveal-mode="fast"] > .km-footer,
   #sg-stage[data-loader-active="true"] > .km-navbar,
   #sg-stage[data-loader-active="true"] #hero-wordmark-wrap,
   #sg-stage[data-loader-active="true"] #notice-bar,
-  #sg-stage[data-loader-active="true"] #overview-hero,
+  #sg-stage[data-loader-active="true"] #overview-hero > .glass-panel,
   #sg-stage[data-loader-active="true"] #nodes-panel,
   #sg-stage[data-loader-active="true"] > .km-footer {
     transform: none;
