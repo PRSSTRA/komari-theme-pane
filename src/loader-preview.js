@@ -34,6 +34,7 @@ export function mountLoaderPreview({
     label: getStageLabel(currentStage),
     effect: currentEffect,
     resetTimer: true,
+    delayMs: 0,
   });
 
   const dock = document.createElement('div');
@@ -73,7 +74,11 @@ export function mountLoaderPreview({
 
       <button type="button" data-slot="button" data-variant="outline" data-preview-lang class="${actionBtnCls} mono-num min-w-[36px]">中</button>
 
-      <button type="button" data-slot="button" data-variant="outline" data-preview-handoff class="${actionBtnCls}">模拟加载完成</button>
+      <div data-slot="tabs-list" data-variant="default" role="group" aria-label="模拟加载速度" class="inline-flex h-8 items-center gap-0.5 rounded-lg bg-muted p-[3px]">
+        <button type="button" data-slot="tabs-trigger" data-preview-speed="fast" class="${tabBtnCls}">极快 80ms</button>
+        <button type="button" data-slot="tabs-trigger" data-preview-speed="medium" class="${tabBtnCls}">中等 300ms</button>
+        <button type="button" data-slot="tabs-trigger" data-preview-speed="slow" class="${tabBtnCls}">较慢 1500ms</button>
+      </div>
 
       <button type="button" data-slot="button" data-variant="outline" data-preview-replay class="${actionBtnCls}">重播入场</button>
 
@@ -123,7 +128,7 @@ export function mountLoaderPreview({
       currentEffect = btn.getAttribute('data-preview-effect');
       onEffectChange?.(currentEffect);
       if (!globalLoader.isVisible()) {
-        globalLoader.show({ label: getStageLabel(currentStage), effect: currentEffect, resetTimer: false });
+        globalLoader.show({ label: getStageLabel(currentStage), effect: currentEffect, resetTimer: false, delayMs: 0 });
       }
       syncDock();
     });
@@ -133,7 +138,7 @@ export function mountLoaderPreview({
     btn.addEventListener('click', () => {
       currentStage = btn.getAttribute('data-preview-stage');
       if (!globalLoader.isVisible()) {
-        globalLoader.show({ label: getStageLabel(currentStage), effect: currentEffect, resetTimer: true });
+        globalLoader.show({ label: getStageLabel(currentStage), effect: currentEffect, resetTimer: true, delayMs: 0 });
       } else {
         globalLoader.setLabel(getStageLabel(currentStage));
       }
@@ -166,29 +171,55 @@ export function mountLoaderPreview({
     syncDock();
   });
 
-  // Simulate full pure-curtain exit → loaded homepage fade-in → Hero Wordmark Shuffle.
-  dock.querySelector('[data-preview-handoff]').addEventListener('click', async () => {
+  let simSeq = 0;
+  async function runSpeedSimulation(mode) {
+    const seq = ++simSeq;
     onSetEmbeddedActive?.(false);
-    if (!globalLoader.isVisible()) {
-      globalLoader.show({
-        label: getStageLabel('connecting'),
-        effect: currentEffect,
-        resetTimer: true,
-      });
-      await new Promise((r) => setTimeout(r, 620));
-      globalLoader.setLabel(getStageLabel('telemetry'));
-      await new Promise((r) => setTimeout(r, 620));
-    }
+    await globalLoader.hide({ immediate: true });
+    if (seq !== simSeq) return;
+    await new Promise((r) => setTimeout(r, 90));
+    if (seq !== simSeq) return;
+
+    currentStage = 'connecting';
+    globalLoader.show({
+      label: getStageLabel('connecting'),
+      effect: currentEffect,
+      resetTimer: true,
+    });
+    syncDock();
+
+    const timings = mode === 'fast'
+      ? { connectMs: 40, telemetryMs: 40 }
+      : mode === 'medium'
+        ? { connectMs: 150, telemetryMs: 150 }
+        : { connectMs: 700, telemetryMs: 800 };
+
+    await new Promise((r) => setTimeout(r, timings.connectMs));
+    if (seq !== simSeq) return;
+    currentStage = 'telemetry';
+    globalLoader.setLabel(getStageLabel('telemetry'));
+    syncDock();
+
+    await new Promise((r) => setTimeout(r, timings.telemetryMs));
+    if (seq !== simSeq) return;
     await globalLoader.hide({
-      immediate: true,
-      onExitStart: () => {
-        onTriggerWordmarkShuffle?.({ startLeadMs: 60 });
+      onExitStart: ({ skippedCard } = {}) => {
+        if (seq === simSeq) {
+          onTriggerWordmarkShuffle?.({ startLeadMs: skippedCard ? 60 : 130 });
+        }
       },
     });
     syncDock();
+  }
+
+  dock.querySelectorAll('[data-preview-speed]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void runSpeedSimulation(btn.getAttribute('data-preview-speed'));
+    });
   });
 
   dock.querySelector('[data-preview-replay]').addEventListener('click', async () => {
+    simSeq += 1;
     await globalLoader.hide({ immediate: true });
     await new Promise((r) => setTimeout(r, 180));
     currentStage = 'connecting';
@@ -196,6 +227,7 @@ export function mountLoaderPreview({
       label: getStageLabel(currentStage),
       effect: currentEffect,
       resetTimer: true,
+      delayMs: 0,
     });
     syncDock();
   });

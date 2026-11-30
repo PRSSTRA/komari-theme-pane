@@ -13,13 +13,22 @@ import {
 import { SLAT_GRID, sgSmoothstep, drawSlatRoundRect, fillEasedVignette, computeSlatWave } from './slats.js';
 
 const preferencesKey = 'komari-pane-preferences';
+const cachedLoadingEffectKey = 'komari-pane-cached-loading-effect';
 const preferences = readPreferences();
 
 function readPreferences() {
   try { return JSON.parse(localStorage.getItem(preferencesKey)) ?? {}; } catch { return {}; }
 }
 
-const defaultSiteSettings = { hero_title: 'Komari Pane', featured_nodes: [], site_notice: '', loading_effect: 'drive' };
+function readCachedLoadingEffect() {
+  try { return normalizeEffect(localStorage.getItem(cachedLoadingEffectKey)); } catch { return 'drive'; }
+}
+
+function cacheLoadingEffect(effect) {
+  try { localStorage.setItem(cachedLoadingEffectKey, normalizeEffect(effect)); } catch {}
+}
+
+const defaultSiteSettings = { hero_title: 'Komari Pane', featured_nodes: [], site_notice: '', loading_effect: readCachedLoadingEffect() };
 const defaultPreferences = {
   card_density: "comfortable",
   show_summary_bar: true,
@@ -2635,6 +2644,7 @@ function renderHeader() {
           if (!state.loggedIn) return;
           const nextEffect = normalizeEffect(btn.getAttribute("data-loading-effect"));
           state.settings.loading_effect = nextEffect;
+          cacheLoadingEffect(nextEffect);
           globalLoader.setEffect(nextEffect);
           void saveSiteSettings({ loading_effect: nextEffect });
           renderHeader();
@@ -6541,9 +6551,10 @@ async function refreshDashboard() {
     hero_title: typeof settings.hero_title === 'string' ? settings.hero_title : defaultSiteSettings.hero_title,
     featured_nodes: readFeaturedNodes(settings.featured_nodes),
     site_notice: typeof settings.site_notice === 'string' ? settings.site_notice : defaultSiteSettings.site_notice,
-    loading_effect: normalizeEffect(settings.loading_effect ?? defaultSiteSettings.loading_effect),
+    loading_effect: normalizeEffect(settings.loading_effect ?? 'drive'),
   };
-  globalLoader.setEffect(state.settings.loading_effect);
+  cacheLoadingEffect(state.settings.loading_effect);
+  globalLoader.setEffect(state.settings.loading_effect, { forceReset: false });
   heroTitleInput.value = state.settings.hero_title;
   renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
   state.loading = !state.privateSite;
@@ -6584,8 +6595,8 @@ async function refreshDashboard() {
       receivedSnapshot = true;
       if (loggedIn && state.drawerOpen) renderPinnedNodesDrawer();
       void globalLoader.hide({
-        onExitStart: () => {
-          if (version === dashboardVersion) initHeroWordmarkShuffle({ startLeadMs: 60 });
+        onExitStart: ({ skippedCard } = {}) => {
+          if (version === dashboardVersion) initHeroWordmarkShuffle({ startLeadMs: skippedCard ? 60 : 130 });
         },
       });
     } else {

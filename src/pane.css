@@ -874,18 +874,78 @@ html:not(.dark) .sg-flag {
 }
 
 /* ---- Global Solid Glass Loading Curtain & Choreographed Homepage Reveal ---- */
-#sg-stage > :is(.km-navbar, .km-main, .km-footer) {
+#sg-stage > .km-navbar,
+#hero-wordmark-wrap {
   transition:
-    transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
-    opacity 360ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 760ms cubic-bezier(0.16, 1, 0.3, 1) 110ms,
+    opacity 640ms cubic-bezier(0.22, 1, 0.36, 1) 110ms;
+}
+
+#notice-bar,
+#overview-hero {
+  transition:
+    transform 840ms cubic-bezier(0.16, 1, 0.3, 1) 260ms,
+    opacity 700ms cubic-bezier(0.22, 1, 0.36, 1) 260ms;
   transform-origin: center top;
 }
 
-#sg-stage[data-loader-active="true"] > :is(.km-navbar, .km-main, .km-footer) {
-  transform: translateY(8px) scale(0.992);
+#nodes-panel,
+#sg-stage > .km-footer {
+  transition:
+    transform 900ms cubic-bezier(0.16, 1, 0.3, 1) 420ms,
+    opacity 740ms cubic-bezier(0.22, 1, 0.36, 1) 420ms;
+  transform-origin: center top;
+}
+
+#sg-stage[data-reveal-mode="fast"] > .km-navbar,
+#sg-stage[data-reveal-mode="fast"] #hero-wordmark-wrap {
+  transition:
+    transform 620ms cubic-bezier(0.16, 1, 0.3, 1) 40ms,
+    opacity 520ms cubic-bezier(0.22, 1, 0.36, 1) 40ms;
+}
+
+#sg-stage[data-reveal-mode="fast"] #notice-bar,
+#sg-stage[data-reveal-mode="fast"] #overview-hero {
+  transition:
+    transform 680ms cubic-bezier(0.16, 1, 0.3, 1) 160ms,
+    opacity 560ms cubic-bezier(0.22, 1, 0.36, 1) 160ms;
+}
+
+#sg-stage[data-reveal-mode="fast"] #nodes-panel,
+#sg-stage[data-reveal-mode="fast"] > .km-footer {
+  transition:
+    transform 740ms cubic-bezier(0.16, 1, 0.3, 1) 290ms,
+    opacity 600ms cubic-bezier(0.22, 1, 0.36, 1) 290ms;
+}
+
+#sg-stage[data-loader-active="true"] > .km-navbar {
+  transform: translateY(10px);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 180ms ease, transform 220ms ease;
+  transition: opacity 160ms ease, transform 200ms ease;
+}
+
+#sg-stage[data-loader-active="true"] #hero-wordmark-wrap {
+  transform: translateY(8px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 200ms ease;
+}
+
+#sg-stage[data-loader-active="true"] #notice-bar,
+#sg-stage[data-loader-active="true"] #overview-hero {
+  transform: translateY(14px) scale(0.994);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 200ms ease;
+}
+
+#sg-stage[data-loader-active="true"] #nodes-panel,
+#sg-stage[data-loader-active="true"] > .km-footer {
+  transform: translateY(16px) scale(0.994);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 200ms ease;
 }
 
 #global-loader {
@@ -899,8 +959,8 @@ html:not(.dark) .sg-flag {
   background-color: var(--background);
   opacity: 1;
   transition:
-    display 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    display 570ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 500ms cubic-bezier(0.22, 1, 0.36, 1);
   transition-behavior: allow-discrete;
 }
 
@@ -918,8 +978,15 @@ html:not(.dark) .sg-flag {
   transform: translateY(0) scale(1);
   will-change: opacity, transform;
   transition:
-    opacity 280ms cubic-bezier(0.16, 1, 0.3, 1) 40ms,
-    transform 340ms cubic-bezier(0.16, 1, 0.3, 1) 40ms;
+    opacity 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 340ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#global-loader[data-pending="true"] .sg-loading-card {
+  opacity: 0;
+  transform: translateY(6px) scale(0.975);
+  pointer-events: none;
+  transition: none;
 }
 
 /* Keep the Solid Glass top light rim and bottom shade crisp above the full-bleed Micro Slats canvas. */
@@ -939,7 +1006,7 @@ html:not(.dark) .sg-flag {
   #global-loader {
     opacity: 0;
   }
-  #global-loader .sg-loading-card {
+  #global-loader:not([data-pending="true"]) .sg-loading-card {
     opacity: 0;
     transform: translateY(8px) scale(0.965);
   }
@@ -949,16 +1016,24 @@ html:not(.dark) .sg-flag {
   opacity: 0;
   pointer-events: none;
   transition:
-    display 320ms cubic-bezier(0.22, 1, 0.36, 1) 60ms,
-    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1) 60ms;
+    display 570ms cubic-bezier(0.22, 1, 0.36, 1) 70ms allow-discrete,
+    opacity 500ms cubic-bezier(0.22, 1, 0.36, 1) 70ms;
+  transition-behavior: allow-discrete;
+}
+
+#global-loader[data-fast-exit]:where([hidden], [data-closing]) {
+  transition:
+    display 430ms cubic-bezier(0.22, 1, 0.36, 1) 0ms allow-discrete,
+    opacity 420ms cubic-bezier(0.22, 1, 0.36, 1) 0ms;
+  transition-behavior: allow-discrete;
 }
 
 #global-loader:where([hidden], [data-closing]) .sg-loading-card {
   opacity: 0;
-  transform: translateY(-6px) scale(0.97);
+  transform: translateY(-8px) scale(0.975);
   transition:
-    opacity 190ms cubic-bezier(0.32, 0, 0.67, 0),
-    transform 210ms cubic-bezier(0.32, 0, 0.67, 0);
+    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #global-loader[hidden] {
@@ -1051,14 +1126,32 @@ html:not(.dark) .sg-flag {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #sg-stage > :is(.km-navbar, .km-main, .km-footer),
-  #sg-stage[data-loader-active="true"] > :is(.km-navbar, .km-main, .km-footer) {
+  #sg-stage > .km-navbar,
+  #hero-wordmark-wrap,
+  #notice-bar,
+  #overview-hero,
+  #nodes-panel,
+  #sg-stage > .km-footer,
+  #sg-stage[data-reveal-mode="fast"] > .km-navbar,
+  #sg-stage[data-reveal-mode="fast"] #hero-wordmark-wrap,
+  #sg-stage[data-reveal-mode="fast"] #notice-bar,
+  #sg-stage[data-reveal-mode="fast"] #overview-hero,
+  #sg-stage[data-reveal-mode="fast"] #nodes-panel,
+  #sg-stage[data-reveal-mode="fast"] > .km-footer,
+  #sg-stage[data-loader-active="true"] > .km-navbar,
+  #sg-stage[data-loader-active="true"] #hero-wordmark-wrap,
+  #sg-stage[data-loader-active="true"] #notice-bar,
+  #sg-stage[data-loader-active="true"] #overview-hero,
+  #sg-stage[data-loader-active="true"] #nodes-panel,
+  #sg-stage[data-loader-active="true"] > .km-footer {
     transform: none;
-    transition: opacity 100ms ease-out;
+    transition: opacity 100ms ease-out 0ms;
   }
   #global-loader,
-  #global-loader:where([hidden], [data-closing]) {
+  #global-loader:where([hidden], [data-closing]),
+  #global-loader[data-fast-exit]:where([hidden], [data-closing]) {
     transition-duration: 100ms;
+    transition-delay: 0ms;
   }
   #global-loader .sg-loading-card,
   #global-loader:where([hidden], [data-closing]) .sg-loading-card {
@@ -1066,7 +1159,7 @@ html:not(.dark) .sg-flag {
     transition: opacity 100ms ease-out;
   }
   @starting-style {
-    #global-loader .sg-loading-card {
+    #global-loader:not([data-pending="true"]) .sg-loading-card {
       transform: none;
     }
   }
