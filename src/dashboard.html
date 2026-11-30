@@ -238,13 +238,13 @@
 
   <!-- Native Top-Layer Node Detail Modal (Solid Glass Dialog: bg-popover thickest floating glass) -->
   <dialog id="detail-modal" closedby="any" aria-labelledby="detail-title" class="sg-native-dialog">
-    <div id="detail-dialog" data-slot="dialog-content" class="bg-popover sg-scroll-thin max-h-[88vh] w-full max-w-3xl overflow-y-auto rounded-lg p-5"></div>
+    <div id="detail-dialog" data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88vh] w-full max-w-3xl overflow-y-auto rounded-lg p-5"></div>
   </dialog>
 
   <!-- Native Top-Layer Login Alert Dialog -->
   <dialog id="auth-modal" data-open="false" closedby="any" aria-labelledby="auth-title" class="sg-native-dialog">
     <!-- Komari accepts JSON only; without the submit handler, close without sending credentials. -->
-    <form id="auth-dialog" method="dialog" data-slot="dialog-content" class="bg-popover w-full max-w-sm rounded-lg p-5">
+    <form id="auth-dialog" method="dialog" data-slot="dialog-content" class="km-login-dialog bg-popover w-full max-w-sm rounded-lg p-5">
       <div class="flex items-center justify-between gap-3">
         <h2 id="auth-title" class="text-sm font-semibold tracking-tight">登录 Komari</h2>
         <button id="btn-auth-close" type="button" data-slot="button" data-variant="ghost" aria-label="关闭" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">

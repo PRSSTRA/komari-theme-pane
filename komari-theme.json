@@ -8,12 +8,43 @@
   "preview": "preview.png",
   "configuration": {
     "type": "managed",
+    "icon": "/themes/pane/dist/pane-icon.svg",
     "name": { "zh-CN": "主题配置", "en": "Theme Settings" },
     "data": [
-      { "key": "hero_title", "name": { "zh-CN": "顶部自定义标语", "en": "Hero Wordmark" }, "type": "string", "default": "Komari Pane" },
-      { "key": "featured_nodes", "name": { "zh-CN": "置顶服务器", "en": "Pinned Servers" }, "type": "nodes", "default": "[]" },
-      { "key": "site_notice", "name": { "zh-CN": "公告", "en": "Announcement" }, "type": "richtext", "default": "" },
-      { "key": "loading_effect", "name": { "zh-CN": "加载动画", "en": "Loading Animation" }, "type": "select", "options": "drive,blade,radar,ripple,chart,telemetry", "default": "drive" }
+      { "type": "title", "name": { "zh-CN": "首页内容", "en": "Homepage Content" } },
+      {
+        "key": "hero_title",
+        "name": { "zh-CN": "顶部自定义标语", "en": "Hero Wordmark" },
+        "type": "string",
+        "default": "Komari Pane",
+        "help": { "zh-CN": "显示在首页顶部的标语。", "en": "Text displayed at the top of the homepage." }
+      },
+      {
+        "key": "featured_nodes",
+        "name": { "zh-CN": "置顶服务器", "en": "Pinned Servers" },
+        "type": "nodes",
+        "default": "[]",
+        "help": { "zh-CN": "选中的服务器会置顶显示在首页节点列表中。", "en": "Selected servers appear first in the homepage server list." }
+      },
+      {
+        "key": "site_notice",
+        "name": { "zh-CN": "公告", "en": "Announcement" },
+        "type": "richtext",
+        "default": "",
+        "help": { "zh-CN": "留空则隐藏公告。支持纯文本和基础 HTML，例如 <a> 链接和 <strong> 加粗。", "en": "Leave blank to hide the announcement. Accepts plain text and basic HTML, such as <a> links and <strong> for bold." }
+      },
+      { "type": "title", "name": { "zh-CN": "加载外观", "en": "Loading Appearance" } },
+      {
+        "key": "loading_effect",
+        "name": { "zh-CN": "加载动画", "en": "Loading Animation" },
+        "type": "select",
+        "options": "drive,blade,radar,ripple,chart,telemetry",
+        "default": "drive",
+        "help": {
+          "zh-CN": "drive：人字波前扫光；blade：斜切光刃扫光；radar：往返探测扫光；ripple：节点涟漪扫光；chart：流量柱状波；telemetry：双轨负载波。",
+          "en": "drive: chevron sweep; blade: diagonal blade; radar: back-and-forth scan; ripple: radial node ripple; chart: traffic bar stream; telemetry: dual load waveform."
+        }
+      }
     ]
   }
 }
