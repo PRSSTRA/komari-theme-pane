@@ -689,7 +689,7 @@ function sortNodesBySeverity(nodes) {
   });
 }
 
-// Real-time Solar Terminator (晨昏线) astronomy helper + UTC+8 clock
+// Real-time Solar Terminator (晨昏线) astronomy helper
 function getSolarSubpoint(nowMs) {
   const d = new Date(nowMs);
   const startOfYear = Date.UTC(d.getUTCFullYear(), 0, 0);
@@ -703,10 +703,18 @@ function getSolarSubpoint(nowMs) {
   };
 }
 
-function formatUtc8Time(nowMs) {
-  const d = new Date(nowMs + 8 * 3600 * 1000);
+function renderMapClock(nowMs) {
+  const date = new Date(nowMs);
   const pad2 = (n) => String(n).padStart(2, "0");
-  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+  const minutesEast = -date.getTimezoneOffset();
+  const hours = Math.floor(Math.abs(minutesEast) / 60);
+  const minutes = Math.abs(minutesEast) % 60;
+  const offset = minutesEast === 0 ? "UTC"
+    : `UTC${minutesEast < 0 ? "-" : "+"}${hours}${minutes ? `:${pad2(minutes)}` : ""}`;
+  const label = document.getElementById("map-clock-offset");
+  if (label.textContent !== offset) label.textContent = offset;
+  document.getElementById("map-clock-time").textContent =
+    `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
 // Static Pattern Waves + Solar Terminator field cache (refreshes cleanly on resize, theme change, or UTC minute tick)
@@ -1417,15 +1425,10 @@ function renderOverviewLayout() {
   const visibleCount = (showMap ? 1 : 0) + (showSummary ? 1 : 0) + (showEvents ? 1 : 0);
   const hasHero = visibleCount > 0;
 
-  const mapClockEl = document.getElementById("map-utc8-clock");
-  if (mapClockEl) {
-    mapClockEl.classList.toggle("hidden", !showClock);
-    mapClockEl.classList.toggle("inline-flex", showClock);
-    if (showClock) {
-      const clockTimeEl = document.getElementById("map-utc8-time");
-      if (clockTimeEl) clockTimeEl.textContent = formatUtc8Time(Date.now());
-    }
-  }
+  const mapClockEl = document.getElementById("map-clock");
+  mapClockEl.classList.toggle("hidden", !showClock);
+  mapClockEl.classList.toggle("inline-flex", showClock);
+  if (showClock) renderMapClock(Date.now());
 
   // Keep wordmark tucked behind the top panels when hero is visible; cleanly spaced if all hero panels are hidden
   wordmarkWrap.className = hasHero
@@ -2630,7 +2633,7 @@ function renderHeader() {
           </div>
 
           <div class="flex items-center justify-between gap-3 pt-0.5">
-            <span class="text-xs" style="color: var(--muted-foreground);">${isZh ? "地图时间显示" : "Map Clock (UTC+8)"}</span>
+            <span class="text-xs" style="color: var(--muted-foreground);">${isZh ? "地图时间显示" : "Map Clock"}</span>
             ${swHtml("show_map_clock")}
           </div>
 
@@ -6266,12 +6269,9 @@ if (clearPinnedBtn) {
 }
 
 let lastTerminatorMinute = -1;
-function updateUtc8Clock() {
+function updateMapClockAndTerminator() {
   const now = Date.now();
-  if (state.settings.show_map_clock) {
-    const clockEl = document.getElementById("map-utc8-time");
-    if (clockEl) clockEl.textContent = formatUtc8Time(now);
-  }
+  if (state.settings.show_map_clock) renderMapClock(now);
   const minBucket = Math.floor(now / 60000);
   if (
     lastTerminatorMinute !== -1 &&
@@ -6446,9 +6446,9 @@ async function refreshDashboard() {
 
 bindTooltips(document.getElementById('sg-tooltip'));
 initWorldMapInteractions();
-updateUtc8Clock();
-setInterval(() => { if (!document.hidden) updateUtc8Clock(); }, 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) updateUtc8Clock(); });
+updateMapClockAndTerminator();
+setInterval(() => { if (!document.hidden) updateMapClockAndTerminator(); }, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) updateMapClockAndTerminator(); });
 
 if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('loader')) {
   renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
