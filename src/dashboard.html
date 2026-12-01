@@ -1,7 +1,21 @@
 <div id="sg-stage" data-theme="dark" data-glass="translucent" data-loader-active="true" class="km-layout flex flex-col">
   <!-- Top utility controls without a navbar container. -->
-  <header inert class="km-navbar relative z-30 flex w-full items-center justify-end px-4 pt-4 sm:px-7">
-    <div class="flex flex-wrap items-center justify-end gap-2 sm:gap-2.5">
+  <header inert class="km-navbar relative z-30 flex w-full flex-wrap items-center justify-between gap-2 px-5 pt-4 sm:px-7">
+    <!-- Left: Probe Online Status & Refresh Interval Pill -->
+    <div id="probe-status-root" class="relative shrink-0">
+      <button id="probe-status-trigger" type="button" data-slot="button" data-variant="outline" aria-expanded="false" aria-controls="probe-status-menu" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap px-2.5 text-xs font-medium sm:px-3">
+        <span id="probe-status-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
+        <span id="probe-status-summary" class="mono-num"></span>
+        <span id="probe-status-sep" class="sg-probe-verbose" aria-hidden="true" style="color: var(--sg-subtle-fg);">·</span>
+        <span id="probe-status-rate" class="mono-num sg-probe-verbose" style="color: var(--muted-foreground);"></span>
+        <svg aria-hidden="true" class="sg-probe-chevron h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="probe-status-menu" data-slot="menubar-content" data-open="false" role="dialog" aria-labelledby="probe-menu-title" class="bg-popover sg-popover-anim sg-popover-left absolute left-0 top-10 z-40 w-72 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs">
+        <!-- Rendered by JS -->
+      </div>
+    </div>
+
+    <div class="km-navbar-controls ml-auto flex flex-wrap items-center justify-end gap-2 sm:gap-2.5">
       <!-- Leftmost: Theme Mode Tabs (Dark / Light / System) with rounded-rectangle outer edges -->
       <div id="theme-tabs" data-slot="tabs-list" data-variant="default" role="tablist" aria-label="外观主题" class="inline-flex items-center gap-0.5 rounded-lg bg-muted p-[3px] h-9 shrink-0">
         <button type="button" role="tab" data-slot="tabs-trigger" data-appearance="dark" class="inline-flex h-full cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) px-2.5 text-xs" title="暗黑模式" aria-label="暗黑模式">
@@ -177,7 +191,7 @@
 
   <!-- Footer -->
   <footer inert class="km-footer mt-auto px-5 py-5 sm:px-7">
-    <div class="flex w-full flex-wrap items-center justify-between gap-2 border-t pt-4 text-xs" style="border-color: var(--border); color: var(--sg-subtle-fg);">
+    <div class="flex w-full flex-wrap items-center justify-between gap-2 text-xs" style="color: var(--sg-subtle-fg);">
       <div>Powered by Komari Monitor.</div>
     </div>
   </footer>

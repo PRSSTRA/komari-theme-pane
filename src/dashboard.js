@@ -1,7 +1,19 @@
 import escapeHtml from 'escape-html';
 import morphdom from 'morphdom';
 import { bindTooltips, positionMenu } from './floating.js';
-import { loadDashboard, normalizeNodes, watchTelemetry, login, saveThemeSettings, readFeaturedNodes, readPingNodeIds } from './komari.js';
+import {
+  loadDashboard,
+  normalizeNodes,
+  watchTelemetry,
+  login,
+  saveThemeSettings,
+  readFeaturedNodes,
+  readPingNodeIds,
+  DEFAULT_REFRESH_SECONDS,
+  MIN_REFRESH_SECONDS,
+  MAX_REFRESH_SECONDS,
+  normalizeRefreshInterval,
+} from './komari.js';
 import { loadNodeHistory } from './history.js';
 import { continentForRegion } from './country-continents.js';
 import {
@@ -38,9 +50,11 @@ function cacheLoadingEffect(effect) {
 }
 
 const defaultSiteSettings = { hero_title: 'Komari Pane', featured_nodes: [], site_notice: '', loading_effect: readCachedLoadingEffect() };
+const REFRESH_PRESET_SECONDS = [1, 2, 5, 10, 0];
 const defaultPreferences = {
   view: "card",
   card_density: "comfortable",
+  refresh_interval: DEFAULT_REFRESH_SECONDS,
   show_summary_bar: true,
   show_event_feed: true,
   show_world_map: true,
@@ -57,11 +71,26 @@ const defaultPreferences = {
 
 const displayChoices = { view: ["card", "table"], card_density: ["compact", "comfortable", "roomy"] };
 
+function parseRefreshInterval(value) {
+  const parsed = normalizeRefreshInterval(value, null);
+  return parsed === null ? null : parsed;
+}
+
 function pickDisplayPreferences(settings) {
-  return Object.fromEntries(Object.keys(defaultPreferences)
-    .filter(key => Object.hasOwn(settings ?? {}, key) &&
-      (displayChoices[key]?.includes(settings[key]) ?? typeof settings[key] === "boolean"))
-    .map(key => [key, settings[key]]));
+  const result = {};
+  for (const key of Object.keys(defaultPreferences)) {
+    if (!Object.hasOwn(settings ?? {}, key)) continue;
+    const raw = settings[key];
+    if (key === "refresh_interval") {
+      const parsed = parseRefreshInterval(raw);
+      if (parsed !== null) result[key] = parsed;
+      continue;
+    }
+    if (displayChoices[key] ? displayChoices[key].includes(raw) : typeof raw === "boolean") {
+      result[key] = raw;
+    }
+  }
+  return result;
 }
 
 function readDisplayOverrides({ displayOverrides, settings }) {
@@ -69,7 +98,7 @@ function readDisplayOverrides({ displayOverrides, settings }) {
   const legacy = pickDisplayPreferences(settings);
   // The old full snapshot mixed inherited defaults with edits. Keep deviations;
   // default-valued entries have no record of whether the visitor chose them.
-  const keys = Object.keys(defaultPreferences).filter(key => key !== "view");
+  const keys = Object.keys(defaultPreferences).filter(key => key !== "view" && key !== "refresh_interval");
   if (keys.every(key => Object.hasOwn(legacy, key))) {
     for (const key of keys) {
       if (legacy[key] === defaultPreferences[key]) delete legacy[key];
@@ -80,11 +109,13 @@ function readDisplayOverrides({ displayOverrides, settings }) {
 
 let displayOverrides = readDisplayOverrides(preferences);
 let siteDisplayDefaults = {};
+let telemetryCtrl = null;
 
 function readSiteDisplayDefaults(settings) {
   return pickDisplayPreferences({
     view: { cards: "card", table: "table" }[settings.default_view],
     card_density: { compact: "compact", standard: "comfortable", roomy: "roomy" }[settings.default_density],
+    refresh_interval: settings.default_refresh_interval,
     show_world_map: settings.default_show_map,
     show_summary_bar: settings.default_show_network,
     show_event_feed: settings.default_show_events,
@@ -94,6 +125,12 @@ function readSiteDisplayDefaults(settings) {
 
 function applyDisplayPreferences() {
   Object.assign(state.settings, defaultPreferences, siteDisplayDefaults, displayOverrides);
+  const intervalMs = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) * 1000;
+  if (telemetryCtrl) {
+    telemetryCtrl.setIntervalMs(intervalMs);
+  } else if (!state.privateSite && (state.connection === "live" || state.connection === "paused")) {
+    state.connection = intervalMs === 0 ? "paused" : "live";
+  }
 }
 
 function setDisplayPreferences(changes) {
@@ -101,6 +138,13 @@ function setDisplayPreferences(changes) {
   applyDisplayPreferences();
   storePreferences();
   renderAll();
+}
+
+function setRefreshInterval(seconds) {
+  const parsed = parseRefreshInterval(seconds);
+  if (parsed === null) return false;
+  setDisplayPreferences({ refresh_interval: parsed });
+  return true;
 }
 
 function readFeaturedPingTaskOrder(value) {
@@ -187,6 +231,7 @@ const state = {
   sortBy: "weight",
   sortMenuOpen: false,
   viewOptionsOpen: false,
+  probeMenuOpen: false,
   drawerOpen: false,
   selectedNodeId: null,
   hoveredClusterKey: null,
@@ -202,6 +247,7 @@ const state = {
   settings: { ...defaultSiteSettings, ...defaultPreferences, ...displayOverrides },
   nodes: [],
   connection: 'connecting',
+  lastSyncAt: 0,
   loading: true,
   loadingStage: 'connecting',
   privateSite: false,
@@ -1706,7 +1752,7 @@ function renderEventFeed() {
   const showHeaderConnectionStatus = !state.privateSite && (
     state.connection === "disconnected" ||
     state.connection === "stale" ||
-    (state.nodes.length > 0 && state.connection !== "live")
+    (state.nodes.length > 0 && state.connection !== "live" && state.connection !== "paused")
   );
   const evTitleEl = document.getElementById("event-feed-title");
   if (evTitleEl) evTitleEl.textContent = t("eventsTitle");
@@ -1762,7 +1808,7 @@ function renderEventFeed() {
   `;
   }).join("") : showHeaderConnectionStatus ? "" : `
     <div class="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 text-center text-[11.5px]" style="color: var(--muted-foreground);">
-      <span class="h-[6px] w-[6px] rounded-[1.5px]" style="background: ${state.connection === 'live' ? 'var(--sg-success)' : 'var(--sg-warn)'};"></span>
+      <span class="h-[6px] w-[6px] rounded-[1.5px]" style="background: ${state.connection === 'live' ? 'var(--sg-success)' : state.connection === 'paused' ? 'var(--sg-subtle-fg)' : 'var(--sg-warn)'};"></span>
       <span>${state.connection === 'live' ? t(state.eventFilter === "alert" ? "eventsEmptyAlerts" : "eventsHealthy") : connectionMessage()}</span>
     </div>
   `;
@@ -1799,6 +1845,18 @@ function fmtRateTick(mbps) {
   }
   const gb = bps / (1024 * 1024 * 1024);
   return `${gb >= 10 ? Math.round(gb) : gb.toFixed(1)}G`;
+}
+
+function calcRateCeiling(arr) {
+  const peak = arr.reduce((max, v) => (Number.isFinite(v) && v > max ? v : max), 0);
+  if (peak < 1) {
+    const kbPeak = Math.max(10, peak * 1024);
+    const kbStep = kbPeak >= 500 ? 200 : kbPeak >= 200 ? 100 : kbPeak >= 80 ? 50 : kbPeak >= 20 ? 20 : 10;
+    return (Math.ceil((kbPeak * 1.15) / kbStep) * kbStep) / 1024;
+  }
+  const rawMax = Math.max(2, peak);
+  const step = rawMax >= 800 ? 200 : rawMax >= 400 ? 100 : rawMax >= 200 ? 50 : rawMax >= 80 ? 20 : rawMax >= 30 ? 10 : rawMax >= 10 ? 5 : 2;
+  return Math.ceil((rawMax * 1.15) / step) * step;
 }
 
 const netTelemetry = {
@@ -1951,13 +2009,8 @@ function drawNetSlatsChartCanvas() {
 
   const { upSamples, downSamples, times, startLabel, endLabel } = liveNetworkWindow(cols);
 
-  const calcCeiling = (arr) => {
-    const rawMax = Math.max(200, ...arr);
-    const step = rawMax >= 800 ? 200 : rawMax >= 400 ? 100 : 50;
-    return Math.ceil((rawMax * 1.1) / step) * step;
-  };
-  const upMax = calcCeiling(upSamples);
-  const downMax = calcCeiling(downSamples);
+  const upMax = calcRateCeiling(upSamples);
+  const downMax = calcRateCeiling(downSamples);
 
   netUnifiedMeta = {
     cols,
@@ -2246,8 +2299,313 @@ function renderSummary({ draw = true } = {}) {
   if (draw) drawNetSlatsChartCanvas();
 }
 
-function clampMenuInViewport(rootEl, menuEl) {
-  if (menuEl?.dataset.open === 'true') void positionMenu(rootEl, menuEl);
+function clampMenuInViewport(rootEl, menuEl, placement = 'bottom-end') {
+  if (menuEl?.dataset.open === 'true') void positionMenu(rootEl, menuEl, placement);
+}
+
+let probeRefreshSpinTimer = 0;
+
+function triggerManualRefresh() {
+  const icon = document.getElementById("probe-refresh-icon");
+  if (icon) {
+    icon.classList.remove("sg-probe-refresh-spin");
+    void icon.offsetWidth;
+    icon.classList.add("sg-probe-refresh-spin");
+    clearTimeout(probeRefreshSpinTimer);
+    probeRefreshSpinTimer = setTimeout(() => icon.classList.remove("sg-probe-refresh-spin"), 540);
+  }
+  if (telemetryCtrl) {
+    telemetryCtrl.refreshNow();
+  } else if (!state.privateSite) {
+    state.lastSyncAt = Date.now();
+    renderProbeStatus();
+  }
+}
+
+function formatRefreshBadge(seconds, isZh) {
+  if (seconds === 0) return isZh ? "已暂停" : "Paused";
+  return `${seconds}s`;
+}
+
+function setProbeCustomError(msg = "") {
+  const input = document.getElementById("probe-custom-seconds");
+  const errEl = document.getElementById("probe-custom-error");
+  if (errEl) errEl.textContent = msg;
+  if (input) {
+    if (msg) input.setAttribute("aria-invalid", "true");
+    else input.removeAttribute("aria-invalid");
+  }
+}
+
+function validateAndApplyCustomSeconds({ focusOnError = false } = {}) {
+  const input = document.getElementById("probe-custom-seconds");
+  if (!input) return false;
+  const raw = input.value.trim();
+  const isZh = state.lang === "zh-CN";
+  if (!raw) {
+    setProbeCustomError(isZh ? `请输入 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 之间的整数秒数` : `Enter a whole number between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS}`);
+    if (focusOnError) input.focus();
+    return false;
+  }
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isInteger(n) || n < MIN_REFRESH_SECONDS || n > MAX_REFRESH_SECONDS) {
+    setProbeCustomError(isZh ? `仅支持 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 秒的整数` : `Use an integer between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS} seconds`);
+    if (focusOnError) input.focus();
+    return false;
+  }
+  setProbeCustomError("");
+  setRefreshInterval(n);
+  return true;
+}
+
+function renderProbeStatus({ syncCustomInput = false } = {}) {
+  const root = document.getElementById("probe-status-root");
+  const trigger = document.getElementById("probe-status-trigger");
+  const menu = document.getElementById("probe-status-menu");
+  if (!root || !trigger || !menu) return;
+
+  if (state.privateSite) {
+    root.hidden = true;
+    state.probeMenuOpen = false;
+    trigger.setAttribute("aria-expanded", "false");
+    menu.setAttribute("data-open", "false");
+    return;
+  }
+  root.hidden = false;
+
+  const isZh = state.lang === "zh-CN";
+  const interval = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS);
+  const total = state.nodes.length;
+  let online = 0;
+  let highLoad = 0;
+  let offline = 0;
+  for (const n of state.nodes) {
+    if (n.online === true) {
+      online++;
+      if (n.cpu >= 88) highLoad++;
+    } else if (n.online === false) {
+      offline++;
+    }
+  }
+
+  const conn = state.connection;
+  const isDisconnected = conn === "disconnected" || conn === "stale";
+  const isConnecting = conn === "connecting" && interval !== 0;
+  const isPaused = conn === "paused" || interval === 0;
+
+  let dotColor = "var(--sg-success)";
+  let pulse = false;
+  let summaryHtml = "";
+  let rateText = formatRefreshBadge(interval, isZh);
+  let showRate = true;
+  let menuTitle = "";
+
+  if (isDisconnected) {
+    dotColor = "var(--sg-danger)";
+    summaryHtml = isZh
+      ? `<span class="sg-probe-compact">中断</span><span class="sg-probe-verbose">连接中断</span>`
+      : `<span class="sg-probe-compact">Offline</span><span class="sg-probe-verbose">Disconnected</span>`;
+    showRate = false;
+    menuTitle = isZh ? "遥测连接中断" : "Telemetry Disconnected";
+  } else if (isConnecting) {
+    dotColor = "var(--sg-warn)";
+    pulse = true;
+    summaryHtml = isZh ? "连接中…" : "Connecting…";
+    showRate = false;
+    menuTitle = isZh ? "正在连接探针…" : "Connecting…";
+  } else if (isPaused) {
+    dotColor = "var(--sg-subtle-fg)";
+    summaryHtml = total > 0
+      ? `${online}/${total}<span class="sg-probe-verbose">${isZh ? " 在线" : " online"}</span>`
+      : (isZh ? "已暂停" : "Paused");
+    showRate = total > 0;
+    menuTitle = isZh ? "实时刷新已暂停" : "Live Refresh Paused";
+  } else {
+    dotColor = total === 0
+      ? "var(--sg-subtle-fg)"
+      : online === 0
+        ? "var(--sg-danger)"
+        : online < total
+          ? "var(--sg-warn)"
+          : "var(--sg-success)";
+    pulse = total > 0 && online > 0;
+    summaryHtml = `${online}/${total}<span class="sg-probe-verbose">${isZh ? " 在线" : " online"}</span>`;
+    menuTitle = isZh ? "实时遥测在线" : "Live Telemetry";
+  }
+
+  const dotEl = document.getElementById("probe-status-dot");
+  const summaryEl = document.getElementById("probe-status-summary");
+  const sepEl = document.getElementById("probe-status-sep");
+  const rateEl = document.getElementById("probe-status-rate");
+  if (dotEl) {
+    dotEl.style.background = dotColor;
+    dotEl.dataset.pulse = String(pulse);
+  }
+  if (summaryEl && summaryEl.innerHTML !== summaryHtml) summaryEl.innerHTML = summaryHtml;
+  if (sepEl) sepEl.hidden = !showRate;
+  if (rateEl) {
+    rateEl.hidden = !showRate;
+    if (rateEl.textContent !== rateText) rateEl.textContent = rateText;
+  }
+
+  const triggerLabel = isZh
+    ? `探针状态：${menuTitle}，${online}/${total} 在线，刷新频率 ${rateText}`
+    : `Probe status: ${menuTitle}, ${online}/${total} online, refresh ${rateText}`;
+  trigger.setAttribute("aria-label", triggerLabel);
+  trigger.setAttribute("aria-expanded", String(state.probeMenuOpen));
+  menu.setAttribute("data-open", String(state.probeMenuOpen));
+
+  if (menu.dataset.langSig !== state.lang) {
+    menu.dataset.langSig = state.lang;
+    menu.innerHTML = `
+      <div class="flex items-center justify-between gap-2 pb-2.5">
+        <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
+          <span id="probe-menu-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
+          <span id="probe-menu-title-text" class="truncate"></span>
+        </h2>
+        <button id="probe-refresh-now" type="button" data-slot="button" data-variant="ghost" class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 items-center gap-1 px-1.5 text-[11px] font-medium">
+          <svg id="probe-refresh-icon" aria-hidden="true" class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          <span>${isZh ? "立即刷新" : "Refresh"}</span>
+        </button>
+      </div>
+
+      <div class="sg-probe-summary-well space-y-1.5 px-2.5 py-2 text-[11px]">
+        <div class="flex items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-success);"></span>
+            <span>${t("online")}</span>
+            <span id="probe-count-online" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+          </span>
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-warn);"></span>
+            <span>${t("highLoad")}</span>
+            <span id="probe-count-high" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+          </span>
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-danger);"></span>
+            <span>${t("offline")}</span>
+            <span id="probe-count-offline" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+          </span>
+        </div>
+        <div class="flex items-center justify-between gap-2 text-[10.5px]" style="color: var(--sg-subtle-fg);">
+          <span class="inline-flex items-center gap-1">
+            <span>${isZh ? "最近同步" : "Last sync"}</span>
+            <span id="probe-last-sync" class="mono-num" style="color: var(--muted-foreground);">—</span>
+          </span>
+          <span>${isZh ? "后台自动暂缓" : "Pauses in bg"}</span>
+        </div>
+      </div>
+
+      <div class="mt-3 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span id="probe-interval-label" class="text-[11px] font-medium" style="color: var(--muted-foreground);">${isZh ? "刷新频率" : "Refresh Interval"}</span>
+          <span id="probe-interval-current" class="mono-num text-[11px] font-medium" style="color: var(--foreground);"></span>
+        </div>
+        ${renderSegmentedTabs({
+          ariaLabelledBy: "probe-interval-label",
+          listClass: "flex h-8 w-full",
+          attr: "data-probe-interval",
+          fullWidth: true,
+          options: [
+            ["1", "1s"],
+            ["2", "2s"],
+            ["5", "5s"],
+            ["10", "10s"],
+            ["0", isZh ? "暂停" : "Pause"],
+          ],
+        })}
+
+        <form id="probe-custom-refresh-form" novalidate class="space-y-1.5 pt-0.5">
+          <label for="probe-custom-seconds" class="block text-[11px]" style="color: var(--muted-foreground);">${isZh ? "自定义秒数（1–60 秒）" : "Custom seconds (1–60s)"}</label>
+          <div class="flex items-center gap-1.5">
+            <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 flex-1 items-center gap-1.5 px-2.5">
+              <input id="probe-custom-seconds" name="seconds" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="probe-custom-error" placeholder="1–60" data-slot="input-group-control" class="mono-num w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" />
+              <span class="shrink-0 text-[11px]" style="color: var(--sg-subtle-fg);">s</span>
+            </div>
+            <button id="probe-custom-apply" type="submit" data-slot="button" data-variant="outline" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-8 shrink-0 items-center justify-center px-2.5 text-[11px] font-medium">${isZh ? "应用" : "Apply"}</button>
+          </div>
+          <p id="probe-custom-error" role="status" aria-live="polite" class="empty:hidden text-[11px]" style="color: var(--sg-danger);"></p>
+        </form>
+      </div>
+    `;
+
+    menu.querySelector("#probe-refresh-now")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      triggerManualRefresh();
+    });
+    menu.querySelectorAll("[data-probe-interval]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const sec = Number(btn.getAttribute("data-probe-interval"));
+        setProbeCustomError("");
+        setRefreshInterval(sec);
+        const input = document.getElementById("probe-custom-seconds");
+        if (input && REFRESH_PRESET_SECONDS.includes(sec)) input.value = "";
+      });
+    });
+    const customForm = menu.querySelector("#probe-custom-refresh-form");
+    const customInput = menu.querySelector("#probe-custom-seconds");
+    customInput?.addEventListener("input", () => setProbeCustomError(""));
+    customInput?.addEventListener("blur", () => {
+      const val = customInput.value.trim();
+      if (!val) {
+        setProbeCustomError("");
+        return;
+      }
+      const n = Number(val);
+      if (!/^\d+$/.test(val) || !Number.isInteger(n) || n < MIN_REFRESH_SECONDS || n > MAX_REFRESH_SECONDS) {
+        setProbeCustomError(state.lang === "zh-CN"
+          ? `仅支持 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 秒的整数`
+          : `Use an integer between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS} seconds`);
+      }
+    });
+    customForm?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      validateAndApplyCustomSeconds({ focusOnError: true });
+    });
+  }
+
+  // Patch live values in-place so telemetry ticks never disrupt typing or focus
+  const menuDot = document.getElementById("probe-menu-dot");
+  if (menuDot) {
+    menuDot.style.background = dotColor;
+    menuDot.dataset.pulse = String(pulse);
+  }
+  const menuTitleEl = document.getElementById("probe-menu-title-text");
+  if (menuTitleEl && menuTitleEl.textContent !== menuTitle) menuTitleEl.textContent = menuTitle;
+  const setCount = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && el.textContent !== val) el.textContent = val;
+  };
+  setCount("probe-count-online", String(online));
+  setCount("probe-count-high", String(highLoad));
+  setCount("probe-count-offline", String(offline));
+  setCount("probe-last-sync", state.lastSyncAt ? fmtClock(state.lastSyncAt) : "—");
+  const isCustomInterval = interval > 0 && !REFRESH_PRESET_SECONDS.includes(interval);
+  const currentIntervalLabel = isCustomInterval
+    ? (isZh ? `自定义 ${interval}s` : `Custom ${interval}s`)
+    : formatRefreshBadge(interval, isZh);
+  setCount("probe-interval-current", currentIntervalLabel);
+
+  menu.querySelectorAll("[data-probe-interval]").forEach((btn) => {
+    const active = Number(btn.getAttribute("data-probe-interval")) === interval;
+    btn.setAttribute("data-active", String(active));
+    btn.setAttribute("aria-pressed", String(active));
+  });
+
+  const customInput = document.getElementById("probe-custom-seconds");
+  if (customInput && (syncCustomInput || document.activeElement !== customInput)) {
+    const desired = isCustomInterval ? String(interval) : "";
+    if (syncCustomInput && customInput.value !== desired) {
+      customInput.value = desired;
+      setProbeCustomError("");
+    }
+  }
+
+  if (state.probeMenuOpen) {
+    clampMenuInViewport(root, menu, "bottom-start");
+  }
 }
 
 let lastSortMenuSig = "";
@@ -2789,6 +3147,25 @@ function renderHeader() {
             ],
           })}
         </div>
+        <div id="drawer-refresh-interval-field" class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span id="drawer-refresh-interval-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "刷新频率" : "Refresh Interval"}</span>
+            <span id="drawer-refresh-interval-val" class="mono-num text-[11px]" style="color: var(--sg-subtle-fg);"></span>
+          </div>
+          ${renderSegmentedTabs({
+            ariaLabelledBy: "drawer-refresh-interval-label",
+            listClass: "flex h-8 w-full",
+            attr: "data-drawer-refresh",
+            fullWidth: true,
+            options: [
+              ["1", "1s"],
+              ["2", "2s"],
+              ["5", "5s"],
+              ["10", "10s"],
+              ["0", isZh ? "暂停" : "Pause"],
+            ],
+          })}
+        </div>
         <div id="drawer-loading-effects-field" class="hidden space-y-1.5 pb-1">
           <div id="drawer-loading-effects-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "加载动画" : "Loading Animation"}</div>
           <div id="drawer-loading-effects" role="radiogroup" aria-labelledby="drawer-loading-effects-label" class="space-y-1.5">
@@ -2850,6 +3227,12 @@ function renderHeader() {
         setDisplayPreferences({ card_density: btn.getAttribute("data-drawer-density") });
       });
     });
+
+    swContainer.querySelectorAll("[data-drawer-refresh]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setRefreshInterval(Number(btn.getAttribute("data-drawer-refresh")));
+      });
+    });
   }
 
   // Patch switches, overlap/density tabs, and map sub-options state in-place for smooth CSS transitions
@@ -2866,6 +3249,23 @@ function renderHeader() {
   });
   swContainer.querySelectorAll("[data-drawer-density]").forEach((btn) => {
     const active = btn.getAttribute("data-drawer-density") === state.settings.card_density;
+    btn.setAttribute("data-active", String(active));
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  const drawerRefreshField = document.getElementById("drawer-refresh-interval-field");
+  if (drawerRefreshField) {
+    drawerRefreshField.classList.toggle("hidden", state.privateSite);
+  }
+  const activeRefreshSeconds = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS);
+  const drawerRefreshVal = document.getElementById("drawer-refresh-interval-val");
+  if (drawerRefreshVal) {
+    const isCustom = activeRefreshSeconds > 0 && !REFRESH_PRESET_SECONDS.includes(activeRefreshSeconds);
+    drawerRefreshVal.textContent = isCustom
+      ? (isZh ? `自定义 ${activeRefreshSeconds}s` : `Custom ${activeRefreshSeconds}s`)
+      : formatRefreshBadge(activeRefreshSeconds, isZh);
+  }
+  swContainer.querySelectorAll("[data-drawer-refresh]").forEach((btn) => {
+    const active = Number(btn.getAttribute("data-drawer-refresh")) === activeRefreshSeconds;
     btn.setAttribute("data-active", String(active));
     btn.setAttribute("aria-pressed", String(active));
   });
@@ -2890,6 +3290,7 @@ function renderHeader() {
     mapSubOpts.classList.toggle("opacity-45", !mapOn);
   }
 
+  renderProbeStatus();
   renderSortSelect();
   renderViewOptionsMenu();
 
@@ -4337,19 +4738,8 @@ function drawDetailNetSlatsCanvas() {
   const isDark = state.theme === "dark";
   const grid = SLAT_GRID[state.theme];
 
-  const calcNodeCeiling = (arr) => {
-    const peak = Math.max(0, ...arr);
-    if (peak < 1) {
-      const kbPeak = Math.max(10, peak * 1024);
-      const kbStep = kbPeak >= 500 ? 200 : kbPeak >= 200 ? 100 : kbPeak >= 80 ? 50 : kbPeak >= 20 ? 20 : 10;
-      return (Math.ceil((kbPeak * 1.15) / kbStep) * kbStep) / 1024;
-    }
-    const rawMax = Math.max(2, peak);
-    const step = rawMax >= 200 ? 50 : rawMax >= 80 ? 20 : rawMax >= 30 ? 10 : rawMax >= 10 ? 5 : 2;
-    return Math.ceil((rawMax * 1.15) / step) * step;
-  };
-  const upMax = calcNodeCeiling(upSamples);
-  const downMax = calcNodeCeiling(downSamples);
+  const upMax = calcRateCeiling(upSamples);
+  const downMax = calcRateCeiling(downSamples);
 
   detailNetMeta = {
     cols, upBaseRow, downBaseRow, splitRow, originX, originY, pitchX, pitchY, slatW,
@@ -5665,12 +6055,22 @@ document.getElementById("search-input").addEventListener("input", (e) => {
   renderMapMarkers();
 });
 
-// Mutually exclusive view options and sort popovers
+// Mutually exclusive probe status, view options, and sort popovers
+document.getElementById("probe-status-trigger").addEventListener("click", (e) => {
+  e.stopPropagation();
+  state.probeMenuOpen = !state.probeMenuOpen;
+  if (state.probeMenuOpen) {
+    if (state.sortMenuOpen) { state.sortMenuOpen = false; renderSortSelect(); }
+    if (state.viewOptionsOpen) { state.viewOptionsOpen = false; renderViewOptionsMenu(); }
+  }
+  renderProbeStatus({ syncCustomInput: state.probeMenuOpen });
+});
 document.getElementById("btn-view-options").addEventListener("click", (e) => {
   e.stopPropagation();
   state.viewOptionsOpen = !state.viewOptionsOpen;
   if (state.viewOptionsOpen) {
     if (state.sortMenuOpen) { state.sortMenuOpen = false; renderSortSelect(); }
+    if (state.probeMenuOpen) { state.probeMenuOpen = false; renderProbeStatus(); }
   }
   renderViewOptionsMenu();
 });
@@ -5679,6 +6079,7 @@ document.getElementById("sort-select-trigger").addEventListener("click", (e) => 
   state.sortMenuOpen = !state.sortMenuOpen;
   if (state.sortMenuOpen) {
     if (state.viewOptionsOpen) { state.viewOptionsOpen = false; renderViewOptionsMenu(); }
+    if (state.probeMenuOpen) { state.probeMenuOpen = false; renderProbeStatus(); }
   }
   renderSortSelect();
 });
@@ -5844,6 +6245,13 @@ authModalEl.addEventListener("pointerup", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    if (state.probeMenuOpen) {
+      const menu = document.getElementById("probe-status-menu");
+      const restoreFocus = menu && menu.contains(document.activeElement);
+      state.probeMenuOpen = false;
+      renderProbeStatus();
+      if (restoreFocus) document.getElementById("probe-status-trigger")?.focus();
+    }
     if (state.sortMenuOpen) {
       state.sortMenuOpen = false;
       renderSortSelect();
@@ -5856,6 +6264,11 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("click", (e) => {
+  const probeRoot = document.getElementById("probe-status-root");
+  if (state.probeMenuOpen && probeRoot && !probeRoot.contains(e.target)) {
+    state.probeMenuOpen = false;
+    renderProbeStatus();
+  }
   const sortRoot = document.getElementById("sort-select-root");
   if (state.sortMenuOpen && sortRoot && !sortRoot.contains(e.target)) {
     state.sortMenuOpen = false;
@@ -5886,6 +6299,7 @@ window.addEventListener("resize", () => {
       drawDetailSlatsChartCanvas();
       drawDetailNetSlatsCanvas();
     }
+    if (state.probeMenuOpen) clampMenuInViewport(document.getElementById("probe-status-root"), document.getElementById("probe-status-menu"), "bottom-start");
     if (state.viewOptionsOpen) clampMenuInViewport(document.getElementById("view-tabs-root"), document.getElementById("view-options-menu"));
     if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
   });
@@ -6435,6 +6849,7 @@ function bilingual(zh, en) {
 
 function connectionMessage() {
   if (state.privateSite) return bilingual('登录后查看节点', 'Sign in to view nodes');
+  if (state.connection === 'paused') return bilingual('实时刷新已暂停', 'Live refresh paused');
   if (state.connection === 'connecting') return bilingual('正在连接 Komari…', 'Connecting to Komari…');
   if (state.nodes.length) return bilingual('连接中断 · 显示上次数据', 'Connection lost · Showing last data');
   return bilingual('未连接到 Komari', 'Not connected to Komari');
@@ -6487,7 +6902,6 @@ function scheduleSiteSettingsSave() {
   saveTimer = setTimeout(() => void saveSiteSettings({ hero_title: state.settings.hero_title }), 450);
 }
 
-let stopTelemetry;
 let dashboardVersion = 0;
 let receivedSnapshot = false;
 
@@ -6506,10 +6920,12 @@ function finishHomepageReveal() {
 
 async function refreshDashboard() {
   const version = ++dashboardVersion;
-  stopTelemetry?.();
+  telemetryCtrl?.stop();
+  telemetryCtrl = null;
   state.loading = true;
   state.loadingStage = 'connecting';
   state.connection = 'connecting';
+  state.lastSyncAt = 0;
   state.nodes = [];
   pingNodeIds = new Set();
   receivedSnapshot = false;
@@ -6564,13 +6980,15 @@ async function refreshDashboard() {
   if (state.privateSite) return;
   syncDetailRoute({ initial: true });
 
-  stopTelemetry = watchTelemetry(snapshot => {
+  telemetryCtrl = watchTelemetry(snapshot => {
     const previous = state.nodes;
     state.nodes = normalizeNodes(nodes, snapshot, { loggedIn });
-    state.connection = 'live';
+    const paused = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) === 0;
+    state.connection = paused ? 'paused' : 'live';
     state.loading = false;
     const isFirstSnapshot = !receivedSnapshot;
     const at = Date.now();
+    state.lastSyncAt = at;
     const frame = { time: fmtClock(at), up: 0, down: 0, byNode: new Map() };
     for (const node of state.nodes) {
       if (!node.online) continue;
@@ -6583,6 +7001,7 @@ async function refreshDashboard() {
     netTelemetry.frames.push(frame);
     if (netTelemetry.frames.length > 160) netTelemetry.frames.shift();
     updateEvents(isFirstSnapshot ? [] : previous, at);
+    renderProbeStatus();
     renderSummary();
     renderGroups();
     renderNodes();
@@ -6601,8 +7020,12 @@ async function refreshDashboard() {
       state.loading = false;
       globalLoader.hide();
     }
+    renderProbeStatus();
     renderEventFeed();
     if (!state.nodes.length) renderNodes();
+  }, {
+    intervalMs: normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) * 1000,
+    pauseWhenHidden: true,
   });
 }
 
@@ -6700,9 +7123,12 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
       },
       onFinishHomepageReveal: finishHomepageReveal,
       onSetEmbeddedActive: (active) => {
-        state.connection = active ? 'connecting' : 'live';
+        const paused = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) === 0;
+        state.connection = active ? 'connecting' : (paused ? 'paused' : 'live');
         state.loading = active;
         if (active) state.nodes = [];
+        else state.lastSyncAt = Date.now();
+        renderProbeStatus();
         renderSummary();
         renderEventFeed();
         renderNodes();

@@ -1,9 +1,9 @@
 import { computePosition, flip, offset, shift } from '@floating-ui/dom';
 
-export async function positionMenu(anchor, menu) {
+export async function positionMenu(anchor, menu, placement = 'bottom-end') {
   if (!anchor || !menu) return;
   const { x } = await computePosition(anchor, menu, {
-    placement: 'bottom-end', middleware: [shift({ padding: 12 })],
+    placement, middleware: [shift({ padding: 12 })],
   });
   menu.style.left = `${x}px`;
   menu.style.right = 'auto';

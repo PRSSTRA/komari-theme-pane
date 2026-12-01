@@ -9,7 +9,7 @@
   "configuration": {
     "type": "managed",
     "icon": "/themes/pane/dist/pane-icon.svg",
-    "name": { "zh-CN": "主题配置", "en": "Theme Settings" },
+    "name": { "zh-CN": "Pane 主题配置", "en": "Pane Theme Settings" },
     "data": [
       { "type": "title", "name": { "zh-CN": "首页内容", "en": "Homepage Content" } },
       {
@@ -85,6 +85,17 @@
         "type": "switch",
         "default": true,
         "help": { "zh-CN": "地图可见时，默认标出昼夜分界。", "en": "Show the day–night boundary by default when the map is visible." }
+      },
+      { "type": "title", "name": { "zh-CN": "实时遥测", "en": "Live Telemetry" } },
+      {
+        "key": "default_refresh_interval",
+        "name": { "zh-CN": "默认刷新间隔（秒）", "en": "Default Refresh Interval (s)" },
+        "type": "number",
+        "default": 2,
+        "help": {
+          "zh-CN": "实时探针数据的默认拉取间隔（1–60 秒），设为 0 表示默认暂停。访客可在页面顶部状态胶囊中自行覆盖。",
+          "en": "Default live telemetry polling interval in seconds (1–60), or 0 to pause by default. Visitors can override this locally from the top status pill."
+        }
       },
       { "type": "title", "name": { "zh-CN": "加载外观", "en": "Loading Appearance" } },
       {

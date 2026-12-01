@@ -520,9 +520,13 @@ dialog.sg-native-dialog::backdrop {
     transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
     visibility 0ms linear 0ms;
 }
+.sg-popover-left {
+  transform-origin: top left;
+}
 /* Raise opacity on toolbar menus nested inside #nodes-panel's backdrop root so card text stays unobtrusive, and match the softer control rim. */
 #view-options-menu,
-#sort-select-menu {
+#sort-select-menu,
+#probe-status-menu {
   background-color: color-mix(in oklch, var(--popover) 30%, var(--pane-solid-popover));
   box-shadow:
     inset 0 1px 0 var(--glass-control-rim),
@@ -906,12 +910,69 @@ html:not(.dark) .sg-flag {
 .sg-view-options-trigger[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
-#sort-select-trigger .sg-sort-chevron {
+#sort-select-trigger .sg-sort-chevron,
+#probe-status-trigger .sg-probe-chevron {
   display: block;
   transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-#sort-select-trigger[aria-expanded="true"] .sg-sort-chevron {
+#sort-select-trigger[aria-expanded="true"] .sg-sort-chevron,
+#probe-status-trigger[aria-expanded="true"] .sg-probe-chevron {
   transform: rotate(180deg);
+}
+@keyframes sg-probe-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.48; }
+}
+.sg-probe-dot[data-pulse="true"] {
+  animation: sg-probe-breathe 2.4s ease-in-out infinite;
+}
+@keyframes sg-probe-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.sg-probe-refresh-spin {
+  animation: sg-probe-spin 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sg-probe-summary-well {
+  border-radius: max(0px, calc(var(--radius) - 6px));
+  background-color: var(--sg-well-surface);
+  box-shadow:
+    inset 0 0 0 1px var(--sg-subpane-edge),
+    inset 0 1px 0 var(--glass-control-rim);
+}
+#probe-custom-seconds[aria-invalid="true"] {
+  color: var(--sg-danger);
+}
+[data-slot="input-group"]:has(#probe-custom-seconds[aria-invalid="true"]) {
+  border-color: var(--sg-danger);
+}
+.sg-probe-compact {
+  display: none;
+}
+@media (min-width: 420px) and (max-width: 639px) {
+  .sg-probe-verbose {
+    display: none;
+  }
+  .sg-probe-compact {
+    display: inline;
+  }
+}
+@media (max-width: 419px) {
+  .km-navbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .km-navbar > #probe-status-root {
+    align-self: flex-start;
+  }
+  .km-navbar > .km-navbar-controls {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .km-navbar > .km-navbar-controls > #theme-tabs {
+    margin-right: auto;
+  }
 }
 
 [data-node]:focus-visible {
@@ -1197,6 +1258,10 @@ html:not(.dark) .sg-flag {
     #global-loader .sg-loading-card {
       transform: none;
     }
+  }
+  .sg-probe-dot[data-pulse="true"],
+  .sg-probe-refresh-spin {
+    animation: none;
   }
 }
 
