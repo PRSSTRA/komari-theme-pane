@@ -8,7 +8,7 @@ import {
   login,
   saveThemeSettings,
   readFeaturedNodes,
-  readPingNodeIds,
+  loadPingNodeIds,
   DEFAULT_REFRESH_SECONDS,
   MIN_REFRESH_SECONDS,
   MAX_REFRESH_SECONDS,
@@ -31,14 +31,9 @@ const cachedLoadingEffectKey = 'komari-pane-cached-loading-effect';
 const preferences = readPreferences();
 
 function readPreferences() {
-  try {
-    const appearance = localStorage.getItem("appearance");
-    const language = localStorage.getItem("language");
-    let stored;
-    try { stored = JSON.parse(localStorage.getItem(preferencesKey)); } catch {}
-    const legacy = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
-    return { ...legacy, appearance: appearance ?? legacy.appearance, lang: language ?? legacy.lang };
-  } catch { return {}; }
+  let stored;
+  try { stored = JSON.parse(localStorage.getItem(preferencesKey)); } catch {}
+  return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
 }
 
 function readCachedLoadingEffect() {
@@ -71,18 +66,13 @@ const defaultPreferences = {
 
 const displayChoices = { view: ["card", "table"], card_density: ["compact", "comfortable", "roomy"] };
 
-function parseRefreshInterval(value) {
-  const parsed = normalizeRefreshInterval(value, null);
-  return parsed === null ? null : parsed;
-}
-
 function pickDisplayPreferences(settings) {
   const result = {};
   for (const key of Object.keys(defaultPreferences)) {
     if (!Object.hasOwn(settings ?? {}, key)) continue;
     const raw = settings[key];
     if (key === "refresh_interval") {
-      const parsed = parseRefreshInterval(raw);
+      const parsed = normalizeRefreshInterval(raw, null);
       if (parsed !== null) result[key] = parsed;
       continue;
     }
@@ -136,12 +126,12 @@ function applyDisplayPreferences() {
 function setDisplayPreferences(changes) {
   Object.assign(displayOverrides, changes);
   applyDisplayPreferences();
-  storePreferences();
+  storePreferences({ displayOverrides });
   renderAll();
 }
 
 function setRefreshInterval(seconds) {
-  const parsed = parseRefreshInterval(seconds);
+  const parsed = normalizeRefreshInterval(seconds, null);
   if (parsed === null) return false;
   setDisplayPreferences({ refresh_interval: parsed });
   return true;
@@ -222,9 +212,9 @@ function resolveAppearance(mode) {
 }
 
 const state = {
-  appearance: preferences.appearance === "system" || preferences.appearance === "light" ? preferences.appearance : "dark",
+  appearance: document.documentElement.dataset.appearance ?? "dark",
   theme: "dark",      // resolved: "dark" | "light"
-  lang: typeof preferences.lang === "string" && /^en(?:[-_]|$)/i.test(preferences.lang) ? "en" : "zh-CN",
+  lang: document.documentElement.lang,
   group: "ALL",
   search: "",
   onlyOnline: false,
@@ -2316,9 +2306,8 @@ function triggerManualRefresh() {
   }
   if (telemetryCtrl) {
     telemetryCtrl.refreshNow();
-  } else if (!state.privateSite) {
-    state.lastSyncAt = Date.now();
-    renderProbeStatus();
+  } else if (!state.privateSite && !state.loading && state.connection === "disconnected") {
+    void refreshDashboard().catch(() => {});
   }
 }
 
@@ -2896,7 +2885,7 @@ function appendNoticeNodes(target, source) {
     if (tag === "a") {
       const href = node.getAttribute("href")?.trim();
       let url;
-      try { if (href) url = new URL(href, location.href); } catch {}
+      try { if (href) url = new URL(href, `${location.origin}/`); } catch {}
       if (url && noticeLinkProtocols.has(url.protocol)) {
         clean = document.createElement("a");
         clean.href = url.href;
@@ -3217,7 +3206,7 @@ function renderHeader() {
     swContainer.querySelectorAll("[data-overlap]").forEach((btn) => {
       btn.addEventListener("click", () => {
         setMapOverlapMode(btn.getAttribute("data-overlap"));
-        storePreferences();
+        storePreferences({ mapOverlapMode: state.mapOverlapMode });
         renderAll();
       });
     });
@@ -3656,9 +3645,9 @@ function selectDetailNode(nodeId) {
 
 function openDetailRoute(nodeId) {
   detailRouteStatus.textContent = "";
-  if (location.pathname === "/") {
+  if (!detailRoutePattern.test(location.pathname)) {
     history.pushState({ ...history.state, paneDetail: true }, "", detailPath(nodeId));
-  } else if (detailRoutePattern.test(location.pathname) && state.selectedNodeId !== nodeId) {
+  } else if (state.selectedNodeId !== nodeId) {
     history.replaceState(history.state, "", detailPath(nodeId));
   }
   selectDetailNode(nodeId);
@@ -3672,7 +3661,7 @@ function dismissDetailModal() {
   else history.replaceState(history.state, "", detailPath(null));
 }
 
-function syncDetailRoute({ initial = false } = {}) {
+function syncDetailRoute() {
   const match = detailRoutePattern.exec(location.pathname);
   detailRouteStatus.textContent = "";
   if (!match) {
@@ -3690,16 +3679,10 @@ function syncDetailRoute({ initial = false } = {}) {
     detailRouteStatus.textContent = bilingual("找不到该节点。", "Node not found.");
     return;
   }
-  if (initial && !history.state?.paneDetail) {
-    // A direct link also has an in-app Back destination. A reload keeps its existing entry.
-    const url = location.href;
-    history.replaceState(history.state, "", detailPath(null));
-    history.pushState({ ...history.state, paneDetail: true }, "", url);
-  }
   selectDetailNode(nodeId);
 }
 
-window.addEventListener("popstate", () => syncDetailRoute());
+window.addEventListener("popstate", syncDetailRoute);
 
 const DETAIL_PLOT_BASE_HEIGHT = 212;
 const DETAIL_PING_COLLAPSED_COUNT = 2;
@@ -4861,7 +4844,7 @@ function renderDetailSegments(attribute, options, selected, label, { titleTabs =
   });
 }
 
-function renderDetailModal() {
+function renderDetailModal({ readoutsOnly = false } = {}) {
   const modal = document.getElementById("detail-modal");
   const dialog = document.getElementById("detail-dialog");
   const node = state.nodes.find((n) => n.uuid === state.selectedNodeId);
@@ -4871,25 +4854,25 @@ function renderDetailModal() {
   }
 
   const prevScrollTop = modal.open ? dialog.scrollTop : 0;
-  clearTimeout(detailCloseTimer);
-  cancelDetailChartTransition();
-  detailChartHoverCol = -1;
-  detailNetHover = { kind: null, col: -1 };
-  ensureDetailHistory(node);
+  if (!readoutsOnly) {
+    clearTimeout(detailCloseTimer);
+    cancelDetailChartTransition();
+    detailChartHoverCol = -1;
+    detailNetHover = { kind: null, col: -1 };
+    ensureDetailHistory(node);
+  }
   const getLivePingCount = () => detailHistory?.ping?.series?.length;
   const pingCount = getLivePingCount();
-  if (!detailHistory.hasPing) {
-    state.detailTab = "load";
-    state.detailPingFocus = -1;
-    state.detailPingExpanded = false;
-  } else {
-    if (pingCount !== undefined && state.detailPingFocus >= pingCount) {
+  if (!readoutsOnly) {
+    if (!detailHistory.hasPing) {
+      state.detailTab = "load";
+      state.detailPingFocus = -1;
+      state.detailPingExpanded = false;
+    } else if (pingCount !== undefined && state.detailPingFocus >= pingCount) {
       state.detailPingFocus = -1;
     }
+    detailChartTransition.pingExpandProgress = state.detailPingExpanded ? 1 : 0;
   }
-  detailChartTransition.pingExpandProgress = state.detailPingExpanded ? 1 : 0;
-
-  const ramPctVal = node.online && node.ramTotal > 0 ? (node.ramUsed / node.ramTotal * 100).toFixed(1) + '%' : "—";
   const hasQuota = node.trafficLimitTB > 0;
   const quotaPct = hasQuota ? Math.min(100, (node.trafficUsedTB / node.trafficLimitTB) * 100) : 0;
   const quotaPctColor = quotaPct >= 95 ? "var(--sg-danger)" : quotaPct >= 85 ? "var(--sg-warn)" : "var(--sg-subtle-fg)";
@@ -4897,16 +4880,18 @@ function renderDetailModal() {
   const isZh = state.lang === "zh-CN";
   const pingTipTitle = isZh ? "点击单独查看该线路（再次点击恢复全部）" : "Click to isolate route (click again to show all)";
   const buildDetailLegendHtml = () => {
-    const pf = state.detailPingFocus;
-    const loadLegendHtml = `
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style="color: var(--muted-foreground);">
-        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: var(--sg-series-cpu);"></span>CPU (%) · <strong class="mono-num" style="color: var(--foreground);">${node.online ? node.cpu.toFixed(1) + "%" : "—"}</strong></span>
-        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: var(--sg-series-ram);"></span>RAM (%) · <strong class="mono-num" style="color: var(--foreground);">${ramPctVal}</strong> ${node.online && node.ramTotal > 0 ? `<span class="mono-num text-[10.5px]" style="color: var(--sg-subtle-fg);">(${formatCapacity(node.ramUsed)} / ${formatCapacity(node.ramTotal)} GB)</span>` : ""}</span>
-      </div>
-    `;
     if (state.detailTab === "load") {
-      return loadLegendHtml;
+      const nodeData = state.nodes.find(({ uuid }) => uuid === node.uuid) ?? node;
+      const { online, cpu, ramUsed, ramTotal } = nodeData;
+      const ramPctVal = online && ramTotal > 0 ? (ramUsed / ramTotal * 100).toFixed(1) + "%" : "—";
+      return `
+      <div id="detail-load-legend" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style="color: var(--muted-foreground);">
+        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: var(--sg-series-cpu);"></span>CPU (%) · <strong class="mono-num" style="color: var(--foreground);">${online ? cpu.toFixed(1) + "%" : "—"}</strong></span>
+        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: var(--sg-series-ram);"></span>RAM (%) · <strong class="mono-num" style="color: var(--foreground);">${ramPctVal}</strong> ${online && ramTotal > 0 ? `<span class="mono-num text-[10.5px]" style="color: var(--sg-subtle-fg);">(${formatCapacity(ramUsed)} / ${formatCapacity(ramTotal)} GB)</span>` : ""}</span>
+      </div>
+      `;
     }
+    const pf = state.detailPingFocus;
     const pingPreview = pingSeries(detailHistory?.ping?.series ?? []);
     if (!pingPreview.length) return "";
     // Always display all Ping test nodes in the top legend (never collapse legend items)
@@ -4984,7 +4969,7 @@ function renderDetailModal() {
       : node.arch
         ? (isZh ? "架构" : "Arch")
         : (isZh ? "虚拟化" : "Virtualization");
-    sysRows.push([archVirtLbl, `<span class="mono-num">${archVirtVal}</span>`]);
+    sysRows.push([archVirtLbl, `<span class="mono-num">${escapeHtml(archVirtVal)}</span>`]);
   }
   if (node.gpuName && node.gpuName !== "None") {
     sysRows.push(["GPU", `<span class="mono-num">${escapeHtml(node.gpuName)}</span>`]);
@@ -5067,7 +5052,7 @@ function renderDetailModal() {
     ? renderDetailSegments("data-dtab", [["load", t("loadTab"), DETAIL_LOAD_ICON_SVG], ["ping", t("pingTab"), DETAIL_PING_ICON_SVG]], state.detailTab, isZh ? "图表类型" : "Chart type", { titleTabs: true })
     : staticLoadTitleHtml;
 
-  dialog.innerHTML = `
+  const markup = `
     <div class="flex items-start justify-between gap-3">
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2">
@@ -5075,11 +5060,14 @@ function renderDetailModal() {
           <h1 id="detail-title" class="min-w-0 truncate text-[17px] font-semibold tracking-[-0.02em]">${escapeHtml(node.name)}</h1>
           ${renderNodeBadge(`
             <span aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px] bg-current"></span>
-            <span>${node.online ? t("online") : t("offline")}</span>
-          `, { tone: node.online ? "text-(--sg-success)" : "text-(--sg-danger)" })}
+            <span>${node.online === null ? "—" : node.online ? t("online") : t("offline")}</span>
+          `, {
+            classes: "sg-detail-presence",
+            tone: node.online === null ? "text-muted-foreground" : node.online ? "text-(--sg-success)" : "text-(--sg-danger)",
+          })}
           ${detailPinActionHtml}
         </div>
-        <div class="mt-1 truncate text-xs" style="color: var(--muted-foreground);">${escapeHtml(subtitleParts.join(" · "))}</div>
+        <div id="detail-subtitle" class="mt-1 truncate text-xs" style="color: var(--muted-foreground);">${escapeHtml(subtitleParts.join(" · "))}</div>
         ${node.public_remark ? `<div class="mt-0.5 truncate text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.public_remark)}</div>` : ""}
       </div>
       <div class="flex shrink-0 items-center gap-1">
@@ -5094,10 +5082,10 @@ function renderDetailModal() {
       </div>
     </div>
 
-    <div class="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+    <div id="detail-kpis" class="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
       <div class="border rounded-md p-2.5">
         <div class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "在线时长" : "Uptime"}</div>
-        <div class="mt-1 text-sm font-semibold mono-num" style="color: ${node.online ? "var(--foreground)" : "var(--muted-foreground)"};">${node.online ? formatUptime(node.uptimeSec) : (isZh ? "离线" : "Offline")}</div>
+        <div class="mt-1 text-sm font-semibold mono-num" style="color: ${node.online ? "var(--foreground)" : "var(--muted-foreground)"};">${node.online === null ? "—" : node.online ? formatUptime(node.uptimeSec) : t("offline")}</div>
       </div>
       <div class="border rounded-md p-2.5">
         <div class="flex items-center justify-between gap-1 text-[11px]" style="color: var(--muted-foreground);">
@@ -5182,6 +5170,7 @@ function renderDetailModal() {
         title: isZh ? "系统信息" : "System Info",
         iconSvg: DETAIL_CPU_ICON_SVG,
         metaHtml: node.arch ? `<span class="mono-num text-[10px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.arch)}</span>` : "",
+        shellClass: "sg-detail-system",
         bodyClass: "flex-1 space-y-0.5 p-1.5",
         bodyHtml: sysRows
           .map(
@@ -5198,6 +5187,20 @@ function renderDetailModal() {
 
     ${billingCardHtml}
   `;
+
+  if (readoutsOnly) {
+    // Keep the chart, focus, and copy state intact when bootstrap telemetry arrives.
+    const next = document.createElement("template");
+    next.innerHTML = markup;
+    for (const selector of [".sg-detail-presence", "#detail-subtitle", "#detail-kpis", ".sg-detail-system"]) {
+      morphdom(dialog.querySelector(selector), next.content.querySelector(selector));
+    }
+    const liveLegend = dialog.querySelector("#detail-load-legend");
+    const nextLegend = next.content.querySelector("#detail-load-legend");
+    if (liveLegend && nextLegend) morphdom(liveLegend, nextLegend, { childrenOnly: true });
+    return;
+  }
+  dialog.innerHTML = markup;
 
   if (!modal.open) {
     modal.setAttribute("data-open", "false");
@@ -5783,6 +5786,7 @@ function renderDetailModal() {
       renderDetailPingExpandButton();
     }
     if (reservedLegendH) legendSlotEl.style.height = `${reservedLegendH}px`;
+    syncChartHeader();
     if (detailHistory?.[state.detailTab] !== undefined) {
       onHistorySettled(state.detailTab);
     } else {
@@ -5868,12 +5872,13 @@ function renderDetailModal() {
   };
 
   const onHistorySettled = (settledTab) => {
-    if (state.detailTab === settledTab && detailChartTransition.overrideTab !== null && !isDetailWhisperVisible(historyStatusEl)) {
-      // Let the current graph finish fading without showing the loading hint.
-      historyStatusEl.replaceChildren();
+    // The outgoing frame owns the plot until its completion handler runs.
+    if (detailChartTransition.overrideTab !== null) {
+      if (state.detailTab === settledTab && !isDetailWhisperVisible(historyStatusEl)) {
+        historyStatusEl.replaceChildren();
+      }
       return;
     }
-    if (settledTab === "ping" && legendSlotEl.inert) return;
     if (settledTab === "ping") {
       const livePingCount = getLivePingCount() ?? 0;
       if (state.detailPingFocus >= livePingCount) state.detailPingFocus = -1;
@@ -5883,12 +5888,6 @@ function renderDetailModal() {
       revealDetailHistory(true);
       syncChartHeader();
     }
-  };
-
-  activeDetailModalHandlers = {
-    uuid: node.uuid,
-    onHistorySettled,
-    transitionToLoading,
   };
 
   renderDetailChartStatus();
@@ -5932,6 +5931,12 @@ function renderDetailModal() {
     const hadFocus = chartHeader.contains(document.activeElement);
     chartHeader.innerHTML = buildChartHeaderLeft();
     if (hadFocus) dialog.querySelector('[data-dhours][aria-pressed="true"]')?.focus();
+  };
+  activeDetailModalHandlers = {
+    uuid: node.uuid,
+    onHistorySettled,
+    syncChartHeader,
+    transitionToLoading,
   };
   chartHeader.addEventListener("click", (event) => {
     const nextTab = event.target.closest("[data-dtab]")?.dataset.dtab;
@@ -5997,7 +6002,7 @@ function applyAppearanceChange(nextAppearance, { persist = true } = {}) {
   const nextTheme = resolveAppearance(nextAppearance);
   const themeChanged = nextTheme !== state.theme;
   state.appearance = nextAppearance;
-  if (persist) storePreferences({ syncKomari: true });
+  if (persist) storePreferences({ appearance: nextAppearance });
 
   const syncRender = () => renderAll({ syncCharts: true });
 
@@ -6041,11 +6046,13 @@ document.getElementById("btn-view-table").addEventListener("click", () => setDis
 document.getElementById("btn-reset-display").addEventListener("click", () => {
   displayOverrides = {};
   setMapOverlapMode("cluster");
-  setDisplayPreferences({});
+  applyDisplayPreferences();
+  storePreferences({ displayOverrides, mapOverlapMode: state.mapOverlapMode });
+  renderAll();
 });
 document.getElementById("btn-lang").addEventListener("click", () => {
   state.lang = state.lang === "zh-CN" ? "en" : "zh-CN";
-  storePreferences({ syncKomari: true });
+  storePreferences({ lang: state.lang });
   renderAll();
 });
 document.getElementById("btn-online-only").addEventListener("click", () => { state.onlyOnline = !state.onlyOnline; renderAll(); });
@@ -6867,14 +6874,11 @@ function setMapOverlapMode(mode) {
   document.getElementById("map-tooltip").classList.add("hidden");
 }
 
-function storePreferences({ syncKomari = false } = {}) {
-  const { appearance, lang, mapOverlapMode } = state;
+function storePreferences(changes) {
   try {
-    if (syncKomari) {
-      localStorage.setItem("appearance", appearance);
-      localStorage.setItem("language", lang);
-    }
-    localStorage.setItem(preferencesKey, JSON.stringify({ appearance, lang, mapOverlapMode, displayOverrides }));
+    if (Object.hasOwn(changes, "appearance")) localStorage.setItem("appearance", changes.appearance);
+    if (Object.hasOwn(changes, "lang")) localStorage.setItem("language", changes.lang);
+    localStorage.setItem(preferencesKey, JSON.stringify({ ...readPreferences(), ...changes }));
   } catch {}
 }
 
@@ -6950,8 +6954,7 @@ async function refreshDashboard() {
     throw error;
   }
   if (version !== dashboardVersion) return;
-  const { nodes, pingTasks, settings, publicSettings, loggedIn } = dashboard;
-  pingNodeIds = readPingNodeIds(pingTasks);
+  const { nodes, settings, publicSettings, loggedIn } = dashboard;
   state.loggedIn = loggedIn;
   state.privateSite = Boolean(publicSettings.private_site && !loggedIn);
   state.settings = {
@@ -6978,7 +6981,15 @@ async function refreshDashboard() {
   }
   renderAll();
   if (state.privateSite) return;
-  syncDetailRoute({ initial: true });
+  syncDetailRoute();
+  void loadPingNodeIds().then(ids => {
+    if (version !== dashboardVersion) return;
+    for (const id of ids) pingNodeIds.add(id);
+    if (detailHistory && !detailHistory.hasPing && ids.has(detailHistory.uuid)) {
+      detailHistory.hasPing = true;
+      activeDetailModalHandlers?.syncChartHeader();
+    }
+  }, () => {});
 
   telemetryCtrl = watchTelemetry(snapshot => {
     const previous = state.nodes;
@@ -7011,7 +7022,7 @@ async function refreshDashboard() {
       receivedSnapshot = true;
       renderViewOptionsMenu();
       if (loggedIn && state.drawerOpen) renderPinnedNodesDrawer();
-      if (state.selectedNodeId) renderDetailModal();
+      if (state.selectedNodeId) renderDetailModal({ readoutsOnly: true });
       finishHomepageReveal();
     }
   }, status => {
@@ -7182,7 +7193,7 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
       state.loading = false;
       globalLoader.hide({ immediate: true });
       renderAll();
-      syncDetailRoute({ initial: true });
+      syncDetailRoute();
     }
   });
 } else {

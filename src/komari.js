@@ -13,9 +13,8 @@ const POLL_INTERVAL_MS = DEFAULT_REFRESH_SECONDS * 1_000;
 const MAX_RETRY_MS = 15_000;
 
 export function normalizeRefreshInterval(value, fallback = DEFAULT_REFRESH_SECONDS) {
-  if (value === null || value === undefined || value === '') return fallback;
-  const parsed = typeof value === 'number' ? value : Number(String(value).trim());
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) return fallback;
+  const parsed = typeof value === 'string' && value.trim() ? Number(value) : value;
+  if (!Number.isInteger(parsed)) return fallback;
   if (parsed === 0 || (parsed >= MIN_REFRESH_SECONDS && parsed <= MAX_REFRESH_SECONDS)) return parsed;
   return fallback;
 }
@@ -78,14 +77,9 @@ export async function loadDashboard() {
   const loggedIn = me.logged_in;
   // Komari reports private_site:false to guests holding a valid temporary share cookie.
   const privateGuest = !loggedIn && publicSettings.private_site === true;
-  const [nodes, pingTasks] = privateGuest
-    ? [[], []]
-    : await Promise.all([
-        requestData('/api/nodes'),
-        requestData('/api/task/ping').catch(() => []),
-      ]);
+  const nodes = privateGuest ? [] : await requestData('/api/nodes');
   if (!Array.isArray(nodes)) throw new Error('/api/nodes: Expected a node array');
-  return { nodes, pingTasks: Array.isArray(pingTasks) ? pingTasks : [], settings, loggedIn, publicSettings };
+  return { nodes, settings, loggedIn, publicSettings };
 }
 
 export async function login({ username, password, twoFactorCode }) {
@@ -122,7 +116,8 @@ export function readFeaturedNodes(value) {
   return Array.isArray(value) ? value.filter((uuid) => typeof uuid === 'string') : [];
 }
 
-export function readPingNodeIds(pingTasks) {
+export async function loadPingNodeIds() {
+  const pingTasks = await requestData('/api/task/ping');
   const ids = new Set();
   if (!Array.isArray(pingTasks)) return ids;
   for (const task of pingTasks) {
@@ -238,7 +233,8 @@ export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVA
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
 
   let socket;
-  let timer;
+  let nextRequestTimer;
+  let deadlineTimer;
   let stopped = false;
   let status;
   let retryMs = 1_000;
@@ -274,24 +270,25 @@ export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVA
   }
 
   function schedulePoll(delayMs) {
-    clearTimeout(timer);
+    clearTimeout(nextRequestTimer);
     if (stopped || currentIntervalMs === 0 || isHidden()) return;
-    timer = setTimeout(request, delayMs);
+    nextRequestTimer = setTimeout(request, delayMs);
   }
 
   function reconnect(next) {
-    clearTimeout(timer);
+    clearTimeout(nextRequestTimer);
+    clearTimeout(deadlineTimer);
     closeSocket();
     if (stopped) return;
-    if (isHidden() && hasInitialSnapshot) {
-      publishStatus(next);
-      return;
-    }
     if (currentIntervalMs === 0 && hasInitialSnapshot && !forceOneShot) {
       publishStatus('paused');
       return;
     }
-    timer = setTimeout(connect, retryMs);
+    if (isHidden() && hasInitialSnapshot) {
+      publishStatus(next);
+      return;
+    }
+    nextRequestTimer = setTimeout(connect, retryMs);
     retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
     publishStatus(next);
   }
@@ -304,14 +301,15 @@ export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVA
     }
     // One outstanding request. A silent or malformed response cannot keep the feed live.
     inFlight = true;
-    clearTimeout(timer);
-    timer = setTimeout(() => reconnect('stale'), REQUEST_TIMEOUT_MS);
+    clearTimeout(nextRequestTimer);
+    deadlineTimer = setTimeout(() => reconnect('stale'), REQUEST_TIMEOUT_MS);
     socket.send('get');
   }
 
   function connect() {
     if (stopped) return;
-    clearTimeout(timer);
+    clearTimeout(nextRequestTimer);
+    clearTimeout(deadlineTimer);
     closeSocket();
     try {
       socket = new WebSocket(url);
@@ -319,16 +317,14 @@ export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVA
       reconnect('disconnected');
       return;
     }
-    timer = setTimeout(() => reconnect('disconnected'), REQUEST_TIMEOUT_MS);
+    deadlineTimer = setTimeout(() => reconnect('disconnected'), REQUEST_TIMEOUT_MS);
     socket.onopen = () => {
-      clearTimeout(timer);
+      clearTimeout(deadlineTimer);
       if (stopped) return;
       if (!hasInitialSnapshot || forceOneShot || (currentIntervalMs > 0 && !isHidden())) {
         request();
       } else if (currentIntervalMs === 0) {
         publishStatus('paused');
-      } else {
-        publishStatus('live');
       }
     };
     socket.onerror = socket.onclose = () => reconnect('disconnected');
@@ -341,18 +337,14 @@ export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVA
       }
       const snapshot = message?.data;
       if (message?.status !== 'success' || !Array.isArray(snapshot?.online) || !isObject(snapshot.data)) return;
-      clearTimeout(timer);
+      clearTimeout(deadlineTimer);
       inFlight = false;
       forceOneShot = false;
       hasInitialSnapshot = true;
       lastSnapshotAt = Date.now();
       retryMs = 1_000;
-      if (currentIntervalMs === 0) {
-        publishStatus('paused');
-      } else {
-        publishStatus('live');
-        if (!isHidden()) schedulePoll(currentIntervalMs);
-      }
+      publishStatus(currentIntervalMs === 0 ? 'paused' : 'live');
+      schedulePoll(currentIntervalMs);
       if (!stopped) onSnapshot(snapshot);
     };
     publishStatus('connecting');
@@ -362,14 +354,10 @@ export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVA
     if (stopped) return;
     forceOneShot = true;
     if (socket?.readyState === WebSocket.OPEN) {
-      if (!inFlight) {
-        clearTimeout(timer);
-        request();
-      }
+      if (!inFlight) request();
       return;
     }
     if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
-      clearTimeout(timer);
       retryMs = 1_000;
       connect();
     }
@@ -381,15 +369,15 @@ export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVA
     currentIntervalMs = normalized;
     if (stopped) return;
     if (currentIntervalMs === 0) {
-      if (!inFlight && socket?.readyState === WebSocket.OPEN) clearTimeout(timer);
-      if (hasInitialSnapshot && (status === 'live' || status === 'connecting')) {
+      if (hasInitialSnapshot && !forceOneShot) {
+        clearTimeout(nextRequestTimer);
         publishStatus('paused');
       }
       return;
     }
     if (isHidden()) return;
     if (socket?.readyState === WebSocket.OPEN) {
-      publishStatus('live');
+      if (status === 'paused') publishStatus('live');
       if (!inFlight) {
         const elapsed = lastSnapshotAt ? Date.now() - lastSnapshotAt : currentIntervalMs;
         const delay = Math.max(0, currentIntervalMs - elapsed);
@@ -399,7 +387,6 @@ export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVA
       return;
     }
     if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
-      clearTimeout(timer);
       retryMs = 1_000;
       connect();
     }
@@ -408,10 +395,10 @@ export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVA
   function handleVisibilityChange() {
     if (stopped || !pauseWhenHidden) return;
     if (document.hidden) {
-      if (!inFlight) clearTimeout(timer);
+      clearTimeout(nextRequestTimer);
       return;
     }
-    if (currentIntervalMs > 0 || !hasInitialSnapshot) {
+    if (currentIntervalMs > 0 || !hasInitialSnapshot || forceOneShot) {
       refreshNow();
     }
   }
@@ -424,7 +411,8 @@ export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVA
   return {
     stop() {
       stopped = true;
-      clearTimeout(timer);
+      clearTimeout(nextRequestTimer);
+      clearTimeout(deadlineTimer);
       if (pauseWhenHidden && typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
