@@ -39,6 +39,7 @@ function cacheLoadingEffect(effect) {
 
 const defaultSiteSettings = { hero_title: 'Komari Pane', featured_nodes: [], site_notice: '', loading_effect: readCachedLoadingEffect() };
 const defaultPreferences = {
+  view: "card",
   card_density: "comfortable",
   show_summary_bar: true,
   show_event_feed: true,
@@ -54,10 +55,65 @@ const defaultPreferences = {
   reduce_transparency: false,
 };
 
+const displayChoices = { view: ["card", "table"], card_density: ["comfortable", "compact"] };
+
 function pickDisplayPreferences(settings) {
-  return Object.fromEntries(Object.entries(defaultPreferences)
-    .filter(([key, defaultValue]) => Object.hasOwn(settings ?? {}, key) && typeof settings[key] === typeof defaultValue)
-    .map(([key]) => [key, settings[key]]));
+  return Object.fromEntries(Object.keys(defaultPreferences)
+    .filter(key => Object.hasOwn(settings ?? {}, key) &&
+      (displayChoices[key]?.includes(settings[key]) ?? typeof settings[key] === "boolean"))
+    .map(key => [key, settings[key]]));
+}
+
+function readDisplayOverrides({ displayOverrides, settings }) {
+  if (displayOverrides !== undefined) return pickDisplayPreferences(displayOverrides);
+  const legacy = pickDisplayPreferences(settings);
+  // The old full snapshot mixed inherited defaults with edits. Keep deviations;
+  // default-valued entries have no record of whether the visitor chose them.
+  const keys = Object.keys(defaultPreferences).filter(key => key !== "view");
+  if (keys.every(key => Object.hasOwn(legacy, key))) {
+    for (const key of keys) {
+      if (legacy[key] === defaultPreferences[key]) delete legacy[key];
+    }
+  }
+  return legacy;
+}
+
+let displayOverrides = readDisplayOverrides(preferences);
+let siteDisplayDefaults = {};
+
+function readSiteDisplayDefaults(settings) {
+  return pickDisplayPreferences({
+    view: { cards: "card", table: "table" }[settings.default_view],
+    card_density: { standard: "comfortable", compact: "compact" }[settings.default_density],
+    show_world_map: settings.default_show_map,
+    show_summary_bar: settings.default_show_network,
+    show_event_feed: settings.default_show_events,
+    show_solar_terminator: settings.default_show_terminator,
+  });
+}
+
+function applyDisplayPreferences() {
+  Object.assign(state.settings, defaultPreferences, siteDisplayDefaults, displayOverrides);
+}
+
+function setDisplayPreferences(changes) {
+  Object.assign(displayOverrides, changes);
+  applyDisplayPreferences();
+  storePreferences();
+  renderAll();
+}
+
+function readFeaturedPingTaskOrder(value) {
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return new Map(); }
+  }
+  const order = new Map();
+  if (Array.isArray(value)) {
+    for (const id of value) {
+      if (Number.isSafeInteger(id) && id > 0 && !order.has(id)) order.set(id, order.size);
+    }
+  }
+  return order;
 }
 
 // ---- 208x96 High-Res World Map Silhouette sampled directly from user's 1024x473 PNG ----
@@ -125,7 +181,6 @@ const state = {
   appearance: preferences.appearance === "system" || preferences.appearance === "light" ? preferences.appearance : "dark",
   theme: "dark",      // resolved: "dark" | "light"
   lang: typeof preferences.lang === "string" && /^en(?:[-_]|$)/i.test(preferences.lang) ? "en" : "zh-CN",
-  view: "card",
   group: "ALL",
   search: "",
   onlyOnline: false,
@@ -144,7 +199,7 @@ const state = {
   detailPingExpanded: false,
   loggedIn: false,
   pinnedSearch: "",
-  settings: { ...defaultSiteSettings, ...defaultPreferences, ...pickDisplayPreferences(preferences.settings) },
+  settings: { ...defaultSiteSettings, ...defaultPreferences, ...displayOverrides },
   nodes: [],
   connection: 'connecting',
   loading: true,
@@ -260,6 +315,26 @@ const FLAG_SVGS = {
   TW: `<svg viewBox="0 0 24 18"><rect width="24" height="18" fill="#fe2b1e"/><rect width="12" height="9" fill="#002299"/><circle cx="6" cy="4.5" r="2.2" fill="#f7f8fa"/></svg>`,
   FR: `<svg viewBox="0 0 24 18"><rect width="8" height="18" fill="#1d3c8e"/><rect x="8" width="8" height="18" fill="#f7f8fa"/><rect x="16" width="8" height="18" fill="#d92b36"/></svg>`,
   CA: `<svg viewBox="0 0 24 18"><rect width="6" height="18" fill="#d8262e"/><rect x="6" width="12" height="18" fill="#f7f8fa"/><rect x="18" width="6" height="18" fill="#d8262e"/><path d="M12,4.2 L13.1,7 L15.4,6.4 L14.4,8.7 L16,9.7 L13.5,10.5 L13.8,12 L12.4,11.6 L12.4,14 L11.6,14 L11.6,11.6 L10.2,12 L10.5,10.5 L8,9.7 L9.6,8.7 L8.6,6.4 L10.9,7 Z" fill="#d8262e"/></svg>`,
+  RU: `<svg viewBox="0 0 24 18"><path fill="#f7f8fa" d="M0 0h24v6H0z"/><path fill="#2455a6" d="M0 6h24v6H0z"/><path fill="#ce2939" d="M0 12h24v6H0z"/></svg>`,
+  FI: `<svg viewBox="0 0 24 18"><path fill="#f7f8fa" d="M0 0h24v18H0z"/><path fill="#174480" d="M7 0h4v18H7zM0 7h24v4H0z"/></svg>`,
+  CH: `<svg viewBox="0 0 24 18"><path fill="#d62828" d="M0 0h24v18H0z"/><path fill="#f7f8fa" d="M10.4 3.8h3.2v3.6h3.6v3.2h-3.6v3.6h-3.2v-3.6H6.8V7.4h3.6z"/></svg>`,
+  PL: `<svg viewBox="0 0 24 18"><path fill="#f7f8fa" d="M0 0h24v9H0z"/><path fill="#dc2440" d="M0 9h24v9H0z"/></svg>`,
+  SE: `<svg viewBox="0 0 24 18"><path fill="#17689b" d="M0 0h24v18H0z"/><path fill="#f5ca31" d="M7 0h3.5v18H7zM0 7.25h24v3.5H0z"/></svg>`,
+  NO: `<svg viewBox="0 0 24 18"><path fill="#bd2938" d="M0 0h24v18H0z"/><path fill="#f7f8fa" d="M6 0h6v18H6zM0 6h24v6H0z"/><path fill="#17365f" d="M7.5 0h3v18h-3zM0 7.5h24v3H0z"/></svg>`,
+  IT: `<svg viewBox="0 0 24 18"><path fill="#168852" d="M0 0h8v18H0z"/><path fill="#f7f8fa" d="M8 0h8v18H8z"/><path fill="#ce2b37" d="M16 0h8v18h-8z"/></svg>`,
+  ES: `<svg viewBox="0 0 24 18"><path fill="#bf2335" d="M0 0h24v18H0z"/><path fill="#f5bd2e" d="M0 4.5h24v9H0z"/><path fill="#a62539" d="M5.1 7.3h4.6v3.3c0 1.1-1.1 1.7-2.3 2-1.2-.3-2.3-.9-2.3-2zM5.8 6.8l.2-1 .8.5.6-.7.6.7.8-.5.2 1z"/><path fill="#f7f8fa" d="M7.4 7.7h1.8v1.6H7.4zm-1.8 1.6h1.8v1.8H5.6z"/><path stroke="#a62539" stroke-width=".65" d="M4.3 8v3.2m6.2-3.2v3.2"/></svg>`,
+  IE: `<svg viewBox="0 0 24 18"><path fill="#17966b" d="M0 0h8v18H0z"/><path fill="#f7f8fa" d="M8 0h8v18H8z"/><path fill="#ef8949" d="M16 0h8v18h-8z"/></svg>`,
+  LU: `<svg viewBox="0 0 24 18"><path fill="#e63848" d="M0 0h24v6H0z"/><path fill="#f7f8fa" d="M0 6h24v6H0z"/><path fill="#36a9dc" d="M0 12h24v6H0z"/></svg>`,
+  AT: `<svg viewBox="0 0 24 18"><path fill="#df263c" d="M0 0h24v18H0z"/><path fill="#f7f8fa" d="M0 6h24v6H0z"/></svg>`,
+  IN: `<svg viewBox="0 0 24 18"><path fill="#ef963c" d="M0 0h24v6H0z"/><path fill="#f7f8fa" d="M0 6h24v6H0z"/><path fill="#178443" d="M0 12h24v6H0z"/><g fill="none" stroke="#202f78"><circle cx="12" cy="9" r="2.1" stroke-width=".45"/><path d="M10 9h4m-2-2v4m-1.4-3.4 2.8 2.8m0-2.8-2.8 2.8" stroke-width=".3"/></g></svg>`,
+  VN: `<svg viewBox="0 0 24 18"><path fill="#da2635" d="M0 0h24v18H0z"/><path fill="#ffda42" d="m12 3.5 1.25 3.85h4.05l-3.28 2.38 1.25 3.85L12 11.2l-3.27 2.38 1.25-3.85L6.7 7.35h4.05z"/></svg>`,
+  MY: `<svg viewBox="0 0 24 18"><path fill="#f7f8fa" d="M0 0h24v18H0z"/><path stroke="#cc2938" stroke-width="1.286" d="M0 .643h24M0 3.214h24M0 5.786h24M0 8.357h24M0 10.929h24M0 13.5h24M0 16.071h24"/><path fill="#172b68" d="M0 0h13v10.286H0z"/><path fill="#ffcf36" d="M7.5 2.3a3.3 3.3 0 1 0 0 5.7 3 3 0 0 1 0-5.7zM9 2.55l.4 1.55 1.34-1-.52 1.58 1.62-.19-1.25 1.04 1.54.62-1.61.34.91 1.37L10 7.18l.12 1.58L9 7.56l-1.12 1.2L8 7.18l-1.43.68.91-1.37-1.61-.34 1.54-.62-1.25-1.04 1.62.19-.52-1.58 1.34 1z" transform="translate(.15 -.35)"/></svg>`,
+  TH: `<svg viewBox="0 0 24 18"><path fill="#bd2b3c" d="M0 0h24v18H0z"/><path fill="#f7f8fa" d="M0 3h24v12H0z"/><path fill="#29264e" d="M0 6h24v6H0z"/></svg>`,
+  ID: `<svg viewBox="0 0 24 18"><path fill="#dc2935" d="M0 0h24v9H0z"/><path fill="#f7f8fa" d="M0 9h24v9H0z"/></svg>`,
+  BR: `<svg viewBox="0 0 24 18"><path fill="#19874e" d="M0 0h24v18H0z"/><path fill="#f8ce37" d="M12 2.6 22 9l-10 6.4L2 9z"/><circle cx="12" cy="9" r="4" fill="#223a82"/><path fill="#f7f8fa" d="M8.2 7.9c2.7-.4 5.5.6 7.6 2.3l-.42 1c-2.03-1.72-4.6-2.6-7.34-2.24zM10 10h.6v.6H10zm2.1.9h.55v.55h-.55z"/></svg>`,
+  TR: `<svg viewBox="0 0 24 18"><path fill="#df2735" d="M0 0h24v18H0z"/><circle cx="9.3" cy="9" r="4.65" fill="#f7f8fa"/><circle cx="10.6" cy="9" r="3.72" fill="#df2735"/><path fill="#f7f8fa" d="m17.35 6.55-.16 1.8 1.66.71-1.77.4-.17 1.8-.93-1.55-1.76.4 1.2-1.36-.93-1.56 1.67.71z"/></svg>`,
+  AE: `<svg viewBox="0 0 24 18"><path fill="#16804d" d="M0 0h24v6H0z"/><path fill="#f7f8fa" d="M0 6h24v6H0z"/><path fill="#17191e" d="M0 12h24v6H0z"/><path fill="#d72d39" d="M0 0h6.5v18H0z"/></svg>`,
+  MO: `<svg viewBox="0 0 24 18"><path fill="#137c69" d="M0 0h24v18H0z"/><path fill="#f4d343" d="m12 2.5.3 1h1.05l-.85.6.32 1-.82-.62-.82.62.32-1-.85-.6h1.05z"/><g fill="#f4d343"><circle cx="7.3" cy="6.4" r=".62"/><circle cx="9.3" cy="4.8" r=".62"/><circle cx="14.7" cy="4.8" r=".62"/><circle cx="16.7" cy="6.4" r=".62"/></g><path fill="#f7f8fa" d="M12 6c1.25 1.3 1.55 2.7.7 4.15 1-1.5 2.4-2.25 4.2-2.25-.4 2.35-2.4 3.8-4.9 4.1-2.5-.3-4.5-1.75-4.9-4.1 1.8 0 3.2.75 4.2 2.25C10.45 8.7 10.75 7.3 12 6zM7.2 12.5h9.6l-.7.7H7.9zm1.4 1.3h6.8l-1.2.7H9.8zM10.6 15h2.8l-1.4.55z"/></svg>`,
 };
 
 function renderFlagBadge(region, size = "md") {
@@ -1290,8 +1365,7 @@ function initWorldMapInteractions() {
       state.hoveredClusterKey = null;
       tooltip.classList.add("hidden");
       drawWorldMapCanvas();
-      state.selectedNodeId = hit.nodes[0].uuid;
-      renderDetailModal();
+      openDetailRoute(hit.nodes[0].uuid);
     } else {
       state.pinnedClusterKey = state.pinnedClusterKey === hit.key ? null : hit.key;
       drawWorldMapCanvas();
@@ -1370,8 +1444,7 @@ function positionMapTooltip(cluster, interactive) {
           state.hoveredClusterKey = null;
           tooltip.classList.add("hidden");
           drawWorldMapCanvas();
-          state.selectedNodeId = rowBtn.getAttribute("data-pick-node");
-          renderDetailModal();
+          openDetailRoute(rowBtn.getAttribute("data-pick-node"));
         });
       });
     }
@@ -1697,8 +1770,7 @@ function renderEventFeed() {
     listEl.innerHTML = nextListHtml;
     listEl.querySelectorAll("[data-event-node]").forEach((row) => {
       row.addEventListener("click", () => {
-        state.selectedNodeId = row.getAttribute("data-event-node");
-        renderDetailModal();
+        openDetailRoute(row.getAttribute("data-event-node"));
       });
     });
   }
@@ -2244,12 +2316,12 @@ function renderViewOptionsMenu() {
   const menu = document.getElementById("view-options-menu");
   if (!trigger || !menu) return;
 
-  const isCard = state.view === "card";
+  const isCard = state.settings.view === "card";
   const en = state.lang === "en";
   trigger.setAttribute("aria-expanded", String(state.viewOptionsOpen));
   menu.setAttribute("data-open", String(state.viewOptionsOpen));
 
-  const sig = `${state.view}|${state.lang}|${state.loggedIn}`;
+  const sig = `${state.settings.view}|${state.lang}|${state.loggedIn}`;
   if (lastViewOptionsSig !== sig) {
     lastViewOptionsSig = sig;
     const rawFields = isCard
@@ -2323,9 +2395,7 @@ function renderViewOptionsMenu() {
     menu.querySelectorAll("[data-vo-density]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        state.settings.card_density = btn.getAttribute("data-vo-density");
-        storePreferences();
-        renderAll();
+        setDisplayPreferences({ card_density: btn.getAttribute("data-vo-density") });
       });
     });
 
@@ -2334,14 +2404,13 @@ function renderViewOptionsMenu() {
         e.stopPropagation();
         const k = btn.getAttribute("data-vo-sw");
         const next = !state.settings[k];
-        state.settings[k] = next;
+        const changes = { [k]: next };
         // Enabling either item also enables its companion when available.
         if (next) {
-          if (k === "show_tags") state.settings.show_load_temp = true;
-          else if (k === "show_load_temp" && !menu.querySelector('[data-vo-sw="show_tags"]').disabled) state.settings.show_tags = true;
+          if (k === "show_tags") changes.show_load_temp = true;
+          else if (k === "show_load_temp" && !menu.querySelector('[data-vo-sw="show_tags"]').disabled) changes.show_tags = true;
         }
-        storePreferences();
-        renderAll();
+        setDisplayPreferences(changes);
       });
     });
   }
@@ -2587,6 +2656,7 @@ function renderHeader() {
     managedBtn.setAttribute("title", titleTxt);
     managedBtn.setAttribute("aria-label", titleTxt);
   }
+  document.getElementById("btn-reset-display").textContent = bilingual("恢复站点默认", "Restore site defaults");
 
   const authBtn = document.getElementById("btn-auth");
   const adminLink = document.getElementById("btn-admin");
@@ -2632,10 +2702,10 @@ function renderHeader() {
   // Solid Glass View Switcher Tabs (Card / Table) in Server List Toolbar
   const cardBtn = document.getElementById("btn-view-card");
   const tableBtn = document.getElementById("btn-view-table");
-  cardBtn.setAttribute("data-active", String(state.view === "card"));
-  cardBtn.setAttribute("aria-selected", String(state.view === "card"));
-  tableBtn.setAttribute("data-active", String(state.view === "table"));
-  tableBtn.setAttribute("aria-selected", String(state.view === "table"));
+  cardBtn.setAttribute("data-active", String(state.settings.view === "card"));
+  cardBtn.setAttribute("aria-selected", String(state.settings.view === "card"));
+  tableBtn.setAttribute("data-active", String(state.settings.view === "table"));
+  tableBtn.setAttribute("aria-selected", String(state.settings.view === "table"));
 
   // Solid Glass Online Toggle
   const onlyOnlineBtn = document.getElementById("btn-online-only");
@@ -2775,20 +2845,14 @@ function renderHeader() {
     swContainer.querySelectorAll("[data-sw]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const k = btn.getAttribute("data-sw");
-        state.settings[k] = !state.settings[k];
-        storePreferences();
-        renderAll();
+        setDisplayPreferences({ [k]: !state.settings[k] });
       });
     });
 
     swContainer.querySelectorAll("[data-overlap]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.mapOverlapMode = btn.getAttribute("data-overlap");
+        setMapOverlapMode(btn.getAttribute("data-overlap"));
         storePreferences();
-        state.pinnedClusterKey = null;
-        state.hoveredClusterKey = null;
-        const mapTip = document.getElementById("map-tooltip");
-        if (mapTip) mapTip.classList.add("hidden");
         renderAll();
       });
     });
@@ -3119,7 +3183,7 @@ const nodeMarkup = document.createElement('div');
 function renderNodes() {
   const list = getFilteredNodes();
   nodeMarkup.innerHTML = list.length
-    ? (state.view === 'card' ? renderCardGrid(list) : renderTableView(list))
+    ? (state.settings.view === 'card' ? renderCardGrid(list) : renderTableView(list))
     : `<p class="py-14 text-center text-xs" style="color: var(--muted-foreground);" role="status">${emptyNodesMessage()}</p>`;
   morphdom(nodesContainer, nodeMarkup, {
     childrenOnly: true,
@@ -3135,10 +3199,7 @@ function activateNode(event) {
     return;
   }
   const node = event.target.closest('[data-node]');
-  if (node) {
-    state.selectedNodeId = node.dataset.node;
-    renderDetailModal();
-  }
+  if (node) openDetailRoute(node.dataset.node);
 }
 
 nodesContainer.addEventListener('click', activateNode);
@@ -3148,6 +3209,91 @@ nodesContainer.addEventListener('keydown', event => {
     activateNode(event);
   }
 });
+
+const detailRoutePattern = /^\/instance\/([^/]+)\/?$/;
+const detailRouteStatus = document.getElementById("detail-route-status");
+let detailNodesReady = false;
+
+function detailPath(nodeId) {
+  return `${nodeId === null ? "/" : `/instance/${encodeURIComponent(nodeId)}`}${location.search}${location.hash}`;
+}
+
+function copyDetailUrl(nodeId, dialog) {
+  const url = detailRoutePattern.test(location.pathname) ? location.href : new URL(detailPath(nodeId), location.origin).href;
+  if (navigator.clipboard) return navigator.clipboard.writeText(url);
+
+  // Plain HTTP deployments lack Async Clipboard. Keep selection inside the
+  // modal's active focus scope and use the browser's user-initiated copy action.
+  const previousFocus = document.activeElement;
+  const field = document.createElement("textarea");
+  field.value = url;
+  field.readOnly = true;
+  field.tabIndex = -1;
+  field.className = "sr-only";
+  dialog.append(field);
+  try {
+    field.select();
+    if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
+  } finally {
+    field.remove();
+    previousFocus?.focus({ preventScroll: true });
+  }
+}
+
+function selectDetailNode(nodeId) {
+  if (state.selectedNodeId === nodeId) return;
+  state.selectedNodeId = nodeId;
+  state.detailPingFocus = -1;
+  state.detailPingExpanded = false;
+  renderDetailModal();
+}
+
+function openDetailRoute(nodeId) {
+  detailRouteStatus.textContent = "";
+  if (location.pathname === "/") {
+    history.pushState({ ...history.state, paneDetail: true }, "", detailPath(nodeId));
+  } else if (detailRoutePattern.test(location.pathname) && state.selectedNodeId !== nodeId) {
+    history.replaceState(history.state, "", detailPath(nodeId));
+  }
+  selectDetailNode(nodeId);
+}
+
+function dismissDetailModal() {
+  if (state.selectedNodeId === null) return;
+  closeDetailModal();
+  if (!detailRoutePattern.test(location.pathname)) return;
+  if (history.state?.paneDetail) history.back();
+  else history.replaceState(history.state, "", detailPath(null));
+}
+
+function syncDetailRoute({ initial = false } = {}) {
+  const match = detailRoutePattern.exec(location.pathname);
+  detailRouteStatus.textContent = "";
+  if (!match) {
+    if (state.selectedNodeId !== null) closeDetailModal();
+    return;
+  }
+  if (!detailNodesReady || state.privateSite) return;
+
+  let nodeId;
+  try { nodeId = decodeURIComponent(match[1]); } catch { /* Invalid path encoding. */ }
+  const node = state.nodes.find(({ uuid }) => uuid === nodeId);
+  if (!node) {
+    if (state.selectedNodeId !== null) closeDetailModal();
+    history.replaceState({ ...history.state, paneDetail: false }, "", detailPath(null));
+    detailRouteStatus.textContent = bilingual("找不到该节点。", "Node not found.");
+    return;
+  }
+  if (initial && !history.state?.paneDetail) {
+    // A direct link also has an in-app Back destination. A reload keeps its existing entry.
+    const url = location.href;
+    history.replaceState(history.state, "", detailPath(null));
+    history.pushState({ ...history.state, paneDetail: true }, "", url);
+  }
+  selectDetailNode(nodeId);
+}
+
+window.addEventListener("popstate", () => syncDetailRoute());
 
 const DETAIL_PLOT_BASE_HEIGHT = 212;
 const DETAIL_PING_COLLAPSED_COUNT = 2;
@@ -3267,6 +3413,7 @@ function closeDetailModal() {
 
 let detailHistory;
 const pingPalette = ['ct', 'cu', 'cm'];
+let featuredPingTaskOrder = new Map();
 
 function pingSeries(series) {
   return series.map((item, index) => {
@@ -3354,7 +3501,7 @@ function ensureDetailHistory(node) {
       load: undefined,
       ping: undefined,
       hasPing,
-      previewMode: detailHistory?.previewMode ?? 'static',
+      previewMode: detailHistory?.previewMode ?? 'transition',
       controller: new AbortController(),
     };
     detailHistory = request;
@@ -3379,7 +3526,7 @@ function ensureDetailHistory(node) {
   const request = { uuid: node.uuid, hours, hasPing, controller: new AbortController() };
   detailHistory = request;
   for (const tab of ['load', 'ping']) {
-    loadNodeHistory(node.uuid, hours, tab, request.controller.signal).then(
+    loadNodeHistory(node.uuid, hours, tab, request.controller.signal, featuredPingTaskOrder).then(
       result => {
         request[tab] = result;
         if (tab === 'ping' && result.series.length) request.hasPing = true;
@@ -4520,9 +4667,16 @@ function renderDetailModal() {
         <div class="mt-1 truncate text-xs" style="color: var(--muted-foreground);">${escapeHtml(subtitleParts.join(" · "))}</div>
         ${node.public_remark ? `<div class="mt-0.5 truncate text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.public_remark)}</div>` : ""}
       </div>
-      <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" aria-label="关闭" autofocus class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">
-        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
+      <div class="flex shrink-0 items-center gap-1">
+        <button id="btn-copy-detail" type="button" data-slot="button" data-variant="ghost" class="inline-flex h-7 min-w-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+          <svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l2-2"/></svg>
+          <span>${bilingual("复制链接", "Copy link")}</span>
+        </button>
+        <span id="detail-copy-status" role="status" class="sr-only"></span>
+        <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" aria-label="${bilingual("关闭", "Close")}" autofocus class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">
+          <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
     </div>
 
     <div class="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -5307,8 +5461,26 @@ function renderDetailModal() {
 
   renderDetailChartStatus();
 
-  document.getElementById("btn-close-detail").addEventListener("click", () => {
-    closeDetailModal();
+  document.getElementById("btn-close-detail").addEventListener("click", dismissDetailModal);
+  const copyButton = document.getElementById("btn-copy-detail");
+  const copyLabel = copyButton.querySelector("span");
+  const copyStatus = document.getElementById("detail-copy-status");
+  const copyLabelDefault = copyLabel.textContent;
+  let copyFeedbackTimer;
+  copyButton.addEventListener("click", async () => {
+    let message;
+    try {
+      await copyDetailUrl(node.uuid, dialog);
+      message = bilingual("已复制", "Copied");
+    } catch {
+      message = bilingual("复制失败", "Copy failed");
+    }
+    clearTimeout(copyFeedbackTimer);
+    copyLabel.textContent = copyStatus.textContent = message;
+    copyFeedbackTimer = setTimeout(() => {
+      copyLabel.textContent = copyLabelDefault;
+      copyStatus.textContent = "";
+    }, 2000);
   });
   const detailPinBtn = document.getElementById("btn-detail-pin");
   if (detailPinBtn) {
@@ -5432,8 +5604,13 @@ if (mediaDark && mediaDark.addEventListener) {
   });
 }
 
-document.getElementById("btn-view-card").addEventListener("click", () => { state.view = "card"; renderAll(); });
-document.getElementById("btn-view-table").addEventListener("click", () => { state.view = "table"; renderAll(); });
+document.getElementById("btn-view-card").addEventListener("click", () => setDisplayPreferences({ view: "card" }));
+document.getElementById("btn-view-table").addEventListener("click", () => setDisplayPreferences({ view: "table" }));
+document.getElementById("btn-reset-display").addEventListener("click", () => {
+  displayOverrides = {};
+  setMapOverlapMode("cluster");
+  setDisplayPreferences({});
+});
 document.getElementById("btn-lang").addEventListener("click", () => {
   state.lang = state.lang === "zh-CN" ? "en" : "zh-CN";
   storePreferences({ syncKomari: true });
@@ -5500,13 +5677,12 @@ const detailCardEl = document.getElementById("detail-dialog");
 detailModalEl.addEventListener("cancel", (e) => {
   if (e.cancelable) {
     e.preventDefault();
-    closeDetailModal();
+    dismissDetailModal();
   }
 });
 detailModalEl.addEventListener("close", () => {
-  state.selectedNodeId = null;
-  detailHistory?.controller.abort();
-  detailHistory = undefined;
+  if (detailModalEl.open) return;
+  dismissDetailModal();
   detailModalEl.setAttribute("data-open", "false");
   detailModalEl.returnValue = "";
 });
@@ -5520,7 +5696,7 @@ detailModalEl.addEventListener("pointerdown", (e) => {
 });
 detailModalEl.addEventListener("pointerup", (e) => {
   if (detailPressedOutside && isOutsideEl(e, detailCardEl)) {
-    closeDetailModal();
+    dismissDetailModal();
   }
   detailPressedOutside = false;
 });
@@ -6227,16 +6403,21 @@ function emptyNodesMessage() {
   return t('empty');
 }
 
+function setMapOverlapMode(mode) {
+  state.mapOverlapMode = mode;
+  state.pinnedClusterKey = null;
+  state.hoveredClusterKey = null;
+  document.getElementById("map-tooltip").classList.add("hidden");
+}
+
 function storePreferences({ syncKomari = false } = {}) {
-  const { appearance, lang, mapOverlapMode, settings } = state;
-  const local = pickDisplayPreferences(settings);
-  preferences.settings = local;
+  const { appearance, lang, mapOverlapMode } = state;
   try {
     if (syncKomari) {
       localStorage.setItem("appearance", appearance);
       localStorage.setItem("language", lang);
     }
-    localStorage.setItem(preferencesKey, JSON.stringify({ appearance, lang, mapOverlapMode, settings: local }));
+    localStorage.setItem(preferencesKey, JSON.stringify({ appearance, lang, mapOverlapMode, displayOverrides }));
   } catch {}
 }
 
@@ -6289,6 +6470,7 @@ async function refreshDashboard() {
   state.connection = 'connecting';
   state.nodes = [];
   receivedSnapshot = false;
+  detailNodesReady = false;
   eventFeed.items = [];
   eventFeed.highCpuSet.clear();
   netTelemetry.frames.length = 0;
@@ -6313,13 +6495,15 @@ async function refreshDashboard() {
   state.loggedIn = loggedIn;
   state.privateSite = Boolean(publicSettings.private_site && !loggedIn);
   state.settings = {
-    ...defaultPreferences,
-    ...pickDisplayPreferences(preferences.settings),
+    ...defaultSiteSettings,
     hero_title: typeof settings.hero_title === 'string' ? settings.hero_title : defaultSiteSettings.hero_title,
     featured_nodes: readFeaturedNodes(settings.featured_nodes),
     site_notice: typeof settings.site_notice === 'string' ? settings.site_notice : defaultSiteSettings.site_notice,
     loading_effect: normalizeEffect(settings.loading_effect ?? 'drive'),
   };
+  siteDisplayDefaults = readSiteDisplayDefaults(settings);
+  applyDisplayPreferences();
+  featuredPingTaskOrder = readFeaturedPingTaskOrder(settings.featured_ping_tasks);
   cacheLoadingEffect(state.settings.loading_effect);
   globalLoader.setEffect(state.settings.loading_effect, { forceReset: false });
   heroTitleInput.value = state.settings.hero_title;
@@ -6329,9 +6513,12 @@ async function refreshDashboard() {
     globalLoader.hide();
   } else {
     state.loadingStage = 'telemetry';
+    state.nodes = normalizeNodes(nodes, null, { loggedIn });
+    detailNodesReady = true;
   }
   renderAll();
   if (state.privateSite) return;
+  syncDetailRoute({ initial: true });
 
   stopTelemetry = watchTelemetry(snapshot => {
     const previous = state.nodes;
@@ -6351,7 +6538,7 @@ async function refreshDashboard() {
     }
     netTelemetry.frames.push(frame);
     if (netTelemetry.frames.length > 160) netTelemetry.frames.shift();
-    updateEvents(previous, at);
+    updateEvents(isFirstSnapshot ? [] : previous, at);
     renderSummary();
     renderGroups();
     renderNodes();
@@ -6361,6 +6548,7 @@ async function refreshDashboard() {
       receivedSnapshot = true;
       renderViewOptionsMenu();
       if (loggedIn && state.drawerOpen) renderPinnedNodesDrawer();
+      if (state.selectedNodeId) renderDetailModal();
       finishHomepageReveal();
     }
   }, status => {
@@ -6383,7 +6571,67 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) upda
 if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('loader')) {
   renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
   renderAll();
+  const ensurePreviewNode = () => {
+    if (!state.nodes.length) {
+      state.nodes = [{
+        uuid: 'preview-node-1',
+        name: 'Tokyo Edge · Preview',
+        region: 'JP',
+        flag: '🇯🇵',
+        group: 'Asia',
+        city: '东京',
+        lng: 139.69,
+        lat: 35.69,
+        os: 'Debian 12',
+        kernel: '6.1.0-amd64',
+        virt: 'KVM',
+        arch: 'x86_64',
+        cpu_name: 'AMD EPYC 7763',
+        cores: 4,
+        physicalCores: 4,
+        gpuName: '',
+        public_remark: '',
+        online: true,
+        hasTelemetry: true,
+        updatedAt: new Date().toISOString(),
+        weight: 1,
+        tags: ['Preview', 'Solid Glass'],
+        price: '',
+        billingAmount: '',
+        billingCycleDays: 0,
+        autoRenewal: false,
+        expiredDate: '',
+        expireDays: null,
+        uptimeSec: 1_240_000,
+        cpu: 24.6,
+        ramUsed: 3.8,
+        ramTotal: 8,
+        diskUsed: 18.4,
+        diskTotal: 80,
+        swapUsed: 0,
+        swapTotal: 0,
+        swapUsedGB: 0,
+        swapTotalGB: 0,
+        netIn: 18.4,
+        netOut: 42.7,
+        trafficUsedTB: 0.42,
+        trafficLimitTB: 2,
+        totalUpGB: 431,
+        totalDownGB: 367,
+        load: 0.42,
+        load5: 0.38,
+        load15: 0.35,
+        temp: 0,
+        proc: 128,
+        tcp: 64,
+        udp: 12,
+      }];
+    }
+    detailNodesReady = true;
+    return state.nodes[0];
+  };
   import('./loader-preview.js').then(({ mountLoaderPreview }) => {
+    const hasDetailRoute = detailRoutePattern.test(location.pathname);
     mountLoaderPreview({
       globalLoader,
       getState: () => state,
@@ -6416,64 +6664,6 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
         drawWorldMapCanvas();
       },
       onOpenDetailLoadingPreview: () => {
-        const ensurePreviewNode = () => {
-          if (!state.nodes.length) {
-            state.nodes = [{
-              uuid: 'preview-node-1',
-              name: 'Tokyo Edge · Preview',
-              region: 'JP',
-              flag: '🇯🇵',
-              group: 'Asia',
-              city: '东京',
-              lng: 139.69,
-              lat: 35.69,
-              os: 'Debian 12',
-              kernel: '6.1.0-amd64',
-              virt: 'KVM',
-              arch: 'x86_64',
-              cpu_name: 'AMD EPYC 7763',
-              cores: 4,
-              physicalCores: 4,
-              gpuName: '',
-              public_remark: '',
-              online: true,
-              hasTelemetry: true,
-              updatedAt: new Date().toISOString(),
-              weight: 1,
-              tags: ['Preview', 'Solid Glass'],
-              price: '',
-              billingAmount: '',
-              billingCycleDays: 0,
-              autoRenewal: false,
-              expiredDate: '',
-              expireDays: null,
-              uptimeSec: 1_240_000,
-              cpu: 24.6,
-              ramUsed: 3.8,
-              ramTotal: 8,
-              diskUsed: 18.4,
-              diskTotal: 80,
-              swapUsed: 0,
-              swapTotal: 2,
-              swapUsedGB: 0,
-              swapTotalGB: 2,
-              netIn: 18.4,
-              netOut: 42.7,
-              trafficUsedTB: 0.42,
-              trafficLimitTB: 2,
-              totalUpGB: 431,
-              totalDownGB: 367,
-              load: 0.42,
-              load5: 0.38,
-              load15: 0.35,
-              temp: 0,
-              proc: 128,
-              tcp: 64,
-              udp: 12,
-            }];
-          }
-          return state.nodes[0];
-        };
         const previewNode = ensurePreviewNode();
         clearTimeout(previewDetailTransitionTimer);
         const modalEl = document.getElementById("detail-modal");
@@ -6482,7 +6672,6 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
         const prevTab = state.detailTab;
         const prevPingExpanded = state.detailPingExpanded;
         const prevPingFocus = state.detailPingFocus;
-        state.selectedNodeId = previewNode.uuid;
         state.detailPingFocus = -1;
         state.detailPingExpanded = false;
         detailHistory = {
@@ -6498,80 +6687,32 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
           activeDetailModalHandlers.transitionToLoading(prevHistory, prevTab, prevPingExpanded, prevPingFocus);
         } else {
           cancelDetailChartTransition();
-          renderDetailModal();
+          openDetailRoute(previewNode.uuid);
         }
       },
       onOpenDetailTransitionPreview: () => {
-        if (!state.nodes.length) {
-          state.nodes = [{
-            uuid: 'preview-node-1',
-            name: 'Tokyo Edge · Preview',
-            region: 'JP',
-            flag: '🇯🇵',
-            group: 'Asia',
-            city: '东京',
-            lng: 139.69,
-            lat: 35.69,
-            os: 'Debian 12',
-            kernel: '6.1.0-amd64',
-            virt: 'KVM',
-            arch: 'x86_64',
-            cpu_name: 'AMD EPYC 7763',
-            cores: 4,
-            physicalCores: 4,
-            gpuName: '',
-            public_remark: '',
-            online: true,
-            hasTelemetry: true,
-            updatedAt: new Date().toISOString(),
-            weight: 1,
-            tags: ['Preview', 'Solid Glass'],
-            price: '',
-            billingAmount: '',
-            billingCycleDays: 0,
-            autoRenewal: false,
-            expiredDate: '',
-            expireDays: null,
-            uptimeSec: 1_240_000,
-            cpu: 24.6,
-            ramUsed: 3.8,
-            ramTotal: 8,
-            diskUsed: 18.4,
-            diskTotal: 80,
-            swapUsed: 0,
-            swapTotal: 2,
-            swapUsedGB: 0,
-            swapTotalGB: 2,
-            netIn: 18.4,
-            netOut: 42.7,
-            trafficUsedTB: 0.42,
-            trafficLimitTB: 2,
-            totalUpGB: 431,
-            totalDownGB: 367,
-            load: 0.42,
-            load5: 0.38,
-            load15: 0.35,
-            temp: 0,
-            proc: 128,
-            tcp: 64,
-            udp: 12,
-          }];
-        }
-        const previewNode = state.nodes[0];
+        const previewNode = ensurePreviewNode();
         clearTimeout(previewDetailTransitionTimer);
-        state.selectedNodeId = previewNode.uuid;
         state.detailTab = 'load';
         state.detailPingFocus = -1;
         state.detailPingExpanded = false;
         cancelDetailChartTransition();
         detailHistory = { previewMode: 'transition' };
-        renderDetailModal();
+        openDetailRoute(previewNode.uuid);
       },
       getStageLabel: (stage) => {
         state.loadingStage = stage;
         return loaderStageLabel(stage);
       },
     });
+    if (hasDetailRoute) {
+      ensurePreviewNode();
+      state.connection = 'live';
+      state.loading = false;
+      globalLoader.hide({ immediate: true });
+      renderAll();
+      syncDetailRoute({ initial: true });
+    }
   });
 } else {
   void refreshDashboard().catch(() => {});

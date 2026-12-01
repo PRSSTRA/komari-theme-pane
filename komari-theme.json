@@ -33,6 +33,59 @@
         "default": "",
         "help": { "zh-CN": "留空则隐藏公告。支持纯文本和基础 HTML，例如 <a> 链接和 <strong> 加粗。", "en": "Leave blank to hide the announcement. Accepts plain text and basic HTML, such as <a> links and <strong> for bold." }
       },
+      { "type": "title", "name": { "zh-CN": "节点详情", "en": "Node Details" } },
+      {
+        "key": "featured_ping_tasks",
+        "name": { "zh-CN": "重点 Ping 线路", "en": "Featured Ping Routes" },
+        "type": "pingtasks",
+        "default": "[]",
+        "help": { "zh-CN": "节点已绑定的重点线路按选择顺序优先显示，其余线路保持原顺序。", "en": "Selected routes assigned to a node appear first in selection order. Other routes keep their original order." }
+      },
+      { "type": "title", "name": { "zh-CN": "默认界面布局", "en": "Default Layout" } },
+      {
+        "key": "default_view",
+        "name": { "zh-CN": "默认节点视图", "en": "Default Node View" },
+        "type": "select",
+        "options": "cards,table",
+        "default": "cards",
+        "help": { "zh-CN": "访客未选择视图时，使用卡片（cards）或列表（table）。", "en": "Show cards or a table when visitors have not chosen a view." }
+      },
+      {
+        "key": "default_density",
+        "name": { "zh-CN": "默认卡片密度", "en": "Default Card Density" },
+        "type": "select",
+        "options": "standard,compact",
+        "default": "standard",
+        "help": { "zh-CN": "访客未选择密度时，使用标准（standard）或紧凑（compact）卡片。", "en": "Use standard or compact cards when visitors have not chosen a density." }
+      },
+      {
+        "key": "default_show_map",
+        "name": { "zh-CN": "默认显示地图", "en": "Show Map by Default" },
+        "type": "switch",
+        "default": true,
+        "help": { "zh-CN": "默认显示首页的全球节点分布地图。", "en": "Show the global node map on the homepage by default." }
+      },
+      {
+        "key": "default_show_network",
+        "name": { "zh-CN": "默认显示网络与流量", "en": "Show Network and Traffic by Default" },
+        "type": "switch",
+        "default": true,
+        "help": { "zh-CN": "默认显示首页的网络与流量面板。", "en": "Show the homepage network and traffic panel by default." }
+      },
+      {
+        "key": "default_show_events",
+        "name": { "zh-CN": "默认显示实时事件", "en": "Show Live Events by Default" },
+        "type": "switch",
+        "default": true,
+        "help": { "zh-CN": "默认显示首页的实时事件面板。", "en": "Show the homepage live events panel by default." }
+      },
+      {
+        "key": "default_show_terminator",
+        "name": { "zh-CN": "默认显示晨昏线", "en": "Show Solar Terminator by Default" },
+        "type": "switch",
+        "default": true,
+        "help": { "zh-CN": "地图可见时，默认标出昼夜分界。", "en": "Show the day–night boundary by default when the map is visible." }
+      },
       { "type": "title", "name": { "zh-CN": "加载外观", "en": "Loading Appearance" } },
       {
         "key": "loading_effect",
