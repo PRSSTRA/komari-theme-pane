@@ -66,9 +66,15 @@ export async function loadDashboard() {
 
   const loggedIn = me.logged_in;
   // Komari reports private_site:false to guests holding a valid temporary share cookie.
-  const nodes = !loggedIn && publicSettings.private_site === true ? [] : await requestData('/api/nodes');
+  const privateGuest = !loggedIn && publicSettings.private_site === true;
+  const [nodes, pingTasks] = privateGuest
+    ? [[], []]
+    : await Promise.all([
+        requestData('/api/nodes'),
+        requestData('/api/task/ping').catch(() => []),
+      ]);
   if (!Array.isArray(nodes)) throw new Error('/api/nodes: Expected a node array');
-  return { nodes, settings, loggedIn, publicSettings };
+  return { nodes, pingTasks: Array.isArray(pingTasks) ? pingTasks : [], settings, loggedIn, publicSettings };
 }
 
 export async function login({ username, password, twoFactorCode }) {
@@ -103,6 +109,18 @@ export function readFeaturedNodes(value) {
     try { value = JSON.parse(value); } catch { return []; }
   }
   return Array.isArray(value) ? value.filter((uuid) => typeof uuid === 'string') : [];
+}
+
+export function readPingNodeIds(pingTasks) {
+  const ids = new Set();
+  if (!Array.isArray(pingTasks)) return ids;
+  for (const task of pingTasks) {
+    if (!Array.isArray(task?.clients)) continue;
+    for (const uuid of task.clients) {
+      if (typeof uuid === 'string' && uuid) ids.add(uuid);
+    }
+  }
+  return ids;
 }
 
 function countryCode(value) {

@@ -1,7 +1,7 @@
 import escapeHtml from 'escape-html';
 import morphdom from 'morphdom';
 import { bindTooltips, positionMenu } from './floating.js';
-import { loadDashboard, normalizeNodes, watchTelemetry, login, saveThemeSettings, readFeaturedNodes } from './komari.js';
+import { loadDashboard, normalizeNodes, watchTelemetry, login, saveThemeSettings, readFeaturedNodes, readPingNodeIds } from './komari.js';
 import { loadNodeHistory } from './history.js';
 import { continentForRegion } from './country-continents.js';
 import {
@@ -3247,6 +3247,7 @@ function copyDetailUrl(nodeId, dialog) {
 function selectDetailNode(nodeId) {
   if (state.selectedNodeId === nodeId) return;
   state.selectedNodeId = nodeId;
+  state.detailTab = "load";
   state.detailPingFocus = -1;
   state.detailPingExpanded = false;
   renderDetailModal();
@@ -3350,6 +3351,10 @@ function cancelDetailChartTransition() {
   if (statusEl) {
     statusEl.style.opacity = "";
     statusEl.style.transform = "";
+    const pausedWhisper = statusEl.querySelector(":scope > .sg-detail-loading-whisper");
+    if (pausedWhisper?.style.animationPlayState === "paused") {
+      statusEl.replaceChildren();
+    }
   }
   const expandWrap = document.getElementById("detail-ping-expand-wrap");
   if (expandWrap) {
@@ -3418,6 +3423,7 @@ function closeDetailModal() {
 let detailHistory;
 const pingPalette = ['ct', 'cu', 'cm'];
 let featuredPingTaskOrder = new Map();
+let pingNodeIds = new Set();
 
 function pingSeries(series) {
   return series.map((item, index) => {
@@ -3495,7 +3501,8 @@ function notifyDetailHistorySettled(nodeUuid, tab) {
 
 function ensureDetailHistory(node) {
   const { detailHours: hours } = state;
-  const hasPing = detailHistory?.uuid === node.uuid && Boolean(detailHistory.hasPing);
+  const hasPing = (detailHistory?.uuid === node.uuid && Boolean(detailHistory.hasPing))
+    || pingNodeIds.has(node.uuid);
   if (import.meta.env.DEV && node.uuid === 'preview-node-1') {
     if (detailHistory?.uuid === node.uuid && detailHistory.hours === hours) return;
     clearTimeout(previewDetailTransitionTimer);
@@ -3519,6 +3526,7 @@ function ensureDetailHistory(node) {
           if (detailHistory !== request || state.selectedNodeId !== node.uuid) return;
           request.ping = mock.ping;
           request.hasPing = true;
+          pingNodeIds.add(node.uuid);
           notifyDetailHistorySettled(node.uuid, 'ping');
         }, 450);
       }, 650);
@@ -3533,7 +3541,10 @@ function ensureDetailHistory(node) {
     loadNodeHistory(node.uuid, hours, tab, request.controller.signal, featuredPingTaskOrder).then(
       result => {
         request[tab] = result;
-        if (tab === 'ping' && result.series.length) request.hasPing = true;
+        if (tab === 'ping' && result.series.length) {
+          request.hasPing = true;
+          pingNodeIds.add(node.uuid);
+        }
       },
       error => { if (error.name !== 'AbortError') request[tab] = false; },
     ).then(() => {
@@ -3556,14 +3567,24 @@ function buildDetailWhisperHtml(label) {
 }
 
 function setDetailWhisper(el, label) {
-  if (!el.querySelector(".sg-detail-loading-whisper")) {
-    el.innerHTML = buildDetailWhisperHtml(label);
+  const existing = el.querySelector(":scope > .sg-detail-loading-whisper");
+  if (existing) {
+    const labelEl = existing.lastElementChild;
+    if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
+    if (existing.style.animationPlayState) existing.style.animationPlayState = "";
+    return;
   }
+  el.innerHTML = buildDetailWhisperHtml(label);
+}
+
+function getDetailWhisperOpacity(el) {
+  const whisper = el?.querySelector(":scope > .sg-detail-loading-whisper");
+  if (!whisper) return 0;
+  return Number(getComputedStyle(whisper).opacity) * Number(getComputedStyle(el).opacity);
 }
 
 function isDetailWhisperVisible(el) {
-  const whisper = el.querySelector(".sg-detail-loading-whisper");
-  return !!whisper && getComputedStyle(whisper).visibility === "visible" && Number(getComputedStyle(el).opacity) > 0;
+  return getDetailWhisperOpacity(el) > 0.01;
 }
 
 function detailChartLoadingLabel(tab = state.detailTab) {
@@ -5082,7 +5103,7 @@ function renderDetailModal() {
     if (!card || !plotArea || !legendSlotEl) return;
 
     const statusEl = whisperMode ? document.getElementById("detail-history-status") : null;
-    const fadeStatus = whisperMode !== "out" || isDetailWhisperVisible(statusEl);
+    const fadeStatus = whisperMode === "out" && isDetailWhisperVisible(statusEl);
     const startWhisperOpacity =
       detailChartTransition.active && statusEl && statusEl.style.opacity !== ""
         ? Math.max(0, Math.min(1, Number(statusEl.style.opacity)))
@@ -5124,17 +5145,19 @@ function renderDetailModal() {
       expandWrap.style.transform = `translateY(${((1 - fromReveal) * 3).toFixed(2)}px)`;
     }
     if (statusEl) {
-      if (!fadeStatus) {
+      if (whisperMode === "in") {
+        setDetailWhisper(statusEl, detailChartLoadingLabel());
+        statusEl.style.opacity = "";
+        statusEl.style.transform = "";
+      } else if (!fadeStatus) {
         statusEl.textContent = targetStatusText;
         statusEl.style.opacity = "";
         statusEl.style.transform = "";
-      } else if (whisperMode === "out") {
+      } else {
+        const whisper = statusEl.querySelector(":scope > .sg-detail-loading-whisper");
+        if (whisper) whisper.style.animationPlayState = "paused";
         statusEl.style.opacity = startWhisperOpacity.toFixed(3);
         statusEl.style.transform = "translateY(0px)";
-      } else if (whisperMode === "in") {
-        setDetailWhisper(statusEl, detailChartLoadingLabel());
-        statusEl.style.opacity = "0";
-        statusEl.style.transform = "translateY(3px)";
       }
     }
 
@@ -5183,25 +5206,18 @@ function renderDetailModal() {
         expandWrap.style.transform = `translateY(${((1 - curReveal) * 3).toFixed(2)}px)`;
       }
       if (statusEl && fadeStatus) {
-        if (whisperMode === "out") {
-          if (targetStatusText && rawT >= 0.45) {
-            if (!swappedToTargetStatus) {
-              swappedToTargetStatus = true;
-              statusEl.textContent = targetStatusText;
-            }
-            const inT = evalCubicBezier(0.45, 0, 0.55, 1, (rawT - 0.45) / 0.55);
-            statusEl.style.opacity = inT.toFixed(3);
-            statusEl.style.transform = `translateY(${(3 * (1 - inT)).toFixed(2)}px)`;
-          } else {
-            const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / (targetStatusText ? 0.45 : 0.55)));
-            statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
-            statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
+        if (targetStatusText && rawT >= 0.45) {
+          if (!swappedToTargetStatus) {
+            swappedToTargetStatus = true;
+            statusEl.textContent = targetStatusText;
           }
-        } else {
-          const inRaw = Math.max(0, (rawT - 0.28) / 0.72);
-          const inT = evalCubicBezier(0.45, 0, 0.55, 1, inRaw);
+          const inT = evalCubicBezier(0.45, 0, 0.55, 1, (rawT - 0.45) / 0.55);
           statusEl.style.opacity = inT.toFixed(3);
           statusEl.style.transform = `translateY(${(3 * (1 - inT)).toFixed(2)}px)`;
+        } else {
+          const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / (targetStatusText ? 0.45 : 0.55)));
+          statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
+          statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
         }
       }
 
@@ -5380,6 +5396,9 @@ function renderDetailModal() {
     if (detailHistory?.[state.detailTab] !== undefined) {
       onHistorySettled(state.detailTab);
     } else {
+      if (state.detailTab === "load" && !legendSlotEl.firstElementChild) {
+        legendSlotEl.innerHTML = buildDetailLegendHtml();
+      }
       renderDetailChartStatus();
       drawDetailSlatsChartCanvas();
     }
@@ -5387,7 +5406,9 @@ function renderDetailModal() {
 
   const transitionToLoading = (prevHistory, prevTab, prevPingExpanded, prevPingFocus) => {
     syncChartHeader();
-    historyStatusEl.replaceChildren();
+    if (!isDetailWhisperVisible(historyStatusEl)) {
+      historyStatusEl.replaceChildren();
+    }
     if (detailChartTransition.overrideTab !== null) {
       renderDetailChartStatus();
       return;
@@ -5397,10 +5418,12 @@ function renderDetailModal() {
     cancelDetailChartTransition();
     clearHistoryHover();
     const wasChartLoaded = Boolean(prevHistory?.[prevTab]) && (prevTab === "load" || Boolean(prevHistory[prevTab].series.length));
+    const isSamePingTab = state.detailTab === "ping" && prevTab === "ping";
     const keepExpanded = state.detailTab === "ping" && state.detailPingExpanded;
+    const preservePingLegend = isSamePingTab && (wasChartLoaded || frame.fromLegendH > 24);
     const fadePing = wasChartLoaded && prevTab === "ping" && Boolean(legendSlotEl.firstElementChild);
     const nextLegendHtml = buildDetailLegendHtml();
-    const toLegendH = fadePing || keepExpanded ? frame.fromLegendH : measureLegendHeight(nextLegendHtml);
+    const toLegendH = preservePingLegend || keepExpanded ? frame.fromLegendH : measureLegendHeight(nextLegendHtml);
     const toPlotH = keepExpanded ? frame.fromPlotH : DETAIL_PLOT_BASE_HEIGHT;
     if (fadePing) {
       legendSlotEl.inert = true;
@@ -5411,9 +5434,24 @@ function renderDetailModal() {
       renderDetailPingExpandButton();
     }
     if (!wasChartLoaded) {
-      if (keepExpanded) legendSlotEl.style.height = `${toLegendH}px`;
-      historyPlot.style.height = `${toPlotH}px`;
       renderDetailChartStatus();
+      if (Math.abs(toLegendH - frame.fromLegendH) >= 1 || Math.abs(toPlotH - frame.fromPlotH) >= 1) {
+        runDetailChartAnimation({
+          ...frame,
+          toLegendH,
+          toPlotH,
+          fromExpand: prevPingExpanded ? 1 : 0,
+          toExpand: keepExpanded ? 1 : 0,
+          fromReveal: 1,
+          toReveal: 1,
+          ease: DETAIL_STATE_EASE,
+          duration: DETAIL_STATE_OUT_DURATION,
+          onFinish: () => finishDetailFadeOut(preservePingLegend || keepExpanded ? toLegendH : 0),
+        });
+        return;
+      }
+      if (preservePingLegend || keepExpanded) legendSlotEl.style.height = `${toLegendH}px`;
+      historyPlot.style.height = `${toPlotH}px`;
       drawDetailSlatsChartCanvas();
       return;
     }
@@ -5435,7 +5473,7 @@ function renderDetailModal() {
       anchorPlotBoxTop: prevPlotTop,
       anchorPlotBoxH: frame.fromPlotH,
       overridePingFocus: prevPingFocus,
-      onFinish: () => finishDetailFadeOut(keepExpanded ? toLegendH : 0),
+      onFinish: () => finishDetailFadeOut(preservePingLegend || keepExpanded ? toLegendH : 0),
     });
   };
 
@@ -6473,6 +6511,7 @@ async function refreshDashboard() {
   state.loadingStage = 'connecting';
   state.connection = 'connecting';
   state.nodes = [];
+  pingNodeIds = new Set();
   receivedSnapshot = false;
   detailNodesReady = false;
   eventFeed.items = [];
@@ -6495,7 +6534,8 @@ async function refreshDashboard() {
     throw error;
   }
   if (version !== dashboardVersion) return;
-  const { nodes, settings, publicSettings, loggedIn } = dashboard;
+  const { nodes, pingTasks, settings, publicSettings, loggedIn } = dashboard;
+  pingNodeIds = readPingNodeIds(pingTasks);
   state.loggedIn = loggedIn;
   state.privateSite = Boolean(publicSettings.private_site && !loggedIn);
   state.settings = {
@@ -6632,6 +6672,7 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
       }];
     }
     detailNodesReady = true;
+    pingNodeIds.add(state.nodes[0].uuid);
     return state.nodes[0];
   };
   import('./loader-preview.js').then(({ mountLoaderPreview }) => {
@@ -6683,7 +6724,7 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
           hours: state.detailHours,
           load: undefined,
           ping: undefined,
-          hasPing: Boolean(reuseOpen && prevHistory?.hasPing),
+          hasPing: Boolean((reuseOpen && prevHistory?.hasPing) || pingNodeIds.has(previewNode.uuid)),
           previewMode: 'static',
           controller: new AbortController(),
         };

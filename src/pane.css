@@ -1082,12 +1082,33 @@ html:not(.dark) .sg-flag {
   letter-spacing: -0.01em;
   color: var(--muted-foreground);
   text-shadow: var(--sg-loader-text-shadow);
-  visibility: hidden;
-  animation: sg-detail-loading-show 0s var(--sg-loading-delay) forwards;
+  opacity: 0;
+  transform: translateY(3px);
+  animation: sg-detail-loading-in 220ms cubic-bezier(0.45, 0, 0.55, 1) var(--sg-loading-delay) both;
 }
 
-@keyframes sg-detail-loading-show {
-  to { visibility: visible; }
+@keyframes sg-detail-loading-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sg-detail-loading-whisper {
+    transform: none;
+    animation-name: sg-detail-loading-fade;
+    animation-duration: 100ms;
+  }
+}
+
+@keyframes sg-detail-loading-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
