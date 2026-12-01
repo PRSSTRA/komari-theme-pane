@@ -55,7 +55,7 @@ const defaultPreferences = {
   reduce_transparency: false,
 };
 
-const displayChoices = { view: ["card", "table"], card_density: ["comfortable", "compact"] };
+const displayChoices = { view: ["card", "table"], card_density: ["compact", "comfortable", "roomy"] };
 
 function pickDisplayPreferences(settings) {
   return Object.fromEntries(Object.keys(defaultPreferences)
@@ -84,7 +84,7 @@ let siteDisplayDefaults = {};
 function readSiteDisplayDefaults(settings) {
   return pickDisplayPreferences({
     view: { cards: "card", table: "table" }[settings.default_view],
-    card_density: { standard: "comfortable", compact: "compact" }[settings.default_density],
+    card_density: { compact: "compact", standard: "comfortable", roomy: "roomy" }[settings.default_density],
     show_world_map: settings.default_show_map,
     show_summary_bar: settings.default_show_network,
     show_event_feed: settings.default_show_events,
@@ -1541,31 +1541,33 @@ function renderOverviewLayout() {
     }
   }
 
+  const roomy = state.settings.card_density === "roomy";
+
   if (!showSummary) {
     summaryPanel.className = "hidden";
   } else if (visibleCount === 3) {
     // When 3 panels are enabled and width < xl (not enough for 3 columns), Network & Traffic drops to full-width row 2 (order-3)
     // while Live Events swaps up beside the map (order-2); on xl+, Network & Traffic sits in the middle column (xl:order-2).
-    summaryPanel.className = "glass-panel relative order-3 flex h-[280px] min-w-0 flex-col overflow-hidden rounded-lg lg:col-span-2 xl:order-2 xl:col-span-1 xl:h-full xl:min-h-0";
+    summaryPanel.className = `glass-panel relative order-3 flex ${roomy ? "h-[300px]" : "h-[280px]"} min-w-0 flex-col overflow-hidden rounded-lg lg:col-span-2 xl:order-2 xl:col-span-1 xl:h-full xl:min-h-0`;
   } else if (showMap) {
-    summaryPanel.className = "glass-panel relative order-2 flex h-full min-h-[280px] min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0";
+    summaryPanel.className = `glass-panel relative order-2 flex h-full ${roomy ? "min-h-[300px]" : "min-h-[280px]"} min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0`;
   } else {
-    summaryPanel.className = "glass-panel relative order-1 flex h-[320px] min-w-0 flex-col overflow-hidden rounded-lg sm:h-[340px]";
+    summaryPanel.className = `glass-panel relative order-1 flex ${roomy ? "h-[340px] sm:h-[360px]" : "h-[320px] sm:h-[340px]"} min-w-0 flex-col overflow-hidden rounded-lg`;
   }
 
   if (!showEvents) {
     eventPanel.className = "hidden";
   } else if (visibleCount === 3) {
-    eventPanel.className = "glass-panel relative order-2 flex min-h-[240px] min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0 xl:order-3";
-    if (eventInner) eventInner.className = "flex max-h-[260px] min-h-0 flex-1 flex-col lg:absolute lg:inset-0 lg:max-h-none";
+    eventPanel.className = `glass-panel relative order-2 flex ${roomy ? "min-h-[260px]" : "min-h-[240px]"} min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0 xl:order-3`;
+    if (eventInner) eventInner.className = `flex ${roomy ? "max-h-[280px]" : "max-h-[260px]"} min-h-0 flex-1 flex-col lg:absolute lg:inset-0 lg:max-h-none`;
   } else if (visibleCount === 2 && showMap) {
-    eventPanel.className = "glass-panel relative order-2 flex min-h-[260px] min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0";
-    if (eventInner) eventInner.className = "flex max-h-[260px] min-h-0 flex-1 flex-col lg:absolute lg:inset-0 lg:max-h-none";
+    eventPanel.className = `glass-panel relative order-2 flex ${roomy ? "min-h-[280px]" : "min-h-[260px]"} min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0`;
+    if (eventInner) eventInner.className = `flex ${roomy ? "max-h-[280px]" : "max-h-[260px]"} min-h-0 flex-1 flex-col lg:absolute lg:inset-0 lg:max-h-none`;
   } else if (visibleCount === 2) {
-    eventPanel.className = "glass-panel relative order-2 flex h-[320px] min-w-0 flex-col overflow-hidden rounded-lg sm:h-[340px]";
+    eventPanel.className = `glass-panel relative order-2 flex ${roomy ? "h-[340px] sm:h-[360px]" : "h-[320px] sm:h-[340px]"} min-w-0 flex-col overflow-hidden rounded-lg`;
     if (eventInner) eventInner.className = "flex h-full min-h-0 flex-1 flex-col";
   } else {
-    eventPanel.className = "glass-panel relative order-1 flex h-[300px] min-w-0 flex-col overflow-hidden rounded-lg";
+    eventPanel.className = `glass-panel relative order-1 flex ${roomy ? "h-[320px]" : "h-[300px]"} min-w-0 flex-col overflow-hidden rounded-lg`;
     if (eventInner) eventInner.className = "flex h-full min-h-0 flex-1 flex-col";
   }
 }
@@ -2347,29 +2349,10 @@ function renderViewOptionsMenu() {
       ? (en ? "Card Display" : "卡片显示项")
       : (en ? "Table Columns" : "列表显示项");
 
-    const densityBlock = isCard
-      ? `
-        <div class="mb-3 space-y-1.5">
-          <div class="text-[11px] font-medium" style="color: var(--muted-foreground);">${en ? "Card Density" : "卡片密度"}</div>
-          ${renderSegmentedTabs({
-            role: "",
-            listClass: "flex h-8 w-full",
-            attr: "data-vo-density",
-            fullWidth: true,
-            options: [
-              ["comfortable", en ? "Standard" : "标准"],
-              ["compact", en ? "Compact" : "紧凑"],
-            ],
-          })}
-        </div>
-      `
-      : "";
-
     menu.innerHTML = `
       <div class="mb-2.5 flex items-center">
         <span class="text-[11px] font-semibold tracking-tight" style="color: var(--foreground);">${headerTitle}</span>
       </div>
-      ${densityBlock}
       <div class="space-y-1">
         ${fields.map((f) => {
           const icon = VIEW_OPTION_ICONS[f.key] || "";
@@ -2392,13 +2375,6 @@ function renderViewOptionsMenu() {
       </div>
     `;
 
-    menu.querySelectorAll("[data-vo-density]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        setDisplayPreferences({ card_density: btn.getAttribute("data-vo-density") });
-      });
-    });
-
     menu.querySelectorAll("[data-vo-sw]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -2415,11 +2391,7 @@ function renderViewOptionsMenu() {
     });
   }
 
-  // Patch density tabs & switches in-place so CSS thumb/tab transitions run smoothly
-  menu.querySelectorAll("[data-vo-density]").forEach((btn) => {
-    const active = btn.getAttribute("data-vo-density") === state.settings.card_density;
-    btn.setAttribute("data-active", String(active));
-  });
+  // Patch switches in-place so CSS thumb transitions run smoothly
   const hasNodeTags = state.nodes.some((node) => node.tags.length > 0);
   menu.querySelector("#vo-tags-unavailable").hidden = hasNodeTags;
   menu.querySelectorAll("[data-vo-sw]").forEach((btn) => {
@@ -2503,7 +2475,7 @@ function renderPinnedNodesDrawer() {
   if (cntEl) cntEl.textContent = pinnedSet.size > 0 ? String(pinnedSet.size) : "";
   if (clearBtn) {
     clearBtn.textContent = isZh ? "清空" : "Clear";
-    clearBtn.classList.toggle("hidden", pinnedSet.size === 0);
+    clearBtn.disabled = pinnedSet.size === 0;
   }
   if (searchEl) searchEl.placeholder = isZh ? "筛选服务器…" : "Filter servers…";
   if (emptyEl) emptyEl.textContent = isZh ? "无匹配服务器" : "No matching servers";
@@ -2610,8 +2582,10 @@ function renderHeader() {
   document.documentElement.lang = state.lang;
   document.documentElement.style.colorScheme = state.theme;
   document.documentElement.classList.toggle("dark", state.theme === "dark");
+  document.documentElement.setAttribute("data-density", state.settings.card_density);
   const stage = document.getElementById("sg-stage");
   stage.setAttribute("data-theme", state.theme);
+  stage.setAttribute("data-density", state.settings.card_density);
   stage.setAttribute("data-glass", state.settings.reduce_transparency ? "opaque" : "translucent");
   if (globalLoader.isVisible()) {
     globalLoader.setLabel(loaderStageLabel(state.loadingStage));
@@ -2801,6 +2775,20 @@ function renderHeader() {
           <svg class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
           <span>${isZh ? "外观与性能" : "Appearance & Performance"}</span>
         </div>
+        <div class="space-y-1.5">
+          <div id="drawer-layout-density-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "布局密度" : "Layout Density"}</div>
+          ${renderSegmentedTabs({
+            ariaLabelledBy: "drawer-layout-density-label",
+            listClass: "flex h-8 w-full",
+            attr: "data-drawer-density",
+            fullWidth: true,
+            options: [
+              ["compact", isZh ? "紧凑" : "Compact"],
+              ["comfortable", isZh ? "标准" : "Standard"],
+              ["roomy", isZh ? "宽松" : "Roomy"],
+            ],
+          })}
+        </div>
         <div id="drawer-loading-effects-field" class="hidden space-y-1.5 pb-1">
           <div id="drawer-loading-effects-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "加载动画" : "Loading Animation"}</div>
           <div id="drawer-loading-effects" role="radiogroup" aria-labelledby="drawer-loading-effects-label" class="space-y-1.5">
@@ -2856,9 +2844,15 @@ function renderHeader() {
         renderAll();
       });
     });
+
+    swContainer.querySelectorAll("[data-drawer-density]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setDisplayPreferences({ card_density: btn.getAttribute("data-drawer-density") });
+      });
+    });
   }
 
-  // Patch switches, overlap tabs, and map sub-options state in-place for smooth CSS transitions
+  // Patch switches, overlap/density tabs, and map sub-options state in-place for smooth CSS transitions
   swContainer.querySelectorAll("[data-sw]").forEach((btn) => {
     const k = btn.getAttribute("data-sw");
     const checked = Boolean(state.settings[k]);
@@ -2867,6 +2861,11 @@ function renderHeader() {
   });
   swContainer.querySelectorAll("[data-overlap]").forEach((btn) => {
     const active = btn.getAttribute("data-overlap") === state.mapOverlapMode;
+    btn.setAttribute("data-active", String(active));
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  swContainer.querySelectorAll("[data-drawer-density]").forEach((btn) => {
+    const active = btn.getAttribute("data-drawer-density") === state.settings.card_density;
     btn.setAttribute("data-active", String(active));
     btn.setAttribute("aria-pressed", String(active));
   });
@@ -2969,10 +2968,12 @@ function renderMeter(label, valueText, pct, subText, metricKey) {
 }
 
 function renderCardGrid(list) {
-  const compact = state.settings.card_density === "compact";
-  const minCardW = compact ? "272px" : "320px";
+  const density = state.settings.card_density;
+  const compact = density === "compact";
+  const roomy = density === "roomy";
+  const minCardW = compact ? "272px" : roomy ? "360px" : "320px";
   return `
-    <div class="grid ${compact ? "gap-3" : "gap-3.5"} px-4 pb-4 pt-1" style="grid-template-columns: repeat(auto-fill, minmax(min(100%, ${minCardW}), 1fr));">
+    <div class="grid ${compact ? "gap-3" : roomy ? "gap-4" : "gap-3.5"} px-4 pb-4 pt-1" style="grid-template-columns: repeat(auto-fill, minmax(min(100%, ${minCardW}), 1fr));">
       ${list.map((n) => {
         const ramPct = n.ramTotal > 0 ? n.ramUsed / n.ramTotal * 100 : 0;
         const diskPct = n.diskTotal > 0 ? n.diskUsed / n.diskTotal * 100 : 0;
@@ -2998,7 +2999,7 @@ function renderCardGrid(list) {
               `, { classes: "mono-num" })}
             </div>
 
-            <div class="grid ${compact ? "grid-cols-3 gap-2.5" : "grid-cols-1 gap-2"}">
+            <div class="grid ${compact ? "grid-cols-3 gap-2.5" : roomy ? "grid-cols-1 gap-2.5" : "grid-cols-1 gap-2"}">
               ${renderMeter("CPU", n.online ? `${n.cpu.toFixed(1)}%` : "—", n.online ? n.cpu : 0, "", "cpu")}
               ${renderMeter("RAM", n.online && n.ramTotal ? `${ramPct.toFixed(0)}%` : "—", n.online ? ramPct : 0, compact || !n.online || !n.ramTotal ? "" : `${formatCapacity(n.ramUsed)}/${formatCapacity(n.ramTotal)}G`, "ram")}
               ${renderMeter("Disk", n.hasTelemetry && n.diskTotal ? `${diskPct.toFixed(0)}%` : "—", diskPct, compact || !n.hasTelemetry || !n.diskTotal ? "" : `${formatCapacity(n.diskUsed)}/${formatCapacity(n.diskTotal)}G`, "disk")}
@@ -3030,7 +3031,7 @@ function renderCardGrid(list) {
 
             ${showTags || showLoad || showBilling ? `
               <div class="mt-auto flex min-h-[24px] flex-wrap items-center ${showTags ? "justify-between" : "justify-end"} gap-2 pt-0.5 text-[11px]" style="color: var(--sg-subtle-fg);">
-                ${showTags ? `<div class="flex flex-wrap items-center gap-1.5">${n.tags.slice(0, compact ? 2 : 3).map(renderTag).join("")}</div>` : ""}
+                ${showTags ? `<div class="flex flex-wrap items-center gap-1.5">${n.tags.slice(0, compact ? 2 : roomy ? 4 : 3).map(renderTag).join("")}</div>` : ""}
                 ${showLoad || showBilling ? `
                   <div class="flex items-center gap-2 mono-num">
                     ${showLoad ? `<span data-m-load>L ${n.load.toFixed(2)}</span>${n.temp > 0 ? `<span>${n.temp.toFixed(0)}°C</span>` : ""}` : ""}
@@ -3048,6 +3049,9 @@ function renderCardGrid(list) {
 
 function renderTableView(list) {
   const en = state.lang === "en";
+  const density = state.settings.card_density;
+  const compact = density === "compact";
+  const roomy = density === "roomy";
   const showBillingCol = state.loggedIn && state.settings.show_pricing;
   const cols = [
     { min: 220, track: "minmax(220px, 2.6fr)" },
@@ -3072,7 +3076,7 @@ function renderTableView(list) {
           <div data-slot="table" role="table" class="km-ui-table w-full text-left text-xs" style="min-width: ${minTableWidth}px; --sg-table-cols: ${gridCols};">
             <!-- Bright outer top header slab (px-3 = 6px outer frame + 6px inner well padding for 1:1 column alignment) -->
             <div data-slot="table-header" role="rowgroup" class="px-3">
-              <div role="row" class="sg-table-grid items-center py-2.5 text-[11px] font-medium" style="color: var(--muted-foreground);">
+              <div role="row" class="sg-table-grid items-center ${roomy ? "py-3" : "py-2.5"} text-[11px] font-medium" style="color: var(--muted-foreground);">
                 <div role="columnheader" class="min-w-0 px-2.5">${en ? "Node / Region" : "节点 / 区域"}</div>
                 <div role="columnheader" class="min-w-0 px-2.5">CPU</div>
                 <div role="columnheader" class="min-w-0 px-2.5">${en ? "RAM" : "内存"}</div>
@@ -3087,7 +3091,7 @@ function renderTableView(list) {
 
             <!-- Recessed rounded-rectangle shadow body well (zero row separators) -->
             <div class="px-1.5 pb-1.5">
-              <div data-slot="table-body" role="rowgroup" class="sg-table-body space-y-0.5 p-1.5">
+              <div data-slot="table-body" role="rowgroup" class="sg-table-body ${roomy ? "space-y-1" : "space-y-0.5"} p-1.5">
                 ${list.map((n) => {
                   const ramPct = n.ramTotal > 0 ? n.ramUsed / n.ramTotal * 100 : 0;
                   const diskPct = n.diskTotal > 0 ? n.diskUsed / n.diskTotal * 100 : 0;
@@ -3099,13 +3103,13 @@ function renderTableView(list) {
                   const totDownParts = formatTrafficPartsGB(n.totalDownGB);
 
                   const miniBar = (pct, key) => `
-                    <div data-slot="progress-track" class="bg-muted mt-1 h-1 w-14 overflow-hidden rounded-full">
+                    <div data-slot="progress-track" class="bg-muted mt-1 h-1 ${roomy ? "w-16" : "w-14"} overflow-hidden rounded-full">
                       <div ${key ? `data-m-bar="${key}"` : ""} data-slot="progress-indicator" class="h-full rounded-full" style="width: ${pct}%; background: ${toneColor(pct)};"></div>
                     </div>
                   `;
 
                   return `
-                    <div data-slot="table-row" role="row" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-ui-table-row sg-table-row sg-table-grid cursor-pointer items-center py-2 ${!n.online ? "opacity-60" : ""}">
+                    <div data-slot="table-row" role="row" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-ui-table-row sg-table-row sg-table-grid cursor-pointer items-center ${compact ? "py-1.5" : roomy ? "py-2.5" : "py-2"} ${!n.online ? "opacity-60" : ""}">
                       <div role="cell" class="min-w-0 px-2.5">
                         <div class="flex items-center gap-2">
                           <span data-m-dot class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: ${dotColor};"></span>
@@ -4721,7 +4725,7 @@ function renderDetailModal() {
 
     <div class="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-[1.06fr_1.18fr]">
       <!-- Left Card: Node Network & Traffic Micro Slats Chart (1:1 synced with homepage Network & Traffic depth) -->
-      <div id="detail-net-cell" class="glass-panel relative flex min-h-[320px] flex-col overflow-hidden rounded-lg">
+      <div id="detail-net-cell" class="glass-panel relative flex ${state.settings.card_density === "roomy" ? "min-h-[344px]" : "min-h-[320px]"} flex-col overflow-hidden rounded-lg">
         <canvas id="detail-net-canvas" class="absolute inset-0 block h-full w-full cursor-crosshair" aria-hidden="true"></canvas>
 
         <div id="dnet-top-header" class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
@@ -6362,7 +6366,7 @@ const clearPinnedBtn = document.getElementById("btn-clear-pinned");
 
 if (clearPinnedBtn) {
   clearPinnedBtn.addEventListener("click", () => {
-    if (!state.loggedIn) return;
+    if (!state.loggedIn || !state.settings.featured_nodes?.length) return;
     state.settings.featured_nodes = [];
     void saveSiteSettings({ featured_nodes: [] });
     renderPinnedNodesDrawer();

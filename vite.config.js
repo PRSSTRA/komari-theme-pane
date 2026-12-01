@@ -7,9 +7,12 @@ export default defineConfig(({ command, mode }) => {
   return {
     plugins: [tailwindcss()],
     base: command === 'build' ? `/themes/${manifest.short}/dist/` : '/',
-    server: VITE_API_TARGET ? {
-      // Preserve Host so Komari can validate the browser's Origin.
-      proxy: { '/api': { target: VITE_API_TARGET, ws: true } },
-    } : undefined,
+    server: {
+      headers: { 'Cache-Control': 'no-store' },
+      ...(VITE_API_TARGET ? {
+        // Preserve Host so Komari can validate the browser's Origin.
+        proxy: { '/api': { target: VITE_API_TARGET, ws: true } },
+      } : {}),
+    },
   };
 });

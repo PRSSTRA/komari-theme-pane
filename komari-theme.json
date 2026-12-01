@@ -52,11 +52,11 @@
       },
       {
         "key": "default_density",
-        "name": { "zh-CN": "默认卡片密度", "en": "Default Card Density" },
+        "name": { "zh-CN": "默认布局密度", "en": "Default Layout Density" },
         "type": "select",
-        "options": "standard,compact",
+        "options": "compact,standard,roomy",
         "default": "standard",
-        "help": { "zh-CN": "访客未选择密度时，使用标准（standard）或紧凑（compact）卡片。", "en": "Use standard or compact cards when visitors have not chosen a density." }
+        "help": { "zh-CN": "访客未选择密度时，使用紧凑（compact）、标准（standard）或宽松（roomy）布局。", "en": "Use compact, standard, or roomy layout when visitors have not chosen a density." }
       },
       {
         "key": "default_show_map",

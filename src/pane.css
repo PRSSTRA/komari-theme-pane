@@ -34,6 +34,11 @@ html[data-theme-switching="true"] *::after {
   --sg-series-ram: var(--sg-success);
 }
 
+/* Solid Glass roomy density (+12% Tailwind base spacing scale; keeps typography, radii, and pixel-grid canvases fixed). */
+:root[data-density="roomy"] {
+  --spacing: 0.28rem;
+}
+
 :root:not(.dark) {
   /* Remove the 3 colored ambient backdrop lights so translucent Zinc panes stay uniform everywhere. */
   --light-1: transparent;
