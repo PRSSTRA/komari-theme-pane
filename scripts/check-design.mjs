@@ -139,15 +139,8 @@ if (manifest.preview !== undefined) {
     'komari-theme.json preview must point to root preview.png.'
   );
 }
-const icon = 'pane-icon.svg';
-assert(
-  manifest.configuration?.icon === `/themes/${manifest.short}/dist/${icon}`,
-  `komari-theme.json configuration.icon must point to dist/${icon} for the theme.`
-);
-assert(fs.existsSync(path.join(root, 'public', icon)), `Missing public/${icon}.`);
 if (checkDist) {
   assert(fs.existsSync(path.join(root, 'dist/index.html')), 'Missing dist/index.html; run npm run build first.');
-  assert(fs.existsSync(path.join(root, 'dist', icon)), `Missing dist/${icon}; run npm run build first.`);
 }
 
 if (failures.length > 0) {

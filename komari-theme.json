@@ -8,7 +8,6 @@
   "preview": "preview.png",
   "configuration": {
     "type": "managed",
-    "icon": "/themes/pane/dist/pane-icon.svg",
     "name": { "zh-CN": "Pane 主题配置", "en": "Pane Theme Settings" },
     "data": [
       { "type": "title", "name": { "zh-CN": "首页内容", "en": "Homepage Content" } },
