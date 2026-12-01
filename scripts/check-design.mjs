@@ -111,6 +111,11 @@ assert(dashboardHtml.includes('Powered by Komari Monitor.'), 'src/dashboard.html
 for (const cls of ['km-layout', 'km-navbar', 'km-main', 'km-footer', 'km-node-display']) {
   assert(dashboardHtml.includes(cls), `src/dashboard.html must preserve semantic class ${cls}.`);
 }
+for (const [id, cls] of [['auth-dialog', 'km-login-dialog'], ['detail-dialog', 'km-page-instance']]) {
+  const tag = dashboardHtml.match(new RegExp(`<[^>]+\\sid="${id}"[^>]*>`))?.[0];
+  const classes = tag?.match(/\sclass="([^"]*)"/)?.[1].split(/\s+/);
+  assert(classes?.includes(cls), `src/dashboard.html #${id} must have semantic class ${cls}.`);
+}
 
 // 6. Manifest, package.json, and package-lock.json consistency.
 const manifest = JSON.parse(read('komari-theme.json'));
@@ -134,8 +139,15 @@ if (manifest.preview !== undefined) {
     'komari-theme.json preview must point to root preview.png.'
   );
 }
+const icon = 'pane-icon.svg';
+assert(
+  manifest.configuration?.icon === `/themes/${manifest.short}/dist/${icon}`,
+  `komari-theme.json configuration.icon must point to dist/${icon} for the theme.`
+);
+assert(fs.existsSync(path.join(root, 'public', icon)), `Missing public/${icon}.`);
 if (checkDist) {
   assert(fs.existsSync(path.join(root, 'dist/index.html')), 'Missing dist/index.html; run npm run build first.');
+  assert(fs.existsSync(path.join(root, 'dist', icon)), `Missing dist/${icon}; run npm run build first.`);
 }
 
 if (failures.length > 0) {

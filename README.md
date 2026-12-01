@@ -1,114 +1,104 @@
-# Komari Pane
+<p align="center">
+  <img src="./public/favicon.svg" width="88" height="88" alt="Komari Pane icon">
+</p>
 
-![Version](https://img.shields.io/badge/version-v1.0.3-18181b?style=flat-square)
-![Design System](https://img.shields.io/badge/Solid%20Glass-3--Tier%20Materiality-3f3f46?style=flat-square)
-![Theme](https://img.shields.io/badge/Komari%20Monitor-Theme-52525b?style=flat-square)
-![License](https://img.shields.io/badge/license-MIT-63ba89?style=flat-square)
+<h1 align="center">Komari Pane</h1>
 
-[中文文档](#中文文档) · [English Overview](#english-overview)
+<p align="center">A Solid Glass dashboard theme for Komari Monitor combining live probe telemetry, a dot-matrix world map, and shareable node diagnostics in one workspace.</p>
 
-![Komari Pane Preview](./preview.png)
+<p align="center">
+  <a href="./README.md">English</a> | <a href="./README.zh-CN.md">简体中文</a>
+</p>
 
----
+<p align="center">
+  <a href="https://github.com/PRSSTRA/komari-theme-pane/releases"><img src="https://img.shields.io/badge/version-v1.0.4-18181b?style=flat-square" alt="Version v1.0.4"></a>
+  <a href="https://github.com/deeplethe/solid-glass"><img src="https://img.shields.io/badge/Solid%20Glass-3--Tier%20Materiality-3f3f46?style=flat-square" alt="Solid Glass 3-Tier Materiality"></a>
+  <a href="https://github.com/komari-monitor/komari"><img src="https://img.shields.io/badge/Komari%20Monitor-Theme-52525b?style=flat-square" alt="Komari Monitor Theme"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-63ba89?style=flat-square" alt="License MIT"></a>
+</p>
 
-## 中文文档
+![Komari Pane dark and light desktop dashboard alongside mobile responsive view](./preview.png)
 
-**Komari Pane** 是面向 [Komari Monitor](https://github.com/komari-monitor/komari) 的监控主题，使用 **JavaScript、Vite、Tailwind CSS v4** 和 **Solid Glass** 设计系统，将节点状态、流量和历史指标集中呈现在一个面板中。
+**Komari Pane** is built with vanilla JavaScript, Vite, Tailwind CSS v4, and the **Solid Glass** design system for [Komari Monitor](https://github.com/komari-monitor/komari). It brings global node status, real-time network throughput, event alerts, and historical load and Ping charts into a single dark/light adaptive panel across desktop and mobile viewports.
 
-### 核心特性
+## Highlights
 
-- **外观与材质**：采用 Solid Glass 玻璃视觉风格，支持深色 / 浅色 / 跟随系统切换、中英双语切换，以及低透明高性能模式。
-- **世界地图**：点阵式全球节点分布图，支持实时太阳晨昏线、重合节点聚合或展开显示，点击可直达节点详情。
-- **遥测与历史图表**：实时展示全网与单节点网络速率及流量汇总，详情页支持 CPU / 内存负载历史，以及多轨 Ping 延迟与丢包可视化。
-- **多视图与筛选**：提供标准卡片、紧凑卡片与列表三种视图，支持分组、搜索、仅看在线筛选及多维度排序。
-- **访客偏好配置**：内置主题配置抽屉，访客可按个人习惯调整界面显示，并支持一键恢复站点默认。
+| Highlight | What it delivers |
+|---|---|
+| Live Probe Status & Custom Refresh | Top-left status pill displays online/total node counts and connection state, with `1s / 2s / 5s / 10s / Pause` presets, custom `1–60s` intervals, one-click manual refresh, and automatic background-tab suspension with instant foreground catch-up. |
+| Solid Glass 3-Tier Materiality | Dark, Light, and System modes, Chinese and English UI, a reduced-transparency performance mode, and built-in vector region flags. |
+| Dot-Matrix Global Topology | Interactive world map with a live solar terminator, local-timezone clock, cluster/spread overlap strategies, and click-through to node details. |
+| Live Telemetry & Shareable Diagnostics | Dynamic-axis aggregate and per-node network throughput charts, direct node URLs (`/instance/<uuid>`) with refresh persistence and one-click link copy, CPU/RAM load history, and multi-track Ping latency with packet-loss markers. |
+| Multi-View Layout & Two-Tier Settings | Card and table views, Compact / Standard / Roomy densities, group/search/online filtering and sorting, site-wide managed defaults in Komari Admin, and visitor-local browser overrides with one-click reset. |
 
-### 界面预览
+## Screenshots
 
-| 列表视图（浅色主题） | 主题配置抽屉 |
-| :---: | :---: |
-| ![列表视图](./docs/table-view.png) | ![主题配置抽屉](./docs/theme-settings.png) |
-| **节点详情 · 负载与网络历史** | **节点详情 · 多轨 Ping 延迟** |
-| ![节点详情负载历史](./docs/detail-load.png) | ![节点详情 Ping 延迟](./docs/detail-ping.png) |
+| Table View (Light) | Theme Settings Drawer |
+|---|---|
+| ![Table view in light theme](./docs/table-view-en.png) | ![Theme settings drawer](./docs/theme-settings-en.png) |
+| **Node Details: Load & Network** | **Node Details: Multi-Track Ping** |
+| ![Node load and network history](./docs/detail-load-en.png) | ![Node multi-track Ping latency](./docs/detail-ping-en.png) |
 
----
+## Quick Install
 
-### 安装与使用
+1. Download the packaged release archive `komari-theme-pane-<version>.zip` (for example, `komari-theme-pane-1.0.4.zip`) from [GitHub Releases](https://github.com/PRSSTRA/komari-theme-pane/releases).
+   Do not download GitHub's auto-generated `Source code (zip)` or `Source code (tar.gz)` archives, and do not extract the ZIP.
+2. Sign in to your Komari Monitor admin panel and open **Theme Management**.
+3. Upload the ZIP archive and activate **Pane**.
 
-1. 按下方步骤构建主题 ZIP，例如 `temp/komari-theme-pane-1.0.3.zip`，无需解压。
-2. 登录你的 Komari Monitor 管理后台，进入 **主题管理（Theme Management）**。
-3. 上传 ZIP 并启用 **Komari Pane**，打开站点首页查看节点。
-4. 可在后台主题设置中修改顶部自定义标语、置顶服务器、公告和加载动画。
+## Quick Start
 
----
+1. Open your Komari Monitor homepage after activating **Pane** to view live telemetry across the topology map, network panel, live events, and server list.
+2. Click the top-left **Probe Status** pill to inspect online/high-load/offline counts, trigger an immediate refresh, switch between `1s / 2s / 5s / 10s / Pause`, or enter a custom `1–60s` interval.
+3. Click **Theme** in the top-right bar to adjust local display preferences (view, density, refresh interval, panel visibility, and reduced transparency), or restore site defaults in one click.
+4. For site-wide defaults, configure **Pane Theme Settings** in Komari Admin; signed-in admins can also edit the hero wordmark, pinned servers, and loading animation directly inside the dashboard **Theme** drawer.
 
-### 本地开发与自行构建
+## Configuration
+
+Site-wide defaults are managed through `komari-theme.json` in Komari Admin. Visitors can override display and refresh preferences locally in their browser (`komari-pane-preferences`) without modifying site-wide settings. Billing details are shown only to signed-in sessions, and private-site boundaries are preserved.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `hero_title` | `string` | `Komari Pane` | Custom wordmark displayed at the top of the homepage. |
+| `featured_nodes` | `nodes` | `[]` | Servers pinned to the top of the node list. |
+| `site_notice` | `richtext` | `""` | Optional announcement strip (plain text and basic HTML such as `<a>` and `<strong>`; hidden when empty). |
+| `featured_ping_tasks` | `pingtasks` | `[]` | Priority Ping routes displayed first in selection order on matching nodes. |
+| `default_view` | `select` | `cards` | Default node view (`cards` or `table`). |
+| `default_density` | `select` | `standard` | Default layout density (`compact`, `standard`, or `roomy`). |
+| `default_show_map` | `switch` | `true` | Show the global node map by default. |
+| `default_show_network` | `switch` | `true` | Show the network and traffic panel by default. |
+| `default_show_events` | `switch` | `true` | Show the live events panel by default. |
+| `default_show_terminator` | `switch` | `true` | Show the solar day–night terminator on the map by default. |
+| `default_refresh_interval` | `number` | `2` | Default live telemetry polling interval in seconds (`1–60`), or `0` to pause by default. |
+| `loading_effect` | `select` | `drive` | Global loading sweep style (`drive`, `blade`, `radar`, `ripple`, `chart`, or `telemetry`). |
+
+## Development & Build
+
+Requires Node.js `^20.19.0` or `>=22.12.0`.
 
 ```bash
-# 克隆仓库并安装依赖
+# Clone the repository and install locked dependencies
 git clone https://github.com/PRSSTRA/komari-theme-pane.git
 cd komari-theme-pane
-npm install
+npm ci
 
-# 生产构建并打包
+# Run design checks and production build
+npm run verify
+
+# Build and package the uploadable theme archive
 npm run package
 ```
 
-ZIP 输出到 `temp/komari-theme-pane-<版本号>.zip`。如需本地预览，启动开发服务器并将 API 和 WebSocket 代理到可访问的 Komari 后端：
+`npm run package` outputs `temp/komari-theme-pane-<version>.zip` (for example, `temp/komari-theme-pane-1.0.4.zip`), ready to upload in Komari Admin.
+
+To run the local dev server proxied against a reachable Komari instance:
 
 ```bash
 VITE_API_TARGET=http://127.0.0.1:25774 npm run dev
 ```
-
----
-
-## English Overview
-
-**Komari Pane** is a theme for [Komari Monitor](https://github.com/komari-monitor/komari), built with **JavaScript, Vite, Tailwind CSS v4**, and the **Solid Glass** design system.
-
-### Highlights
-
-- **Appearance & Materiality**: Solid Glass styling with Dark / Light / System modes, Chinese & English UI, and a reduced-transparency performance mode.
-- **World Map**: Dot-matrix global node map with a live solar terminator, overlap clustering or spreading, and quick access to node details.
-- **Telemetry & Charts**: Live aggregate and per-node network throughput, traffic totals, CPU/RAM load history, and multi-track Ping latency with packet-loss visualization.
-- **Multiple Views & Filtering**: Switch between standard cards, compact cards, and table view, with group tabs, search, online filtering, and sorting.
-- **Visitor Preferences**: Built-in settings drawer for customizing local display options with one-click reset to site defaults.
-
-### Screenshots
-
-| Table View (Light Theme) | Theme Settings Drawer |
-| :---: | :---: |
-| ![Table View](./docs/table-view-en.png) | ![Theme Settings Drawer](./docs/theme-settings-en.png) |
-| **Node Details · Load & Network History** | **Node Details · Multi-Track Ping Latency** |
-| ![Node Load History](./docs/detail-load-en.png) | ![Node Ping Latency](./docs/detail-ping-en.png) |
-
----
-### Quick Start
-
-1. Build the theme ZIP as shown below, for example `temp/komari-theme-pane-1.0.3.zip`. Do not extract it.
-2. Open your Komari Admin panel → **Theme Management**.
-3. Upload the ZIP, activate **Komari Pane**, and open your site's home page to view its nodes.
-4. Optionally set the hero wordmark, pinned servers, announcement, and loading animation in the admin theme settings.
-
----
-### Development & Build
-
-```bash
-npm install
-npm run package
-```
-
-The archive is written to `temp/komari-theme-pane-<version>.zip`. For local development, point the dev server at a running Komari backend to proxy API and WebSocket traffic:
-
-```bash
-VITE_API_TARGET=http://127.0.0.1:25774 npm run dev
-```
-
----
 
 ## Credits & License
 
 - **[Komari Monitor](https://github.com/komari-monitor/komari)** — Server monitoring backend and theme ecosystem
 - **[Solid Glass (`deeplethe/solid-glass`)](https://github.com/deeplethe/solid-glass)** — Physical glass surface tokens and component styling
-- **Repository**: [https://github.com/PRSSTRA/komari-theme-pane](https://github.com/PRSSTRA/komari-theme-pane)
-- **License**: Released under the [MIT License](./LICENSE) © 2026 **Prstra**
+- **License**: Released under the [MIT License](./LICENSE) (c) 2026 Prstra

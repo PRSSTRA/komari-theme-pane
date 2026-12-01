@@ -1,4 +1,4 @@
-/* Dev-only interactive review dock for the pure-curtain global loader & Detail Chart preheat.
+/* Dev-only interactive review dock for the global loader and detail chart loading states.
  * Activated via `?loader=preview` during `npm run dev`; tree-shaken out of production builds. */
 
 const EFFECT_TABS = [
@@ -18,7 +18,7 @@ export function mountLoaderPreview({
   onLangChange,
   onToggleLoggedIn,
   onEffectChange,
-  onTriggerWordmarkShuffle,
+  onFinishHomepageReveal,
   onSetEmbeddedActive,
   onOpenDetailLoadingPreview,
   onOpenDetailTransitionPreview,
@@ -175,10 +175,7 @@ export function mountLoaderPreview({
   async function runSpeedSimulation(mode) {
     const seq = ++simSeq;
     onSetEmbeddedActive?.(false);
-    await globalLoader.hide({ immediate: true });
-    if (seq !== simSeq) return;
-    await new Promise((r) => setTimeout(r, 90));
-    if (seq !== simSeq) return;
+    globalLoader.hide({ immediate: true });
 
     currentStage = 'connecting';
     globalLoader.show({
@@ -202,13 +199,7 @@ export function mountLoaderPreview({
 
     await new Promise((r) => setTimeout(r, timings.telemetryMs));
     if (seq !== simSeq) return;
-    await globalLoader.hide({
-      onExitStart: ({ skippedCard } = {}) => {
-        if (seq === simSeq) {
-          onTriggerWordmarkShuffle?.({ startLeadMs: skippedCard ? 60 : 130 });
-        }
-      },
-    });
+    onFinishHomepageReveal();
     syncDock();
   }
 
@@ -218,11 +209,9 @@ export function mountLoaderPreview({
     });
   });
 
-  dock.querySelector('[data-preview-replay]').addEventListener('click', async () => {
-    const seq = ++simSeq;
-    await globalLoader.hide({ immediate: true });
-    await new Promise((r) => setTimeout(r, 180));
-    if (seq !== simSeq) return;
+  dock.querySelector('[data-preview-replay]').addEventListener('click', () => {
+    ++simSeq;
+    globalLoader.hide({ immediate: true });
     currentStage = 'connecting';
     globalLoader.show({
       label: getStageLabel(currentStage),
@@ -233,26 +222,26 @@ export function mountLoaderPreview({
     syncDock();
   });
 
-  dock.querySelector('[data-preview-detail]').addEventListener('click', async () => {
+  dock.querySelector('[data-preview-detail]').addEventListener('click', () => {
+    ++simSeq;
     onSetEmbeddedActive?.(false);
-    await globalLoader.hide({ immediate: true });
+    globalLoader.hide({ immediate: true });
     onOpenDetailLoadingPreview?.();
     syncDock();
   });
 
-  dock.querySelector('[data-preview-detail-transition]').addEventListener('click', async () => {
+  dock.querySelector('[data-preview-detail-transition]').addEventListener('click', () => {
+    ++simSeq;
     onSetEmbeddedActive?.(false);
-    await globalLoader.hide({ immediate: true });
+    globalLoader.hide({ immediate: true });
     onOpenDetailTransitionPreview?.();
     syncDock();
   });
 
   if (new URLSearchParams(window.location.search).get('demo') === 'detail') {
     onSetEmbeddedActive?.(false);
-    void globalLoader.hide({ immediate: true }).then(() => {
-      onOpenDetailTransitionPreview?.();
-      syncDock();
-    });
+    globalLoader.hide({ immediate: true });
+    onOpenDetailTransitionPreview?.();
   }
 
   syncDock();

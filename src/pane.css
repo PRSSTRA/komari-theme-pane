@@ -34,6 +34,11 @@ html[data-theme-switching="true"] *::after {
   --sg-series-ram: var(--sg-success);
 }
 
+/* Solid Glass roomy density (+12% Tailwind base spacing scale; keeps typography, radii, and pixel-grid canvases fixed). */
+:root[data-density="roomy"] {
+  --spacing: 0.28rem;
+}
+
 :root:not(.dark) {
   /* Remove the 3 colored ambient backdrop lights so translucent Zinc panes stay uniform everywhere. */
   --light-1: transparent;
@@ -130,6 +135,19 @@ html[data-theme-switching="true"] *::after {
   color: var(--foreground);
   white-space: nowrap;
 }
+.sg-panel-text {
+  text-box: trim-both cap alphabetic;
+}
+/* Optical adjustment below the cap-centered title row. */
+.sg-panel-meta {
+  translate: 0 0.09em;
+}
+#net-top-header .sg-panel-meta {
+  translate: 0 0.115em;
+}
+#world-map-panel:lang(en) .sg-panel-meta:not(#map-clock) {
+  translate: 0 0.045em;
+}
 .sg-panel-title-icon {
   width: 1rem;
   height: 1rem;
@@ -155,15 +173,16 @@ html[data-theme-switching="true"] *::after {
   white-space: nowrap;
 }
 
-/* Static in-flow panels and cards sit on uniform page ground: disabling backdrop-filter here prevents
-   browser blur(26px) viewport edge-bleed darkening when cards scroll past the top or bottom edge.
-   Hero panels overlapping #hero-wordmark-wrap, floating .bg-popover surfaces, and .glass-control keep their native blur. */
+/* Static in-flow cards sit on uniform panel ground: disabling backdrop-filter here prevents
+   browser blur edge-bleed darkening on individual cards while scrolling.
+   Hero panels, #nodes-panel, floating .bg-popover surfaces, and .glass-control keep their native blur. */
 :is(.glass-panel, .bg-card) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 #hero-stage > #notice-bar,
-#overview-hero > .glass-panel {
+#overview-hero > .glass-panel,
+#nodes-panel {
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
 }
@@ -189,6 +208,16 @@ html[data-theme-switching="true"] *::after {
 /* Match detail charts and System Info shell to homepage panel/table tones instead of double-compositing over the popover. */
 :is(#detail-chart-card, #detail-net-cell) {
   background-color: var(--sg-well-surface);
+}
+#detail-chart-card {
+  container: detail-chart / inline-size;
+}
+/* On narrow cards the time range stays on its own row, even before Ping is known. */
+@container detail-chart (max-width: 26.25rem) {
+  .sg-detail-chart-toolbar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 .sg-spec-shell {
   background-color: var(--pane-solid-card);
@@ -350,6 +379,10 @@ html[data-theme-switching="true"] *::after {
   transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
   cursor: pointer;
 }
+[data-slot="switch"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 [data-slot="switch-thumb"] {
   width: 13px;
   height: 13px;
@@ -487,9 +520,13 @@ dialog.sg-native-dialog::backdrop {
     transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
     visibility 0ms linear 0ms;
 }
+.sg-popover-left {
+  transform-origin: top left;
+}
 /* Raise opacity on toolbar menus nested inside #nodes-panel's backdrop root so card text stays unobtrusive, and match the softer control rim. */
 #view-options-menu,
-#sort-select-menu {
+#sort-select-menu,
+#probe-status-menu {
   background-color: color-mix(in oklch, var(--popover) 30%, var(--pane-solid-popover));
   box-shadow:
     inset 0 1px 0 var(--glass-control-rim),
@@ -530,6 +567,14 @@ dialog.sg-native-dialog::backdrop {
 }
 [data-slot="tag"] {
   border-radius: calc(var(--radius-control) * 0.6);
+}
+/* Use Solid Glass clear-glass control tokens (--glass-control) on tags/badges in light mode so they sit as crisp lifted chips on cards, matching dark mode (--glass-state = --glass-control). */
+:where(:root:not(.dark)) [data-slot="tag"] {
+  background-color: var(--glass-control);
+  box-shadow:
+    inset 0 1px 0 var(--glass-control-rim),
+    0 0 0 1px var(--glass-edge),
+    0 1px 2px var(--glass-contact);
 }
 .sg-detail-legend-slot {
   display: flex;
@@ -865,12 +910,69 @@ html:not(.dark) .sg-flag {
 .sg-view-options-trigger[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
-#sort-select-trigger .sg-sort-chevron {
+#sort-select-trigger .sg-sort-chevron,
+#probe-status-trigger .sg-probe-chevron {
   display: block;
   transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-#sort-select-trigger[aria-expanded="true"] .sg-sort-chevron {
+#sort-select-trigger[aria-expanded="true"] .sg-sort-chevron,
+#probe-status-trigger[aria-expanded="true"] .sg-probe-chevron {
   transform: rotate(180deg);
+}
+@keyframes sg-probe-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.48; }
+}
+.sg-probe-dot[data-pulse="true"] {
+  animation: sg-probe-breathe 2.4s ease-in-out infinite;
+}
+@keyframes sg-probe-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.sg-probe-refresh-spin {
+  animation: sg-probe-spin 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sg-probe-summary-well {
+  border-radius: max(0px, calc(var(--radius) - 6px));
+  background-color: var(--sg-well-surface);
+  box-shadow:
+    inset 0 0 0 1px var(--sg-subpane-edge),
+    inset 0 1px 0 var(--glass-control-rim);
+}
+#probe-custom-seconds[aria-invalid="true"] {
+  color: var(--sg-danger);
+}
+[data-slot="input-group"]:has(#probe-custom-seconds[aria-invalid="true"]) {
+  border-color: var(--sg-danger);
+}
+.sg-probe-compact {
+  display: none;
+}
+@media (min-width: 420px) and (max-width: 639px) {
+  .sg-probe-verbose {
+    display: none;
+  }
+  .sg-probe-compact {
+    display: inline;
+  }
+}
+@media (max-width: 419px) {
+  .km-navbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .km-navbar > #probe-status-root {
+    align-self: flex-start;
+  }
+  .km-navbar > .km-navbar-controls {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .km-navbar > .km-navbar-controls > #theme-tabs {
+    margin-right: auto;
+  }
 }
 
 [data-node]:focus-visible {
@@ -879,27 +981,25 @@ html:not(.dark) .sg-flag {
 }
 
 /* ---- Global Solid Glass Loading Curtain & Choreographed Homepage Reveal ---- */
-#sg-stage > .km-navbar,
-#hero-wordmark-wrap {
+#sg-stage[data-reveal-mode="standard"] > .km-navbar,
+#sg-stage[data-reveal-mode="standard"] #hero-wordmark-wrap {
   transition:
     transform 760ms cubic-bezier(0.16, 1, 0.3, 1) 110ms,
     opacity 640ms cubic-bezier(0.22, 1, 0.36, 1) 110ms;
 }
 
-#notice-bar,
-#overview-hero > .glass-panel {
+#sg-stage[data-reveal-mode="standard"] #notice-bar,
+#sg-stage[data-reveal-mode="standard"] #overview-hero > .glass-panel {
   transition:
     transform 840ms cubic-bezier(0.16, 1, 0.3, 1) 260ms,
     opacity 700ms cubic-bezier(0.22, 1, 0.36, 1) 260ms;
-  transform-origin: center top;
 }
 
-#nodes-panel,
-#sg-stage > .km-footer {
+#sg-stage[data-reveal-mode="standard"] #nodes-panel,
+#sg-stage[data-reveal-mode="standard"] > .km-footer {
   transition:
     transform 900ms cubic-bezier(0.16, 1, 0.3, 1) 420ms,
     opacity 740ms cubic-bezier(0.22, 1, 0.36, 1) 420ms;
-  transform-origin: center top;
 }
 
 #sg-stage[data-reveal-mode="fast"] > .km-navbar,
@@ -923,31 +1023,33 @@ html:not(.dark) .sg-flag {
     opacity 600ms cubic-bezier(0.22, 1, 0.36, 1) 290ms;
 }
 
+#notice-bar,
+#overview-hero > .glass-panel,
+#nodes-panel,
+#sg-stage > .km-footer {
+  transform-origin: center top;
+}
+
 #sg-stage[data-loader-active="true"] > .km-navbar {
   transform: translateY(10px);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 160ms ease, transform 200ms ease;
 }
-
 #sg-stage[data-loader-active="true"] #hero-wordmark-wrap {
   transform: translateY(8px);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 160ms ease, transform 200ms ease;
 }
-
 #sg-stage[data-loader-active="true"] #notice-bar,
 #sg-stage[data-loader-active="true"] #overview-hero > .glass-panel {
   transform: translateY(14px) scale(0.994);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 160ms ease, transform 200ms ease;
 }
-
 #sg-stage[data-loader-active="true"] #nodes-panel,
 #sg-stage[data-loader-active="true"] > .km-footer {
   transform: translateY(16px) scale(0.994);
+}
+#sg-stage[data-loader-active="true"] > .km-navbar,
+#sg-stage[data-loader-active="true"] #hero-wordmark-wrap,
+#sg-stage[data-loader-active="true"] #notice-bar,
+#sg-stage[data-loader-active="true"] #overview-hero > .glass-panel,
+#sg-stage[data-loader-active="true"] #nodes-panel,
+#sg-stage[data-loader-active="true"] > .km-footer {
   opacity: 0;
   pointer-events: none;
   transition: opacity 160ms ease, transform 200ms ease;
@@ -984,13 +1086,6 @@ html:not(.dark) .sg-flag {
     transform 340ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-#global-loader[data-pending="true"] .sg-loading-card {
-  opacity: 0;
-  transform: translateY(6px) scale(0.975);
-  pointer-events: none;
-  transition: none;
-}
-
 /* Keep the Solid Glass top light rim and bottom shade crisp above the full-bleed Micro Slats canvas. */
 #global-loader .sg-loading-card::after {
   content: "";
@@ -1008,7 +1103,7 @@ html:not(.dark) .sg-flag {
   #global-loader {
     opacity: 0;
   }
-  #global-loader:not([data-pending="true"]) .sg-loading-card {
+  #global-loader .sg-loading-card {
     opacity: 0;
     transform: translateY(8px) scale(0.965);
   }
@@ -1018,10 +1113,6 @@ html:not(.dark) .sg-flag {
   opacity: 0;
   pointer-events: none;
   transition: opacity 500ms cubic-bezier(0.22, 1, 0.36, 1) 70ms;
-}
-
-#global-loader[data-fast-exit][data-closing] {
-  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #global-loader[data-closing] .sg-loading-card {
@@ -1052,6 +1143,33 @@ html:not(.dark) .sg-flag {
   letter-spacing: -0.01em;
   color: var(--muted-foreground);
   text-shadow: var(--sg-loader-text-shadow);
+  opacity: 0;
+  transform: translateY(3px);
+  animation: sg-detail-loading-in 220ms cubic-bezier(0.45, 0, 0.55, 1) var(--sg-loading-delay) both;
+}
+
+@keyframes sg-detail-loading-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sg-detail-loading-whisper {
+    transform: none;
+    animation-name: sg-detail-loading-fade;
+    animation-duration: 100ms;
+  }
+}
+
+@keyframes sg-detail-loading-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1122,32 +1240,14 @@ html:not(.dark) .sg-flag {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #sg-stage > .km-navbar,
-  #hero-wordmark-wrap,
-  #notice-bar,
-  #overview-hero > .glass-panel,
-  #nodes-panel,
-  #sg-stage > .km-footer,
-  #sg-stage[data-reveal-mode="fast"] > .km-navbar,
-  #sg-stage[data-reveal-mode="fast"] #hero-wordmark-wrap,
-  #sg-stage[data-reveal-mode="fast"] #notice-bar,
-  #sg-stage[data-reveal-mode="fast"] #overview-hero > .glass-panel,
-  #sg-stage[data-reveal-mode="fast"] #nodes-panel,
-  #sg-stage[data-reveal-mode="fast"] > .km-footer,
-  #sg-stage[data-loader-active="true"] > .km-navbar,
-  #sg-stage[data-loader-active="true"] #hero-wordmark-wrap,
-  #sg-stage[data-loader-active="true"] #notice-bar,
-  #sg-stage[data-loader-active="true"] #overview-hero > .glass-panel,
-  #sg-stage[data-loader-active="true"] #nodes-panel,
-  #sg-stage[data-loader-active="true"] > .km-footer {
+  #sg-stage:is([data-loader-active], [data-reveal-mode]) > :is(.km-navbar, .km-footer),
+  #sg-stage:is([data-loader-active], [data-reveal-mode]) :is(#hero-wordmark-wrap, #notice-bar, #nodes-panel, #overview-hero > .glass-panel) {
     transform: none;
-    transition: opacity 100ms ease-out 0ms;
+    transition: opacity 100ms ease-out;
   }
   #global-loader,
-  #global-loader[data-closing],
-  #global-loader[data-fast-exit][data-closing] {
-    transition-duration: 100ms;
-    transition-delay: 0ms;
+  #global-loader[data-closing] {
+    transition: opacity 100ms ease-out;
   }
   #global-loader .sg-loading-card,
   #global-loader[data-closing] .sg-loading-card {
@@ -1155,9 +1255,13 @@ html:not(.dark) .sg-flag {
     transition: opacity 100ms ease-out;
   }
   @starting-style {
-    #global-loader:not([data-pending="true"]) .sg-loading-card {
+    #global-loader .sg-loading-card {
       transform: none;
     }
+  }
+  .sg-probe-dot[data-pulse="true"],
+  .sg-probe-refresh-spin {
+    animation: none;
   }
 }
 

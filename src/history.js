@@ -160,7 +160,7 @@ function taskName(name) {
   return typeof name === 'string' && name.trim() ? name : '';
 }
 
-async function pingHistory(data, uuid, hours, endTime, signal) {
+async function pingHistory(data, uuid, hours, endTime, signal, featuredOrder) {
   const tasks = new Map();
   for (const task of data.tasks ?? []) {
     if (validTaskId(task?.id)) tasks.set(task.id, { api: task, points: [] });
@@ -175,6 +175,11 @@ async function pingHistory(data, uuid, hours, endTime, signal) {
   }
 
   const groups = [...tasks.values()];
+  if (featuredOrder?.size) {
+    // Order both the legend and the plotted samples once, preserving the API order for other tasks.
+    groups.sort((a, b) => (featuredOrder.get(a.api.id) ?? featuredOrder.size)
+      - (featuredOrder.get(b.api.id) ?? featuredOrder.size));
+  }
   const cadences = groups.map(({ api, points }) => {
     points.sort((a, b) => a.time - b.time);
     return measureCadence(points, hours, api.interval > 0 ? api.interval * 1000 : 0);
@@ -239,7 +244,7 @@ async function pingHistory(data, uuid, hours, endTime, signal) {
 }
 
 /** Fetch one tab. Aggregate each record once and retain the time bounds of its display bucket. */
-export async function loadNodeHistory(uuid, hours, tab, signal) {
+export async function loadNodeHistory(uuid, hours, tab, signal, featuredOrder) {
   if (typeof uuid !== 'string' || !uuid) throw new TypeError('A node UUID is required');
   if (!Number.isInteger(hours) || hours <= 0) throw new RangeError('Expected a positive history hour count');
   if (tab !== 'load' && tab !== 'ping') throw new TypeError('Unknown history tab');
@@ -248,5 +253,5 @@ export async function loadNodeHistory(uuid, hours, tab, signal) {
   if (tab === 'load') params.set('load_type', 'all');
   const data = await getData(`/api/records/${tab}?${params}`, signal);
   const endTime = Date.now();
-  return tab === 'load' ? loadHistory(data, uuid, hours, endTime) : pingHistory(data, uuid, hours, endTime, signal);
+  return tab === 'load' ? loadHistory(data, uuid, hours, endTime) : pingHistory(data, uuid, hours, endTime, signal, featuredOrder);
 }

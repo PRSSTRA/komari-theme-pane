@@ -1,11 +1,24 @@
 import escapeHtml from 'escape-html';
 import morphdom from 'morphdom';
 import { bindTooltips, positionMenu } from './floating.js';
-import { loadDashboard, normalizeNodes, watchTelemetry, login, saveThemeSettings, readFeaturedNodes } from './komari.js';
+import {
+  loadDashboard,
+  normalizeNodes,
+  watchTelemetry,
+  login,
+  saveThemeSettings,
+  readFeaturedNodes,
+  loadPingNodeIds,
+  DEFAULT_REFRESH_SECONDS,
+  MIN_REFRESH_SECONDS,
+  MAX_REFRESH_SECONDS,
+  normalizeRefreshInterval,
+} from './komari.js';
 import { loadNodeHistory } from './history.js';
 import { continentForRegion } from './country-continents.js';
 import {
   createGlobalLoader,
+  LOADING_INDICATOR_DELAY_MS,
   SWEEP_EFFECTS,
   EFFECT_META,
   normalizeEffect,
@@ -18,10 +31,9 @@ const cachedLoadingEffectKey = 'komari-pane-cached-loading-effect';
 const preferences = readPreferences();
 
 function readPreferences() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(preferencesKey));
-    return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
-  } catch { return {}; }
+  let stored;
+  try { stored = JSON.parse(localStorage.getItem(preferencesKey)); } catch {}
+  return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
 }
 
 function readCachedLoadingEffect() {
@@ -33,8 +45,11 @@ function cacheLoadingEffect(effect) {
 }
 
 const defaultSiteSettings = { hero_title: 'Komari Pane', featured_nodes: [], site_notice: '', loading_effect: readCachedLoadingEffect() };
+const REFRESH_PRESET_SECONDS = [1, 2, 5, 10, 0];
 const defaultPreferences = {
+  view: "card",
   card_density: "comfortable",
+  refresh_interval: DEFAULT_REFRESH_SECONDS,
   show_summary_bar: true,
   show_event_feed: true,
   show_world_map: true,
@@ -49,10 +64,90 @@ const defaultPreferences = {
   reduce_transparency: false,
 };
 
+const displayChoices = { view: ["card", "table"], card_density: ["compact", "comfortable", "roomy"] };
+
 function pickDisplayPreferences(settings) {
-  return Object.fromEntries(Object.entries(defaultPreferences)
-    .filter(([key, defaultValue]) => Object.hasOwn(settings ?? {}, key) && typeof settings[key] === typeof defaultValue)
-    .map(([key]) => [key, settings[key]]));
+  const result = {};
+  for (const key of Object.keys(defaultPreferences)) {
+    if (!Object.hasOwn(settings ?? {}, key)) continue;
+    const raw = settings[key];
+    if (key === "refresh_interval") {
+      const parsed = normalizeRefreshInterval(raw, null);
+      if (parsed !== null) result[key] = parsed;
+      continue;
+    }
+    if (displayChoices[key] ? displayChoices[key].includes(raw) : typeof raw === "boolean") {
+      result[key] = raw;
+    }
+  }
+  return result;
+}
+
+function readDisplayOverrides({ displayOverrides, settings }) {
+  if (displayOverrides !== undefined) return pickDisplayPreferences(displayOverrides);
+  const legacy = pickDisplayPreferences(settings);
+  // The old full snapshot mixed inherited defaults with edits. Keep deviations;
+  // default-valued entries have no record of whether the visitor chose them.
+  const keys = Object.keys(defaultPreferences).filter(key => key !== "view" && key !== "refresh_interval");
+  if (keys.every(key => Object.hasOwn(legacy, key))) {
+    for (const key of keys) {
+      if (legacy[key] === defaultPreferences[key]) delete legacy[key];
+    }
+  }
+  return legacy;
+}
+
+let displayOverrides = readDisplayOverrides(preferences);
+let siteDisplayDefaults = {};
+let telemetryCtrl = null;
+
+function readSiteDisplayDefaults(settings) {
+  return pickDisplayPreferences({
+    view: { cards: "card", table: "table" }[settings.default_view],
+    card_density: { compact: "compact", standard: "comfortable", roomy: "roomy" }[settings.default_density],
+    refresh_interval: settings.default_refresh_interval,
+    show_world_map: settings.default_show_map,
+    show_summary_bar: settings.default_show_network,
+    show_event_feed: settings.default_show_events,
+    show_solar_terminator: settings.default_show_terminator,
+  });
+}
+
+function applyDisplayPreferences() {
+  Object.assign(state.settings, defaultPreferences, siteDisplayDefaults, displayOverrides);
+  const intervalMs = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) * 1000;
+  if (telemetryCtrl) {
+    telemetryCtrl.setIntervalMs(intervalMs);
+  } else if (!state.privateSite && (state.connection === "live" || state.connection === "paused")) {
+    state.connection = intervalMs === 0 ? "paused" : "live";
+  }
+}
+
+function setDisplayPreferences(changes) {
+  Object.assign(displayOverrides, changes);
+  applyDisplayPreferences();
+  storePreferences({ displayOverrides });
+  renderAll();
+}
+
+function setRefreshInterval(seconds) {
+  const parsed = normalizeRefreshInterval(seconds, null);
+  if (parsed === null) return false;
+  setDisplayPreferences({ refresh_interval: parsed });
+  return true;
+}
+
+function readFeaturedPingTaskOrder(value) {
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return new Map(); }
+  }
+  const order = new Map();
+  if (Array.isArray(value)) {
+    for (const id of value) {
+      if (Number.isSafeInteger(id) && id > 0 && !order.has(id)) order.set(id, order.size);
+    }
+  }
+  return order;
 }
 
 // ---- 208x96 High-Res World Map Silhouette sampled directly from user's 1024x473 PNG ----
@@ -117,16 +212,16 @@ function resolveAppearance(mode) {
 }
 
 const state = {
-  appearance: preferences.appearance === "system" || preferences.appearance === "light" ? preferences.appearance : "dark",
+  appearance: document.documentElement.dataset.appearance ?? "dark",
   theme: "dark",      // resolved: "dark" | "light"
-  lang: preferences.lang === "en" ? "en" : "zh-CN",
-  view: "card",
+  lang: document.documentElement.lang,
   group: "ALL",
   search: "",
   onlyOnline: false,
   sortBy: "weight",
   sortMenuOpen: false,
   viewOptionsOpen: false,
+  probeMenuOpen: false,
   drawerOpen: false,
   selectedNodeId: null,
   hoveredClusterKey: null,
@@ -139,9 +234,10 @@ const state = {
   detailPingExpanded: false,
   loggedIn: false,
   pinnedSearch: "",
-  settings: { ...defaultSiteSettings, ...defaultPreferences, ...pickDisplayPreferences(preferences.settings) },
+  settings: { ...defaultSiteSettings, ...defaultPreferences, ...displayOverrides },
   nodes: [],
   connection: 'connecting',
+  lastSyncAt: 0,
   loading: true,
   loadingStage: 'connecting',
   privateSite: false,
@@ -167,7 +263,6 @@ const I18N = {
     eventsAlerts: "异常",
     eventsHealthy: "全部节点运行平稳 · 实时监听中",
     eventsEmptyAlerts: "当前无异常告警",
-    todayTraffic: "今日",
     totalTraffic: "累计",
     online: "在线",
     highLoad: "高载",
@@ -196,7 +291,6 @@ const I18N = {
     eventsAlerts: "Alerts",
     eventsHealthy: "All nodes healthy · Listening",
     eventsEmptyAlerts: "No active alerts",
-    todayTraffic: "Today",
     totalTraffic: "Total",
     online: "Online",
     highLoad: "High Load",
@@ -257,6 +351,26 @@ const FLAG_SVGS = {
   TW: `<svg viewBox="0 0 24 18"><rect width="24" height="18" fill="#fe2b1e"/><rect width="12" height="9" fill="#002299"/><circle cx="6" cy="4.5" r="2.2" fill="#f7f8fa"/></svg>`,
   FR: `<svg viewBox="0 0 24 18"><rect width="8" height="18" fill="#1d3c8e"/><rect x="8" width="8" height="18" fill="#f7f8fa"/><rect x="16" width="8" height="18" fill="#d92b36"/></svg>`,
   CA: `<svg viewBox="0 0 24 18"><rect width="6" height="18" fill="#d8262e"/><rect x="6" width="12" height="18" fill="#f7f8fa"/><rect x="18" width="6" height="18" fill="#d8262e"/><path d="M12,4.2 L13.1,7 L15.4,6.4 L14.4,8.7 L16,9.7 L13.5,10.5 L13.8,12 L12.4,11.6 L12.4,14 L11.6,14 L11.6,11.6 L10.2,12 L10.5,10.5 L8,9.7 L9.6,8.7 L8.6,6.4 L10.9,7 Z" fill="#d8262e"/></svg>`,
+  RU: `<svg viewBox="0 0 24 18"><path fill="#f7f8fa" d="M0 0h24v6H0z"/><path fill="#2455a6" d="M0 6h24v6H0z"/><path fill="#ce2939" d="M0 12h24v6H0z"/></svg>`,
+  FI: `<svg viewBox="0 0 24 18"><path fill="#f7f8fa" d="M0 0h24v18H0z"/><path fill="#174480" d="M7 0h4v18H7zM0 7h24v4H0z"/></svg>`,
+  CH: `<svg viewBox="0 0 24 18"><path fill="#d62828" d="M0 0h24v18H0z"/><path fill="#f7f8fa" d="M10.4 3.8h3.2v3.6h3.6v3.2h-3.6v3.6h-3.2v-3.6H6.8V7.4h3.6z"/></svg>`,
+  PL: `<svg viewBox="0 0 24 18"><path fill="#f7f8fa" d="M0 0h24v9H0z"/><path fill="#dc2440" d="M0 9h24v9H0z"/></svg>`,
+  SE: `<svg viewBox="0 0 24 18"><path fill="#17689b" d="M0 0h24v18H0z"/><path fill="#f5ca31" d="M7 0h3.5v18H7zM0 7.25h24v3.5H0z"/></svg>`,
+  NO: `<svg viewBox="0 0 24 18"><path fill="#bd2938" d="M0 0h24v18H0z"/><path fill="#f7f8fa" d="M6 0h6v18H6zM0 6h24v6H0z"/><path fill="#17365f" d="M7.5 0h3v18h-3zM0 7.5h24v3H0z"/></svg>`,
+  IT: `<svg viewBox="0 0 24 18"><path fill="#168852" d="M0 0h8v18H0z"/><path fill="#f7f8fa" d="M8 0h8v18H8z"/><path fill="#ce2b37" d="M16 0h8v18h-8z"/></svg>`,
+  ES: `<svg viewBox="0 0 24 18"><path fill="#bf2335" d="M0 0h24v18H0z"/><path fill="#f5bd2e" d="M0 4.5h24v9H0z"/><path fill="#a62539" d="M5.1 7.3h4.6v3.3c0 1.1-1.1 1.7-2.3 2-1.2-.3-2.3-.9-2.3-2zM5.8 6.8l.2-1 .8.5.6-.7.6.7.8-.5.2 1z"/><path fill="#f7f8fa" d="M7.4 7.7h1.8v1.6H7.4zm-1.8 1.6h1.8v1.8H5.6z"/><path stroke="#a62539" stroke-width=".65" d="M4.3 8v3.2m6.2-3.2v3.2"/></svg>`,
+  IE: `<svg viewBox="0 0 24 18"><path fill="#17966b" d="M0 0h8v18H0z"/><path fill="#f7f8fa" d="M8 0h8v18H8z"/><path fill="#ef8949" d="M16 0h8v18h-8z"/></svg>`,
+  LU: `<svg viewBox="0 0 24 18"><path fill="#e63848" d="M0 0h24v6H0z"/><path fill="#f7f8fa" d="M0 6h24v6H0z"/><path fill="#36a9dc" d="M0 12h24v6H0z"/></svg>`,
+  AT: `<svg viewBox="0 0 24 18"><path fill="#df263c" d="M0 0h24v18H0z"/><path fill="#f7f8fa" d="M0 6h24v6H0z"/></svg>`,
+  IN: `<svg viewBox="0 0 24 18"><path fill="#ef963c" d="M0 0h24v6H0z"/><path fill="#f7f8fa" d="M0 6h24v6H0z"/><path fill="#178443" d="M0 12h24v6H0z"/><g fill="none" stroke="#202f78"><circle cx="12" cy="9" r="2.1" stroke-width=".45"/><path d="M10 9h4m-2-2v4m-1.4-3.4 2.8 2.8m0-2.8-2.8 2.8" stroke-width=".3"/></g></svg>`,
+  VN: `<svg viewBox="0 0 24 18"><path fill="#da2635" d="M0 0h24v18H0z"/><path fill="#ffda42" d="m12 3.5 1.25 3.85h4.05l-3.28 2.38 1.25 3.85L12 11.2l-3.27 2.38 1.25-3.85L6.7 7.35h4.05z"/></svg>`,
+  MY: `<svg viewBox="0 0 24 18"><path fill="#f7f8fa" d="M0 0h24v18H0z"/><path stroke="#cc2938" stroke-width="1.286" d="M0 .643h24M0 3.214h24M0 5.786h24M0 8.357h24M0 10.929h24M0 13.5h24M0 16.071h24"/><path fill="#172b68" d="M0 0h13v10.286H0z"/><path fill="#ffcf36" d="M7.5 2.3a3.3 3.3 0 1 0 0 5.7 3 3 0 0 1 0-5.7zM9 2.55l.4 1.55 1.34-1-.52 1.58 1.62-.19-1.25 1.04 1.54.62-1.61.34.91 1.37L10 7.18l.12 1.58L9 7.56l-1.12 1.2L8 7.18l-1.43.68.91-1.37-1.61-.34 1.54-.62-1.25-1.04 1.62.19-.52-1.58 1.34 1z" transform="translate(.15 -.35)"/></svg>`,
+  TH: `<svg viewBox="0 0 24 18"><path fill="#bd2b3c" d="M0 0h24v18H0z"/><path fill="#f7f8fa" d="M0 3h24v12H0z"/><path fill="#29264e" d="M0 6h24v6H0z"/></svg>`,
+  ID: `<svg viewBox="0 0 24 18"><path fill="#dc2935" d="M0 0h24v9H0z"/><path fill="#f7f8fa" d="M0 9h24v9H0z"/></svg>`,
+  BR: `<svg viewBox="0 0 24 18"><path fill="#19874e" d="M0 0h24v18H0z"/><path fill="#f8ce37" d="M12 2.6 22 9l-10 6.4L2 9z"/><circle cx="12" cy="9" r="4" fill="#223a82"/><path fill="#f7f8fa" d="M8.2 7.9c2.7-.4 5.5.6 7.6 2.3l-.42 1c-2.03-1.72-4.6-2.6-7.34-2.24zM10 10h.6v.6H10zm2.1.9h.55v.55h-.55z"/></svg>`,
+  TR: `<svg viewBox="0 0 24 18"><path fill="#df2735" d="M0 0h24v18H0z"/><circle cx="9.3" cy="9" r="4.65" fill="#f7f8fa"/><circle cx="10.6" cy="9" r="3.72" fill="#df2735"/><path fill="#f7f8fa" d="m17.35 6.55-.16 1.8 1.66.71-1.77.4-.17 1.8-.93-1.55-1.76.4 1.2-1.36-.93-1.56 1.67.71z"/></svg>`,
+  AE: `<svg viewBox="0 0 24 18"><path fill="#16804d" d="M0 0h24v6H0z"/><path fill="#f7f8fa" d="M0 6h24v6H0z"/><path fill="#17191e" d="M0 12h24v6H0z"/><path fill="#d72d39" d="M0 0h6.5v18H0z"/></svg>`,
+  MO: `<svg viewBox="0 0 24 18"><path fill="#137c69" d="M0 0h24v18H0z"/><path fill="#f4d343" d="m12 2.5.3 1h1.05l-.85.6.32 1-.82-.62-.82.62.32-1-.85-.6h1.05z"/><g fill="#f4d343"><circle cx="7.3" cy="6.4" r=".62"/><circle cx="9.3" cy="4.8" r=".62"/><circle cx="14.7" cy="4.8" r=".62"/><circle cx="16.7" cy="6.4" r=".62"/></g><path fill="#f7f8fa" d="M12 6c1.25 1.3 1.55 2.7.7 4.15 1-1.5 2.4-2.25 4.2-2.25-.4 2.35-2.4 3.8-4.9 4.1-2.5-.3-4.5-1.75-4.9-4.1 1.8 0 3.2.75 4.2 2.25C10.45 8.7 10.75 7.3 12 6zM7.2 12.5h9.6l-.7.7H7.9zm1.4 1.3h6.8l-1.2.7H9.8zM10.6 15h2.8l-1.4.55z"/></svg>`,
 };
 
 function renderFlagBadge(region, size = "md") {
@@ -685,7 +799,7 @@ function sortNodesBySeverity(nodes) {
   });
 }
 
-// Real-time Solar Terminator (晨昏线) astronomy helper + UTC+8 clock
+// Real-time Solar Terminator (晨昏线) astronomy helper
 function getSolarSubpoint(nowMs) {
   const d = new Date(nowMs);
   const startOfYear = Date.UTC(d.getUTCFullYear(), 0, 0);
@@ -699,10 +813,18 @@ function getSolarSubpoint(nowMs) {
   };
 }
 
-function formatUtc8Time(nowMs) {
-  const d = new Date(nowMs + 8 * 3600 * 1000);
+function renderMapClock(nowMs) {
+  const date = new Date(nowMs);
   const pad2 = (n) => String(n).padStart(2, "0");
-  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+  const minutesEast = -date.getTimezoneOffset();
+  const hours = Math.floor(Math.abs(minutesEast) / 60);
+  const minutes = Math.abs(minutesEast) % 60;
+  const offset = minutesEast === 0 ? "UTC"
+    : `UTC${minutesEast < 0 ? "-" : "+"}${hours}${minutes ? `:${pad2(minutes)}` : ""}`;
+  const label = document.getElementById("map-clock-offset");
+  if (label.textContent !== offset) label.textContent = offset;
+  document.getElementById("map-clock-time").textContent =
+    `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
 // Static Pattern Waves + Solar Terminator field cache (refreshes cleanly on resize, theme change, or UTC minute tick)
@@ -813,6 +935,9 @@ function ensurePatternWavesField(width, height, isLight, showTerminator) {
   // Pass 2: screen-space SDF normalization (sinAlt / |grad sinAlt|) for a uniformly crisp Pattern Waves terminator highlight
   if (showTerminator) {
     const shineScale = pwClamp(PW_CFG.shine / 0.75, 0.2, 2.0);
+    const coreWidth = isLight ? 0.95 : 1.0;
+    const haloWidth = isLight ? 2.1 : 2.5;
+    const haloStrength = isLight ? 0.22 : 0.24;
     for (let r = 0; r < rows; r++) {
       const rUp = r > 0 ? r - 1 : 0;
       const rDn = r < rows - 1 ? r + 1 : rows - 1;
@@ -827,11 +952,11 @@ function ensurePatternWavesField(width, height, isLight, showTerminator) {
         const gradMag = Math.max(Math.hypot(dsx, dsy), 0.0045);
         const dCells = s / gradMag;
 
-        // Day/night smooth transition across terminator + crisp 3-cell specular terminator ribbon
+        // Keep the day/night transition independent of the narrow specular ribbon.
         const dayF = pwSmoothstep(-2.4, 3.4, dCells);
         const dome = Math.pow(pwClamp(s, 0, 1), 0.85);
-        const coreGlow = Math.exp(-Math.pow(dCells / (isLight ? 1.42 : 1.5), 2));
-        const haloGlow = Math.exp(-Math.pow(dCells / (isLight ? 3.5 : 4.2), 2)) * (isLight ? 0.22 : 0.24);
+        const coreGlow = Math.exp(-Math.pow(dCells / coreWidth, 2));
+        const haloGlow = Math.exp(-Math.pow(dCells / haloWidth, 2)) * haloStrength;
         const tGlow = pwClamp((coreGlow + haloGlow) * shineScale, 0, 1);
 
         dayFactor[idx] = dayF;
@@ -1276,8 +1401,7 @@ function initWorldMapInteractions() {
       state.hoveredClusterKey = null;
       tooltip.classList.add("hidden");
       drawWorldMapCanvas();
-      state.selectedNodeId = hit.nodes[0].uuid;
-      renderDetailModal();
+      openDetailRoute(hit.nodes[0].uuid);
     } else {
       state.pinnedClusterKey = state.pinnedClusterKey === hit.key ? null : hit.key;
       drawWorldMapCanvas();
@@ -1356,8 +1480,7 @@ function positionMapTooltip(cluster, interactive) {
           state.hoveredClusterKey = null;
           tooltip.classList.add("hidden");
           drawWorldMapCanvas();
-          state.selectedNodeId = rowBtn.getAttribute("data-pick-node");
-          renderDetailModal();
+          openDetailRoute(rowBtn.getAttribute("data-pick-node"));
         });
       });
     }
@@ -1413,15 +1536,10 @@ function renderOverviewLayout() {
   const visibleCount = (showMap ? 1 : 0) + (showSummary ? 1 : 0) + (showEvents ? 1 : 0);
   const hasHero = visibleCount > 0;
 
-  const mapClockEl = document.getElementById("map-utc8-clock");
-  if (mapClockEl) {
-    mapClockEl.classList.toggle("hidden", !showClock);
-    mapClockEl.classList.toggle("inline-flex", showClock);
-    if (showClock) {
-      const clockTimeEl = document.getElementById("map-utc8-time");
-      if (clockTimeEl) clockTimeEl.textContent = formatUtc8Time(Date.now());
-    }
-  }
+  const mapClockEl = document.getElementById("map-clock");
+  mapClockEl.classList.toggle("hidden", !showClock);
+  mapClockEl.classList.toggle("inline-flex", showClock);
+  if (showClock) renderMapClock(Date.now());
 
   // Keep wordmark tucked behind the top panels when hero is visible; cleanly spaced if all hero panels are hidden
   wordmarkWrap.className = hasHero
@@ -1459,31 +1577,33 @@ function renderOverviewLayout() {
     }
   }
 
+  const roomy = state.settings.card_density === "roomy";
+
   if (!showSummary) {
     summaryPanel.className = "hidden";
   } else if (visibleCount === 3) {
     // When 3 panels are enabled and width < xl (not enough for 3 columns), Network & Traffic drops to full-width row 2 (order-3)
     // while Live Events swaps up beside the map (order-2); on xl+, Network & Traffic sits in the middle column (xl:order-2).
-    summaryPanel.className = "glass-panel relative order-3 flex h-[280px] min-w-0 flex-col overflow-hidden rounded-lg lg:col-span-2 xl:order-2 xl:col-span-1 xl:h-full xl:min-h-0";
+    summaryPanel.className = `glass-panel relative order-3 flex ${roomy ? "h-[300px]" : "h-[280px]"} min-w-0 flex-col overflow-hidden rounded-lg lg:col-span-2 xl:order-2 xl:col-span-1 xl:h-full xl:min-h-0`;
   } else if (showMap) {
-    summaryPanel.className = "glass-panel relative order-2 flex h-full min-h-[280px] min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0";
+    summaryPanel.className = `glass-panel relative order-2 flex h-full ${roomy ? "min-h-[300px]" : "min-h-[280px]"} min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0`;
   } else {
-    summaryPanel.className = "glass-panel relative order-1 flex h-[320px] min-w-0 flex-col overflow-hidden rounded-lg sm:h-[340px]";
+    summaryPanel.className = `glass-panel relative order-1 flex ${roomy ? "h-[340px] sm:h-[360px]" : "h-[320px] sm:h-[340px]"} min-w-0 flex-col overflow-hidden rounded-lg`;
   }
 
   if (!showEvents) {
     eventPanel.className = "hidden";
   } else if (visibleCount === 3) {
-    eventPanel.className = "glass-panel relative order-2 flex min-h-[240px] min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0 xl:order-3";
-    if (eventInner) eventInner.className = "flex max-h-[260px] min-h-0 flex-1 flex-col lg:absolute lg:inset-0 lg:max-h-none";
+    eventPanel.className = `glass-panel relative order-2 flex ${roomy ? "min-h-[260px]" : "min-h-[240px]"} min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0 xl:order-3`;
+    if (eventInner) eventInner.className = `flex ${roomy ? "max-h-[280px]" : "max-h-[260px]"} min-h-0 flex-1 flex-col lg:absolute lg:inset-0 lg:max-h-none`;
   } else if (visibleCount === 2 && showMap) {
-    eventPanel.className = "glass-panel relative order-2 flex min-h-[260px] min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0";
-    if (eventInner) eventInner.className = "flex max-h-[260px] min-h-0 flex-1 flex-col lg:absolute lg:inset-0 lg:max-h-none";
+    eventPanel.className = `glass-panel relative order-2 flex ${roomy ? "min-h-[280px]" : "min-h-[260px]"} min-w-0 flex-col overflow-hidden rounded-lg lg:min-h-0`;
+    if (eventInner) eventInner.className = `flex ${roomy ? "max-h-[280px]" : "max-h-[260px]"} min-h-0 flex-1 flex-col lg:absolute lg:inset-0 lg:max-h-none`;
   } else if (visibleCount === 2) {
-    eventPanel.className = "glass-panel relative order-2 flex h-[320px] min-w-0 flex-col overflow-hidden rounded-lg sm:h-[340px]";
+    eventPanel.className = `glass-panel relative order-2 flex ${roomy ? "h-[340px] sm:h-[360px]" : "h-[320px] sm:h-[340px]"} min-w-0 flex-col overflow-hidden rounded-lg`;
     if (eventInner) eventInner.className = "flex h-full min-h-0 flex-1 flex-col";
   } else {
-    eventPanel.className = "glass-panel relative order-1 flex h-[300px] min-w-0 flex-col overflow-hidden rounded-lg";
+    eventPanel.className = `glass-panel relative order-1 flex ${roomy ? "h-[320px]" : "h-[300px]"} min-w-0 flex-col overflow-hidden rounded-lg`;
     if (eventInner) eventInner.className = "flex h-full min-h-0 flex-1 flex-col";
   }
 }
@@ -1622,7 +1742,7 @@ function renderEventFeed() {
   const showHeaderConnectionStatus = !state.privateSite && (
     state.connection === "disconnected" ||
     state.connection === "stale" ||
-    (state.nodes.length > 0 && state.connection !== "live")
+    (state.nodes.length > 0 && state.connection !== "live" && state.connection !== "paused")
   );
   const evTitleEl = document.getElementById("event-feed-title");
   if (evTitleEl) evTitleEl.textContent = t("eventsTitle");
@@ -1678,7 +1798,7 @@ function renderEventFeed() {
   `;
   }).join("") : showHeaderConnectionStatus ? "" : `
     <div class="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 text-center text-[11.5px]" style="color: var(--muted-foreground);">
-      <span class="h-[6px] w-[6px] rounded-[1.5px]" style="background: ${state.connection === 'live' ? 'var(--sg-success)' : 'var(--sg-warn)'};"></span>
+      <span class="h-[6px] w-[6px] rounded-[1.5px]" style="background: ${state.connection === 'live' ? 'var(--sg-success)' : state.connection === 'paused' ? 'var(--sg-subtle-fg)' : 'var(--sg-warn)'};"></span>
       <span>${state.connection === 'live' ? t(state.eventFilter === "alert" ? "eventsEmptyAlerts" : "eventsHealthy") : connectionMessage()}</span>
     </div>
   `;
@@ -1688,8 +1808,7 @@ function renderEventFeed() {
     listEl.innerHTML = nextListHtml;
     listEl.querySelectorAll("[data-event-node]").forEach((row) => {
       row.addEventListener("click", () => {
-        state.selectedNodeId = row.getAttribute("data-event-node");
-        renderDetailModal();
+        openDetailRoute(row.getAttribute("data-event-node"));
       });
     });
   }
@@ -1716,6 +1835,18 @@ function fmtRateTick(mbps) {
   }
   const gb = bps / (1024 * 1024 * 1024);
   return `${gb >= 10 ? Math.round(gb) : gb.toFixed(1)}G`;
+}
+
+function calcRateCeiling(arr) {
+  const peak = arr.reduce((max, v) => (Number.isFinite(v) && v > max ? v : max), 0);
+  if (peak < 1) {
+    const kbPeak = Math.max(10, peak * 1024);
+    const kbStep = kbPeak >= 500 ? 200 : kbPeak >= 200 ? 100 : kbPeak >= 80 ? 50 : kbPeak >= 20 ? 20 : 10;
+    return (Math.ceil((kbPeak * 1.15) / kbStep) * kbStep) / 1024;
+  }
+  const rawMax = Math.max(2, peak);
+  const step = rawMax >= 800 ? 200 : rawMax >= 400 ? 100 : rawMax >= 200 ? 50 : rawMax >= 80 ? 20 : rawMax >= 30 ? 10 : rawMax >= 10 ? 5 : 2;
+  return Math.ceil((rawMax * 1.15) / step) * step;
 }
 
 const netTelemetry = {
@@ -1804,8 +1935,7 @@ function drawNetSlatsChartCanvas() {
   const cell = document.getElementById("network-traffic-cell");
   if (!canvas || !cell) return;
 
-  // Use unscaled layout metrics (offsetWidth/offsetHeight) instead of getBoundingClientRect()
-  // so #overview-hero's scale(0.994) reveal transform never under-sizes the chart or shifts ticks on settle.
+  // Use layout dimensions so the canvas grid stays aligned with the chart ticks.
   const W = cell.offsetWidth;
   const H = cell.offsetHeight;
   if (W < 10 || H < 10) return;
@@ -1869,13 +1999,8 @@ function drawNetSlatsChartCanvas() {
 
   const { upSamples, downSamples, times, startLabel, endLabel } = liveNetworkWindow(cols);
 
-  const calcCeiling = (arr) => {
-    const rawMax = Math.max(200, ...arr);
-    const step = rawMax >= 800 ? 200 : rawMax >= 400 ? 100 : 50;
-    return Math.ceil((rawMax * 1.1) / step) * step;
-  };
-  const upMax = calcCeiling(upSamples);
-  const downMax = calcCeiling(downSamples);
+  const upMax = calcRateCeiling(upSamples);
+  const downMax = calcRateCeiling(downSamples);
 
   netUnifiedMeta = {
     cols,
@@ -2049,12 +2174,9 @@ function renderSummary({ draw = true } = {}) {
           <div class="sg-panel-header flex-wrap">
             <h2 class="sg-panel-title shrink-0">
               <svg class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-              <span id="net-title-label"></span>
+              <span id="net-title-label" class="sg-panel-text"></span>
             </h2>
-            <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mono-num text-[10px] sm:text-[10.5px]">
-              <span id="net-today" class="pointer-events-auto whitespace-nowrap" style="color: var(--sg-subtle-fg);"><span id="net-today-label"></span> <strong class="font-medium" style="color: var(--foreground);">—</strong></span>
-              <span class="whitespace-nowrap" style="color: var(--sg-subtle-fg);"><span id="net-total-label"></span> <strong id="net-total-val" class="font-medium" style="color: var(--foreground);"></strong></span>
-            </div>
+            <span class="sg-panel-meta sg-panel-text block mono-num whitespace-nowrap text-[10px] sm:text-[10.5px]" style="color: var(--sg-subtle-fg);"><span id="net-total-label"></span> <strong id="net-total-val" class="font-medium" style="color: var(--foreground);"></strong></span>
           </div>
           <div class="flex items-baseline justify-between gap-2">
             <span id="net-up-label" class="whitespace-nowrap text-[10.5px]" style="color: var(--muted-foreground);"></span>
@@ -2155,8 +2277,6 @@ function renderSummary({ draw = true } = {}) {
   const upParts = formatRateParts(totalUp);
   const downParts = formatRateParts(totalDown);
   setTxt("net-title-label", t("networkTitle"));
-  setTxt("net-today-label", t("todayTraffic"));
-  document.getElementById("net-today").title = bilingual('Komari 未提供今日流量总计', 'Komari does not report a daily traffic total');
   setTxt("net-total-label", t("totalTraffic"));
   setTxt("net-total-val", state.nodes.length ? formatTrafficGB(totalTraffic) : "—");
   setTxt("net-up-label", `↑ ${upLabel}`);
@@ -2169,8 +2289,312 @@ function renderSummary({ draw = true } = {}) {
   if (draw) drawNetSlatsChartCanvas();
 }
 
-function clampMenuInViewport(rootEl, menuEl) {
-  if (menuEl?.dataset.open === 'true') void positionMenu(rootEl, menuEl);
+function clampMenuInViewport(rootEl, menuEl, placement = 'bottom-end') {
+  if (menuEl?.dataset.open === 'true') void positionMenu(rootEl, menuEl, placement);
+}
+
+let probeRefreshSpinTimer = 0;
+
+function triggerManualRefresh() {
+  const icon = document.getElementById("probe-refresh-icon");
+  if (icon) {
+    icon.classList.remove("sg-probe-refresh-spin");
+    void icon.offsetWidth;
+    icon.classList.add("sg-probe-refresh-spin");
+    clearTimeout(probeRefreshSpinTimer);
+    probeRefreshSpinTimer = setTimeout(() => icon.classList.remove("sg-probe-refresh-spin"), 540);
+  }
+  if (telemetryCtrl) {
+    telemetryCtrl.refreshNow();
+  } else if (!state.privateSite && !state.loading && state.connection === "disconnected") {
+    void refreshDashboard().catch(() => {});
+  }
+}
+
+function formatRefreshBadge(seconds, isZh) {
+  if (seconds === 0) return isZh ? "已暂停" : "Paused";
+  return `${seconds}s`;
+}
+
+function setProbeCustomError(msg = "") {
+  const input = document.getElementById("probe-custom-seconds");
+  const errEl = document.getElementById("probe-custom-error");
+  if (errEl) errEl.textContent = msg;
+  if (input) {
+    if (msg) input.setAttribute("aria-invalid", "true");
+    else input.removeAttribute("aria-invalid");
+  }
+}
+
+function validateAndApplyCustomSeconds({ focusOnError = false } = {}) {
+  const input = document.getElementById("probe-custom-seconds");
+  if (!input) return false;
+  const raw = input.value.trim();
+  const isZh = state.lang === "zh-CN";
+  if (!raw) {
+    setProbeCustomError(isZh ? `请输入 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 之间的整数秒数` : `Enter a whole number between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS}`);
+    if (focusOnError) input.focus();
+    return false;
+  }
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isInteger(n) || n < MIN_REFRESH_SECONDS || n > MAX_REFRESH_SECONDS) {
+    setProbeCustomError(isZh ? `仅支持 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 秒的整数` : `Use an integer between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS} seconds`);
+    if (focusOnError) input.focus();
+    return false;
+  }
+  setProbeCustomError("");
+  setRefreshInterval(n);
+  return true;
+}
+
+function renderProbeStatus({ syncCustomInput = false } = {}) {
+  const root = document.getElementById("probe-status-root");
+  const trigger = document.getElementById("probe-status-trigger");
+  const menu = document.getElementById("probe-status-menu");
+  if (!root || !trigger || !menu) return;
+
+  if (state.privateSite) {
+    root.hidden = true;
+    state.probeMenuOpen = false;
+    trigger.setAttribute("aria-expanded", "false");
+    menu.setAttribute("data-open", "false");
+    return;
+  }
+  root.hidden = false;
+
+  const isZh = state.lang === "zh-CN";
+  const interval = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS);
+  const total = state.nodes.length;
+  let online = 0;
+  let highLoad = 0;
+  let offline = 0;
+  for (const n of state.nodes) {
+    if (n.online === true) {
+      online++;
+      if (n.cpu >= 88) highLoad++;
+    } else if (n.online === false) {
+      offline++;
+    }
+  }
+
+  const conn = state.connection;
+  const isDisconnected = conn === "disconnected" || conn === "stale";
+  const isConnecting = conn === "connecting" && interval !== 0;
+  const isPaused = conn === "paused" || interval === 0;
+
+  let dotColor = "var(--sg-success)";
+  let pulse = false;
+  let summaryHtml = "";
+  let rateText = formatRefreshBadge(interval, isZh);
+  let showRate = true;
+  let menuTitle = "";
+
+  if (isDisconnected) {
+    dotColor = "var(--sg-danger)";
+    summaryHtml = isZh
+      ? `<span class="sg-probe-compact">中断</span><span class="sg-probe-verbose">连接中断</span>`
+      : `<span class="sg-probe-compact">Offline</span><span class="sg-probe-verbose">Disconnected</span>`;
+    showRate = false;
+    menuTitle = isZh ? "遥测连接中断" : "Telemetry Disconnected";
+  } else if (isConnecting) {
+    dotColor = "var(--sg-warn)";
+    pulse = true;
+    summaryHtml = isZh ? "连接中…" : "Connecting…";
+    showRate = false;
+    menuTitle = isZh ? "正在连接探针…" : "Connecting…";
+  } else if (isPaused) {
+    dotColor = "var(--sg-subtle-fg)";
+    summaryHtml = total > 0
+      ? `${online}/${total}<span class="sg-probe-verbose">${isZh ? " 在线" : " online"}</span>`
+      : (isZh ? "已暂停" : "Paused");
+    showRate = total > 0;
+    menuTitle = isZh ? "实时刷新已暂停" : "Live Refresh Paused";
+  } else {
+    dotColor = total === 0
+      ? "var(--sg-subtle-fg)"
+      : online === 0
+        ? "var(--sg-danger)"
+        : online < total
+          ? "var(--sg-warn)"
+          : "var(--sg-success)";
+    pulse = total > 0 && online > 0;
+    summaryHtml = `${online}/${total}<span class="sg-probe-verbose">${isZh ? " 在线" : " online"}</span>`;
+    menuTitle = isZh ? "实时遥测在线" : "Live Telemetry";
+  }
+
+  const dotEl = document.getElementById("probe-status-dot");
+  const summaryEl = document.getElementById("probe-status-summary");
+  const sepEl = document.getElementById("probe-status-sep");
+  const rateEl = document.getElementById("probe-status-rate");
+  if (dotEl) {
+    dotEl.style.background = dotColor;
+    dotEl.dataset.pulse = String(pulse);
+  }
+  if (summaryEl && summaryEl.innerHTML !== summaryHtml) summaryEl.innerHTML = summaryHtml;
+  if (sepEl) sepEl.hidden = !showRate;
+  if (rateEl) {
+    rateEl.hidden = !showRate;
+    if (rateEl.textContent !== rateText) rateEl.textContent = rateText;
+  }
+
+  const triggerLabel = isZh
+    ? `探针状态：${menuTitle}，${online}/${total} 在线，刷新频率 ${rateText}`
+    : `Probe status: ${menuTitle}, ${online}/${total} online, refresh ${rateText}`;
+  trigger.setAttribute("aria-label", triggerLabel);
+  trigger.setAttribute("aria-expanded", String(state.probeMenuOpen));
+  menu.setAttribute("data-open", String(state.probeMenuOpen));
+
+  if (menu.dataset.langSig !== state.lang) {
+    menu.dataset.langSig = state.lang;
+    menu.innerHTML = `
+      <div class="flex items-center justify-between gap-2 pb-2.5">
+        <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
+          <span id="probe-menu-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
+          <span id="probe-menu-title-text" class="truncate"></span>
+        </h2>
+        <button id="probe-refresh-now" type="button" data-slot="button" data-variant="ghost" class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 items-center gap-1 px-1.5 text-[11px] font-medium">
+          <svg id="probe-refresh-icon" aria-hidden="true" class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          <span>${isZh ? "立即刷新" : "Refresh"}</span>
+        </button>
+      </div>
+
+      <div class="sg-probe-summary-well space-y-1.5 px-2.5 py-2 text-[11px]">
+        <div class="flex items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-success);"></span>
+            <span>${t("online")}</span>
+            <span id="probe-count-online" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+          </span>
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-warn);"></span>
+            <span>${t("highLoad")}</span>
+            <span id="probe-count-high" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+          </span>
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-danger);"></span>
+            <span>${t("offline")}</span>
+            <span id="probe-count-offline" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+          </span>
+        </div>
+        <div class="flex items-center justify-between gap-2 text-[10.5px]" style="color: var(--sg-subtle-fg);">
+          <span class="inline-flex items-center gap-1">
+            <span>${isZh ? "最近同步" : "Last sync"}</span>
+            <span id="probe-last-sync" class="mono-num" style="color: var(--muted-foreground);">—</span>
+          </span>
+          <span>${isZh ? "后台自动暂缓" : "Pauses in bg"}</span>
+        </div>
+      </div>
+
+      <div class="mt-3 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span id="probe-interval-label" class="text-[11px] font-medium" style="color: var(--muted-foreground);">${isZh ? "刷新频率" : "Refresh Interval"}</span>
+          <span id="probe-interval-current" class="mono-num text-[11px] font-medium" style="color: var(--foreground);"></span>
+        </div>
+        ${renderSegmentedTabs({
+          ariaLabelledBy: "probe-interval-label",
+          listClass: "flex h-8 w-full",
+          attr: "data-probe-interval",
+          fullWidth: true,
+          options: [
+            ["1", "1s"],
+            ["2", "2s"],
+            ["5", "5s"],
+            ["10", "10s"],
+            ["0", isZh ? "暂停" : "Pause"],
+          ],
+        })}
+
+        <form id="probe-custom-refresh-form" novalidate class="space-y-1.5 pt-0.5">
+          <label for="probe-custom-seconds" class="block text-[11px]" style="color: var(--muted-foreground);">${isZh ? "自定义秒数（1–60 秒）" : "Custom seconds (1–60s)"}</label>
+          <div class="flex items-center gap-1.5">
+            <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 flex-1 items-center gap-1.5 px-2.5">
+              <input id="probe-custom-seconds" name="seconds" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="probe-custom-error" placeholder="1–60" data-slot="input-group-control" class="mono-num w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" />
+              <span class="shrink-0 text-[11px]" style="color: var(--sg-subtle-fg);">s</span>
+            </div>
+            <button id="probe-custom-apply" type="submit" data-slot="button" data-variant="outline" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-8 shrink-0 items-center justify-center px-2.5 text-[11px] font-medium">${isZh ? "应用" : "Apply"}</button>
+          </div>
+          <p id="probe-custom-error" role="status" aria-live="polite" class="empty:hidden text-[11px]" style="color: var(--sg-danger);"></p>
+        </form>
+      </div>
+    `;
+
+    menu.querySelector("#probe-refresh-now")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      triggerManualRefresh();
+    });
+    menu.querySelectorAll("[data-probe-interval]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const sec = Number(btn.getAttribute("data-probe-interval"));
+        setProbeCustomError("");
+        setRefreshInterval(sec);
+        const input = document.getElementById("probe-custom-seconds");
+        if (input && REFRESH_PRESET_SECONDS.includes(sec)) input.value = "";
+      });
+    });
+    const customForm = menu.querySelector("#probe-custom-refresh-form");
+    const customInput = menu.querySelector("#probe-custom-seconds");
+    customInput?.addEventListener("input", () => setProbeCustomError(""));
+    customInput?.addEventListener("blur", () => {
+      const val = customInput.value.trim();
+      if (!val) {
+        setProbeCustomError("");
+        return;
+      }
+      const n = Number(val);
+      if (!/^\d+$/.test(val) || !Number.isInteger(n) || n < MIN_REFRESH_SECONDS || n > MAX_REFRESH_SECONDS) {
+        setProbeCustomError(state.lang === "zh-CN"
+          ? `仅支持 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 秒的整数`
+          : `Use an integer between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS} seconds`);
+      }
+    });
+    customForm?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      validateAndApplyCustomSeconds({ focusOnError: true });
+    });
+  }
+
+  // Patch live values in-place so telemetry ticks never disrupt typing or focus
+  const menuDot = document.getElementById("probe-menu-dot");
+  if (menuDot) {
+    menuDot.style.background = dotColor;
+    menuDot.dataset.pulse = String(pulse);
+  }
+  const menuTitleEl = document.getElementById("probe-menu-title-text");
+  if (menuTitleEl && menuTitleEl.textContent !== menuTitle) menuTitleEl.textContent = menuTitle;
+  const setCount = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && el.textContent !== val) el.textContent = val;
+  };
+  setCount("probe-count-online", String(online));
+  setCount("probe-count-high", String(highLoad));
+  setCount("probe-count-offline", String(offline));
+  setCount("probe-last-sync", state.lastSyncAt ? fmtClock(state.lastSyncAt) : "—");
+  const isCustomInterval = interval > 0 && !REFRESH_PRESET_SECONDS.includes(interval);
+  const currentIntervalLabel = isCustomInterval
+    ? (isZh ? `自定义 ${interval}s` : `Custom ${interval}s`)
+    : formatRefreshBadge(interval, isZh);
+  setCount("probe-interval-current", currentIntervalLabel);
+
+  menu.querySelectorAll("[data-probe-interval]").forEach((btn) => {
+    const active = Number(btn.getAttribute("data-probe-interval")) === interval;
+    btn.setAttribute("data-active", String(active));
+    btn.setAttribute("aria-pressed", String(active));
+  });
+
+  const customInput = document.getElementById("probe-custom-seconds");
+  if (customInput && (syncCustomInput || document.activeElement !== customInput)) {
+    const desired = isCustomInterval ? String(interval) : "";
+    if (syncCustomInput && customInput.value !== desired) {
+      customInput.value = desired;
+      setProbeCustomError("");
+    }
+  }
+
+  if (state.probeMenuOpen) {
+    clampMenuInViewport(root, menu, "bottom-start");
+  }
 }
 
 let lastSortMenuSig = "";
@@ -2241,12 +2665,12 @@ function renderViewOptionsMenu() {
   const menu = document.getElementById("view-options-menu");
   if (!trigger || !menu) return;
 
-  const isCard = state.view === "card";
+  const isCard = state.settings.view === "card";
   const en = state.lang === "en";
   trigger.setAttribute("aria-expanded", String(state.viewOptionsOpen));
   menu.setAttribute("data-open", String(state.viewOptionsOpen));
 
-  const sig = `${state.view}|${state.lang}|${state.loggedIn}`;
+  const sig = `${state.settings.view}|${state.lang}|${state.loggedIn}`;
   if (lastViewOptionsSig !== sig) {
     lastViewOptionsSig = sig;
     const rawFields = isCard
@@ -2272,29 +2696,10 @@ function renderViewOptionsMenu() {
       ? (en ? "Card Display" : "卡片显示项")
       : (en ? "Table Columns" : "列表显示项");
 
-    const densityBlock = isCard
-      ? `
-        <div class="mb-3 space-y-1.5">
-          <div class="text-[11px] font-medium" style="color: var(--muted-foreground);">${en ? "Card Density" : "卡片密度"}</div>
-          ${renderSegmentedTabs({
-            role: "",
-            listClass: "flex h-8 w-full",
-            attr: "data-vo-density",
-            fullWidth: true,
-            options: [
-              ["comfortable", en ? "Standard" : "标准"],
-              ["compact", en ? "Compact" : "紧凑"],
-            ],
-          })}
-        </div>
-      `
-      : "";
-
     menu.innerHTML = `
       <div class="mb-2.5 flex items-center">
         <span class="text-[11px] font-semibold tracking-tight" style="color: var(--foreground);">${headerTitle}</span>
       </div>
-      ${densityBlock}
       <div class="space-y-1">
         ${fields.map((f) => {
           const icon = VIEW_OPTION_ICONS[f.key] || "";
@@ -2303,11 +2708,12 @@ function renderViewOptionsMenu() {
               <div class="flex min-w-0 items-center gap-2">
                 <span data-vo-icon="${f.key}" class="inline-flex shrink-0 items-center transition-colors duration-150">${icon}</span>
                 <div class="min-w-0">
-                  <div class="truncate text-xs" style="color: var(--foreground);">${f.label}</div>
+                  <div id="vo-label-${f.key}" class="truncate text-xs" style="color: var(--foreground);">${f.label}</div>
+                  ${f.key === "show_tags" ? `<div id="vo-tags-unavailable" hidden class="text-[10px] text-muted-foreground">${en ? "No servers have tags" : "暂无带标签的服务器"}</div>` : ""}
                   ${f.sub ? `<div class="mono-num truncate text-[10px]" style="color: var(--sg-subtle-fg);">${f.sub}</div>` : ""}
                 </div>
               </div>
-              <button type="button" role="switch" data-slot="switch" data-vo-sw="${f.key}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+              <button type="button" role="switch" data-slot="switch" data-vo-sw="${f.key}" aria-labelledby="vo-label-${f.key}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
                 <span data-slot="switch-thumb"></span>
               </button>
             </div>
@@ -2316,40 +2722,31 @@ function renderViewOptionsMenu() {
       </div>
     `;
 
-    menu.querySelectorAll("[data-vo-density]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        state.settings.card_density = btn.getAttribute("data-vo-density");
-        storePreferences();
-        renderAll();
-      });
-    });
-
     menu.querySelectorAll("[data-vo-sw]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         const k = btn.getAttribute("data-vo-sw");
         const next = !state.settings[k];
-        state.settings[k] = next;
-        // One-way open coupling: turning ON either Node Tags or Load & Temp enables both; turning OFF acts independently
+        const changes = { [k]: next };
+        // Enabling either item also enables its companion when available.
         if (next) {
-          if (k === "show_tags") state.settings.show_load_temp = true;
-          else if (k === "show_load_temp") state.settings.show_tags = true;
+          if (k === "show_tags") changes.show_load_temp = true;
+          else if (k === "show_load_temp" && !menu.querySelector('[data-vo-sw="show_tags"]').disabled) changes.show_tags = true;
         }
-        storePreferences();
-        renderAll();
+        setDisplayPreferences(changes);
       });
     });
   }
 
-  // Patch density tabs & switches in-place so CSS thumb/tab transitions run smoothly
-  menu.querySelectorAll("[data-vo-density]").forEach((btn) => {
-    const active = btn.getAttribute("data-vo-density") === state.settings.card_density;
-    btn.setAttribute("data-active", String(active));
-  });
+  // Patch switches in-place so CSS thumb transitions run smoothly
+  const hasNodeTags = state.nodes.some((node) => node.tags.length > 0);
+  menu.querySelector("#vo-tags-unavailable").hidden = hasNodeTags;
   menu.querySelectorAll("[data-vo-sw]").forEach((btn) => {
     const k = btn.getAttribute("data-vo-sw");
-    const checked = Boolean(state.settings[k]);
+    btn.disabled = k === "show_tags" && !hasNodeTags;
+    if (btn.disabled) btn.setAttribute("aria-describedby", "vo-tags-unavailable");
+    else btn.removeAttribute("aria-describedby");
+    const checked = !btn.disabled && Boolean(state.settings[k]);
     btn.setAttribute("aria-checked", String(checked));
     btn.toggleAttribute("data-checked", checked);
     const ic = menu.querySelector(`[data-vo-icon="${k}"]`);
@@ -2425,7 +2822,7 @@ function renderPinnedNodesDrawer() {
   if (cntEl) cntEl.textContent = pinnedSet.size > 0 ? String(pinnedSet.size) : "";
   if (clearBtn) {
     clearBtn.textContent = isZh ? "清空" : "Clear";
-    clearBtn.classList.toggle("hidden", pinnedSet.size === 0);
+    clearBtn.disabled = pinnedSet.size === 0;
   }
   if (searchEl) searchEl.placeholder = isZh ? "筛选服务器…" : "Filter servers…";
   if (emptyEl) emptyEl.textContent = isZh ? "无匹配服务器" : "No matching servers";
@@ -2470,13 +2867,72 @@ function renderPinnedNodesDrawer() {
   if (emptyEl) emptyEl.classList.toggle("hidden", visibleCount > 0);
 }
 
+const noticeTags = new Set(["a", "strong", "b", "em", "i", "code", "br"]);
+const noticeLinkProtocols = new Set(["http:", "https:", "mailto:"]);
+let renderedNotice;
+
+function appendNoticeNodes(target, source) {
+  for (const node of source.childNodes) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      target.append(node.data);
+      continue;
+    }
+    if (node.namespaceURI !== "http://www.w3.org/1999/xhtml") continue;
+    const tag = node.localName;
+    if (tag === "script" || tag === "style") continue;
+
+    let clean = target;
+    if (tag === "a") {
+      const href = node.getAttribute("href")?.trim();
+      let url;
+      try { if (href) url = new URL(href, `${location.origin}/`); } catch {}
+      if (url && noticeLinkProtocols.has(url.protocol)) {
+        clean = document.createElement("a");
+        clean.href = url.href;
+        clean.target = "_blank";
+        clean.rel = "noopener noreferrer";
+        clean.className = "underline underline-offset-2";
+      }
+    } else if (noticeTags.has(tag)) {
+      clean = document.createElement(tag);
+    }
+    appendNoticeNodes(clean, node);
+    if (clean !== target) target.appendChild(clean);
+  }
+}
+
+function renderSiteNotice(notice) {
+  if (notice === renderedNotice) return;
+  renderedNotice = notice;
+  const content = document.getElementById("notice-text");
+  const hasMarkup = /<(?:\/?[a-z]|[!?])/i.test(notice);
+  if (hasMarkup) {
+    // Parse in inert template content and insert only newly created, allowlisted nodes.
+    const template = document.createElement("template");
+    template.innerHTML = notice;
+    const fragment = document.createDocumentFragment();
+    appendNoticeNodes(fragment, template.content);
+    content.replaceChildren(fragment);
+  } else {
+    content.textContent = notice;
+  }
+  content.classList.toggle("truncate", !hasMarkup);
+  content.classList.toggle("wrap-anywhere", hasMarkup);
+  const visible = Boolean(content.textContent.trim());
+  const bar = document.getElementById("notice-bar");
+  bar.classList.toggle("hidden", !visible);
+  bar.classList.toggle("flex", visible);
+}
+
 function renderHeader() {
   state.theme = resolveAppearance(state.appearance);
   document.documentElement.lang = state.lang;
   document.documentElement.style.colorScheme = state.theme;
   document.documentElement.classList.toggle("dark", state.theme === "dark");
+  document.documentElement.setAttribute("data-density", state.settings.card_density);
   const stage = document.getElementById("sg-stage");
   stage.setAttribute("data-theme", state.theme);
+  stage.setAttribute("data-density", state.settings.card_density);
   stage.setAttribute("data-glass", state.settings.reduce_transparency ? "opaque" : "translucent");
   if (globalLoader.isVisible()) {
     globalLoader.setLabel(loaderStageLabel(state.loadingStage));
@@ -2521,6 +2977,7 @@ function renderHeader() {
     managedBtn.setAttribute("title", titleTxt);
     managedBtn.setAttribute("aria-label", titleTxt);
   }
+  document.getElementById("btn-reset-display").textContent = bilingual("恢复站点默认", "Restore site defaults");
 
   const authBtn = document.getElementById("btn-auth");
   const adminLink = document.getElementById("btn-admin");
@@ -2566,10 +3023,10 @@ function renderHeader() {
   // Solid Glass View Switcher Tabs (Card / Table) in Server List Toolbar
   const cardBtn = document.getElementById("btn-view-card");
   const tableBtn = document.getElementById("btn-view-table");
-  cardBtn.setAttribute("data-active", String(state.view === "card"));
-  cardBtn.setAttribute("aria-selected", String(state.view === "card"));
-  tableBtn.setAttribute("data-active", String(state.view === "table"));
-  tableBtn.setAttribute("aria-selected", String(state.view === "table"));
+  cardBtn.setAttribute("data-active", String(state.settings.view === "card"));
+  cardBtn.setAttribute("aria-selected", String(state.settings.view === "card"));
+  tableBtn.setAttribute("data-active", String(state.settings.view === "table"));
+  tableBtn.setAttribute("aria-selected", String(state.settings.view === "table"));
 
   // Solid Glass Online Toggle
   const onlyOnlineBtn = document.getElementById("btn-online-only");
@@ -2626,7 +3083,7 @@ function renderHeader() {
           </div>
 
           <div class="flex items-center justify-between gap-3 pt-0.5">
-            <span class="text-xs" style="color: var(--muted-foreground);">${isZh ? "地图时间显示" : "Map Clock (UTC+8)"}</span>
+            <span class="text-xs" style="color: var(--muted-foreground);">${isZh ? "地图时间显示" : "Map Clock"}</span>
             ${swHtml("show_map_clock")}
           </div>
 
@@ -2664,6 +3121,39 @@ function renderHeader() {
         <div class="flex items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
           <svg class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
           <span>${isZh ? "外观与性能" : "Appearance & Performance"}</span>
+        </div>
+        <div class="space-y-1.5">
+          <div id="drawer-layout-density-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "布局密度" : "Layout Density"}</div>
+          ${renderSegmentedTabs({
+            ariaLabelledBy: "drawer-layout-density-label",
+            listClass: "flex h-8 w-full",
+            attr: "data-drawer-density",
+            fullWidth: true,
+            options: [
+              ["compact", isZh ? "紧凑" : "Compact"],
+              ["comfortable", isZh ? "标准" : "Standard"],
+              ["roomy", isZh ? "宽松" : "Roomy"],
+            ],
+          })}
+        </div>
+        <div id="drawer-refresh-interval-field" class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span id="drawer-refresh-interval-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "刷新频率" : "Refresh Interval"}</span>
+            <span id="drawer-refresh-interval-val" class="mono-num text-[11px]" style="color: var(--sg-subtle-fg);"></span>
+          </div>
+          ${renderSegmentedTabs({
+            ariaLabelledBy: "drawer-refresh-interval-label",
+            listClass: "flex h-8 w-full",
+            attr: "data-drawer-refresh",
+            fullWidth: true,
+            options: [
+              ["1", "1s"],
+              ["2", "2s"],
+              ["5", "5s"],
+              ["10", "10s"],
+              ["0", isZh ? "暂停" : "Pause"],
+            ],
+          })}
         </div>
         <div id="drawer-loading-effects-field" class="hidden space-y-1.5 pb-1">
           <div id="drawer-loading-effects-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "加载动画" : "Loading Animation"}</div>
@@ -2709,26 +3199,32 @@ function renderHeader() {
     swContainer.querySelectorAll("[data-sw]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const k = btn.getAttribute("data-sw");
-        state.settings[k] = !state.settings[k];
-        storePreferences();
-        renderAll();
+        setDisplayPreferences({ [k]: !state.settings[k] });
       });
     });
 
     swContainer.querySelectorAll("[data-overlap]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.mapOverlapMode = btn.getAttribute("data-overlap");
-        storePreferences();
-        state.pinnedClusterKey = null;
-        state.hoveredClusterKey = null;
-        const mapTip = document.getElementById("map-tooltip");
-        if (mapTip) mapTip.classList.add("hidden");
+        setMapOverlapMode(btn.getAttribute("data-overlap"));
+        storePreferences({ mapOverlapMode: state.mapOverlapMode });
         renderAll();
+      });
+    });
+
+    swContainer.querySelectorAll("[data-drawer-density]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setDisplayPreferences({ card_density: btn.getAttribute("data-drawer-density") });
+      });
+    });
+
+    swContainer.querySelectorAll("[data-drawer-refresh]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setRefreshInterval(Number(btn.getAttribute("data-drawer-refresh")));
       });
     });
   }
 
-  // Patch switches, overlap tabs, and map sub-options state in-place for smooth CSS transitions
+  // Patch switches, overlap/density tabs, and map sub-options state in-place for smooth CSS transitions
   swContainer.querySelectorAll("[data-sw]").forEach((btn) => {
     const k = btn.getAttribute("data-sw");
     const checked = Boolean(state.settings[k]);
@@ -2737,6 +3233,28 @@ function renderHeader() {
   });
   swContainer.querySelectorAll("[data-overlap]").forEach((btn) => {
     const active = btn.getAttribute("data-overlap") === state.mapOverlapMode;
+    btn.setAttribute("data-active", String(active));
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  swContainer.querySelectorAll("[data-drawer-density]").forEach((btn) => {
+    const active = btn.getAttribute("data-drawer-density") === state.settings.card_density;
+    btn.setAttribute("data-active", String(active));
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  const drawerRefreshField = document.getElementById("drawer-refresh-interval-field");
+  if (drawerRefreshField) {
+    drawerRefreshField.classList.toggle("hidden", state.privateSite);
+  }
+  const activeRefreshSeconds = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS);
+  const drawerRefreshVal = document.getElementById("drawer-refresh-interval-val");
+  if (drawerRefreshVal) {
+    const isCustom = activeRefreshSeconds > 0 && !REFRESH_PRESET_SECONDS.includes(activeRefreshSeconds);
+    drawerRefreshVal.textContent = isCustom
+      ? (isZh ? `自定义 ${activeRefreshSeconds}s` : `Custom ${activeRefreshSeconds}s`)
+      : formatRefreshBadge(activeRefreshSeconds, isZh);
+  }
+  swContainer.querySelectorAll("[data-drawer-refresh]").forEach((btn) => {
+    const active = Number(btn.getAttribute("data-drawer-refresh")) === activeRefreshSeconds;
     btn.setAttribute("data-active", String(active));
     btn.setAttribute("aria-pressed", String(active));
   });
@@ -2761,14 +3279,11 @@ function renderHeader() {
     mapSubOpts.classList.toggle("opacity-45", !mapOn);
   }
 
+  renderProbeStatus();
   renderSortSelect();
   renderViewOptionsMenu();
 
-  const noticeBar = document.getElementById("notice-bar");
-  const hasNotice = Boolean(state.settings.site_notice && state.settings.site_notice.trim());
-  noticeBar.classList.toggle("hidden", !hasNotice);
-  noticeBar.classList.toggle("flex", hasNotice);
-  document.getElementById("notice-text").textContent = state.settings.site_notice;
+  renderSiteNotice(state.settings.site_notice);
 }
 
 function renderGroups() {
@@ -2843,15 +3358,20 @@ function renderMeter(label, valueText, pct, subText, metricKey) {
 }
 
 function renderCardGrid(list) {
-  const compact = state.settings.card_density === "compact";
-  const minCardW = compact ? "272px" : "320px";
+  const density = state.settings.card_density;
+  const compact = density === "compact";
+  const roomy = density === "roomy";
+  const minCardW = compact ? "272px" : roomy ? "360px" : "320px";
   return `
-    <div class="grid ${compact ? "gap-3" : "gap-3.5"} px-4 pb-4 pt-1" style="grid-template-columns: repeat(auto-fill, minmax(min(100%, ${minCardW}), 1fr));">
+    <div class="grid ${compact ? "gap-3" : roomy ? "gap-4" : "gap-3.5"} px-4 pb-4 pt-1" style="grid-template-columns: repeat(auto-fill, minmax(min(100%, ${minCardW}), 1fr));">
       ${list.map((n) => {
         const ramPct = n.ramTotal > 0 ? n.ramUsed / n.ramTotal * 100 : 0;
         const diskPct = n.diskTotal > 0 ? n.diskUsed / n.diskTotal * 100 : 0;
         const quotaPct = n.trafficLimitTB > 0 ? (n.trafficUsedTB / n.trafficLimitTB) * 100 : 0;
         const dotColor = nodeStatusColor(n);
+        const showTags = state.settings.show_tags && n.tags.length > 0;
+        const showLoad = state.settings.show_load_temp && n.online;
+        const showBilling = state.loggedIn && state.settings.show_pricing && (Boolean(n.price) || n.expireDays !== null);
 
         return `
           <article data-slot="card" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-node-card bg-card hover:bg-card/80 relative flex cursor-pointer flex-col rounded-lg ${compact ? "gap-3 p-4" : "gap-4 p-5"} ${!n.online ? "opacity-65" : ""}">
@@ -2869,7 +3389,7 @@ function renderCardGrid(list) {
               `, { classes: "mono-num" })}
             </div>
 
-            <div class="grid ${compact ? "grid-cols-3 gap-2.5" : "grid-cols-1 gap-2"}">
+            <div class="grid ${compact ? "grid-cols-3 gap-2.5" : roomy ? "grid-cols-1 gap-2.5" : "grid-cols-1 gap-2"}">
               ${renderMeter("CPU", n.online ? `${n.cpu.toFixed(1)}%` : "—", n.online ? n.cpu : 0, "", "cpu")}
               ${renderMeter("RAM", n.online && n.ramTotal ? `${ramPct.toFixed(0)}%` : "—", n.online ? ramPct : 0, compact || !n.online || !n.ramTotal ? "" : `${formatCapacity(n.ramUsed)}/${formatCapacity(n.ramTotal)}G`, "ram")}
               ${renderMeter("Disk", n.hasTelemetry && n.diskTotal ? `${diskPct.toFixed(0)}%` : "—", diskPct, compact || !n.hasTelemetry || !n.diskTotal ? "" : `${formatCapacity(n.diskUsed)}/${formatCapacity(n.diskTotal)}G`, "disk")}
@@ -2899,15 +3419,15 @@ function renderCardGrid(list) {
               ` : ""}
             </div>
 
-            ${(state.settings.show_tags || state.settings.show_load_temp || (state.loggedIn && state.settings.show_pricing)) ? `
-              <div class="mt-auto flex min-h-[24px] flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]" style="color: var(--sg-subtle-fg);">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  ${state.settings.show_tags ? n.tags.slice(0, compact ? 2 : 3).map(renderTag).join("") : ""}
-                </div>
-                <div class="flex items-center gap-2 mono-num">
-                  ${state.settings.show_load_temp && n.online ? `<span data-m-load>L ${n.load.toFixed(2)}</span>${n.temp > 0 ? `<span>${n.temp.toFixed(0)}°C</span>` : ""}` : ""}
-                  ${state.loggedIn && state.settings.show_pricing && (Boolean(n.price) || n.expireDays !== null) ? `<span style="color: var(--muted-foreground);">${escapeHtml(formatPriceLabel(n.price))}${n.price && n.expireDays !== null ? " · " : ""}${n.expireDays !== null ? `${n.expireDays}d` : ""}</span>` : ""}
-                </div>
+            ${showTags || showLoad || showBilling ? `
+              <div class="mt-auto flex min-h-[24px] flex-wrap items-center ${showTags ? "justify-between" : "justify-end"} gap-2 pt-0.5 text-[11px]" style="color: var(--sg-subtle-fg);">
+                ${showTags ? `<div class="flex flex-wrap items-center gap-1.5">${n.tags.slice(0, compact ? 2 : roomy ? 4 : 3).map(renderTag).join("")}</div>` : ""}
+                ${showLoad || showBilling ? `
+                  <div class="flex items-center gap-2 mono-num">
+                    ${showLoad ? `<span data-m-load>L ${n.load.toFixed(2)}</span>${n.temp > 0 ? `<span>${n.temp.toFixed(0)}°C</span>` : ""}` : ""}
+                    ${showBilling ? `<span style="color: var(--muted-foreground);">${escapeHtml(formatPriceLabel(n.price))}${n.price && n.expireDays !== null ? " · " : ""}${n.expireDays !== null ? `${n.expireDays}d` : ""}</span>` : ""}
+                  </div>
+                ` : ""}
               </div>
             ` : ""}
           </article>
@@ -2919,6 +3439,9 @@ function renderCardGrid(list) {
 
 function renderTableView(list) {
   const en = state.lang === "en";
+  const density = state.settings.card_density;
+  const compact = density === "compact";
+  const roomy = density === "roomy";
   const showBillingCol = state.loggedIn && state.settings.show_pricing;
   const cols = [
     { min: 220, track: "minmax(220px, 2.6fr)" },
@@ -2943,7 +3466,7 @@ function renderTableView(list) {
           <div data-slot="table" role="table" class="km-ui-table w-full text-left text-xs" style="min-width: ${minTableWidth}px; --sg-table-cols: ${gridCols};">
             <!-- Bright outer top header slab (px-3 = 6px outer frame + 6px inner well padding for 1:1 column alignment) -->
             <div data-slot="table-header" role="rowgroup" class="px-3">
-              <div role="row" class="sg-table-grid items-center py-2.5 text-[11px] font-medium" style="color: var(--muted-foreground);">
+              <div role="row" class="sg-table-grid items-center ${roomy ? "py-3" : "py-2.5"} text-[11px] font-medium" style="color: var(--muted-foreground);">
                 <div role="columnheader" class="min-w-0 px-2.5">${en ? "Node / Region" : "节点 / 区域"}</div>
                 <div role="columnheader" class="min-w-0 px-2.5">CPU</div>
                 <div role="columnheader" class="min-w-0 px-2.5">${en ? "RAM" : "内存"}</div>
@@ -2958,7 +3481,7 @@ function renderTableView(list) {
 
             <!-- Recessed rounded-rectangle shadow body well (zero row separators) -->
             <div class="px-1.5 pb-1.5">
-              <div data-slot="table-body" role="rowgroup" class="sg-table-body space-y-0.5 p-1.5">
+              <div data-slot="table-body" role="rowgroup" class="sg-table-body ${roomy ? "space-y-1" : "space-y-0.5"} p-1.5">
                 ${list.map((n) => {
                   const ramPct = n.ramTotal > 0 ? n.ramUsed / n.ramTotal * 100 : 0;
                   const diskPct = n.diskTotal > 0 ? n.diskUsed / n.diskTotal * 100 : 0;
@@ -2970,13 +3493,13 @@ function renderTableView(list) {
                   const totDownParts = formatTrafficPartsGB(n.totalDownGB);
 
                   const miniBar = (pct, key) => `
-                    <div data-slot="progress-track" class="bg-muted mt-1 h-1 w-14 overflow-hidden rounded-full">
+                    <div data-slot="progress-track" class="bg-muted mt-1 h-1 ${roomy ? "w-16" : "w-14"} overflow-hidden rounded-full">
                       <div ${key ? `data-m-bar="${key}"` : ""} data-slot="progress-indicator" class="h-full rounded-full" style="width: ${pct}%; background: ${toneColor(pct)};"></div>
                     </div>
                   `;
 
                   return `
-                    <div data-slot="table-row" role="row" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-ui-table-row sg-table-row sg-table-grid cursor-pointer items-center py-2 ${!n.online ? "opacity-60" : ""}">
+                    <div data-slot="table-row" role="row" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-ui-table-row sg-table-row sg-table-grid cursor-pointer items-center ${compact ? "py-1.5" : roomy ? "py-2.5" : "py-2"} ${!n.online ? "opacity-60" : ""}">
                       <div role="cell" class="min-w-0 px-2.5">
                         <div class="flex items-center gap-2">
                           <span data-m-dot class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: ${dotColor};"></span>
@@ -3054,7 +3577,7 @@ const nodeMarkup = document.createElement('div');
 function renderNodes() {
   const list = getFilteredNodes();
   nodeMarkup.innerHTML = list.length
-    ? (state.view === 'card' ? renderCardGrid(list) : renderTableView(list))
+    ? (state.settings.view === 'card' ? renderCardGrid(list) : renderTableView(list))
     : `<p class="py-14 text-center text-xs" style="color: var(--muted-foreground);" role="status">${emptyNodesMessage()}</p>`;
   morphdom(nodesContainer, nodeMarkup, {
     childrenOnly: true,
@@ -3070,10 +3593,7 @@ function activateNode(event) {
     return;
   }
   const node = event.target.closest('[data-node]');
-  if (node) {
-    state.selectedNodeId = node.dataset.node;
-    renderDetailModal();
-  }
+  if (node) openDetailRoute(node.dataset.node);
 }
 
 nodesContainer.addEventListener('click', activateNode);
@@ -3084,10 +3604,91 @@ nodesContainer.addEventListener('keydown', event => {
   }
 });
 
+const detailRoutePattern = /^\/instance\/([^/]+)\/?$/;
+const detailRouteStatus = document.getElementById("detail-route-status");
+let detailNodesReady = false;
+
+function detailPath(nodeId) {
+  return `${nodeId === null ? "/" : `/instance/${encodeURIComponent(nodeId)}`}${location.search}${location.hash}`;
+}
+
+function copyDetailUrl(nodeId, dialog) {
+  const url = detailRoutePattern.test(location.pathname) ? location.href : new URL(detailPath(nodeId), location.origin).href;
+  if (navigator.clipboard) return navigator.clipboard.writeText(url);
+
+  // Plain HTTP deployments lack Async Clipboard. Keep selection inside the
+  // modal's active focus scope and use the browser's user-initiated copy action.
+  const previousFocus = document.activeElement;
+  const field = document.createElement("textarea");
+  field.value = url;
+  field.readOnly = true;
+  field.tabIndex = -1;
+  field.className = "sr-only";
+  dialog.append(field);
+  try {
+    field.select();
+    if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
+  } finally {
+    field.remove();
+    previousFocus?.focus({ preventScroll: true });
+  }
+}
+
+function selectDetailNode(nodeId) {
+  if (state.selectedNodeId === nodeId) return;
+  state.selectedNodeId = nodeId;
+  state.detailTab = "load";
+  state.detailPingFocus = -1;
+  state.detailPingExpanded = false;
+  renderDetailModal();
+}
+
+function openDetailRoute(nodeId) {
+  detailRouteStatus.textContent = "";
+  if (!detailRoutePattern.test(location.pathname)) {
+    history.pushState({ ...history.state, paneDetail: true }, "", detailPath(nodeId));
+  } else if (state.selectedNodeId !== nodeId) {
+    history.replaceState(history.state, "", detailPath(nodeId));
+  }
+  selectDetailNode(nodeId);
+}
+
+function dismissDetailModal() {
+  if (state.selectedNodeId === null) return;
+  closeDetailModal();
+  if (!detailRoutePattern.test(location.pathname)) return;
+  if (history.state?.paneDetail) history.back();
+  else history.replaceState(history.state, "", detailPath(null));
+}
+
+function syncDetailRoute() {
+  const match = detailRoutePattern.exec(location.pathname);
+  detailRouteStatus.textContent = "";
+  if (!match) {
+    if (state.selectedNodeId !== null) closeDetailModal();
+    return;
+  }
+  if (!detailNodesReady || state.privateSite) return;
+
+  let nodeId;
+  try { nodeId = decodeURIComponent(match[1]); } catch { /* Invalid path encoding. */ }
+  const node = state.nodes.find(({ uuid }) => uuid === nodeId);
+  if (!node) {
+    if (state.selectedNodeId !== null) closeDetailModal();
+    history.replaceState({ ...history.state, paneDetail: false }, "", detailPath(null));
+    detailRouteStatus.textContent = bilingual("找不到该节点。", "Node not found.");
+    return;
+  }
+  selectDetailNode(nodeId);
+}
+
+window.addEventListener("popstate", syncDetailRoute);
+
 const DETAIL_PLOT_BASE_HEIGHT = 212;
 const DETAIL_PING_COLLAPSED_COUNT = 2;
 const DETAIL_PING_TRACK_ROWS = 9;
 const DETAIL_EXPAND_EASE = [0.22, 1, 0.36, 1];
+// Detail history timing from v1.0.3, separate from the loading-indicator threshold.
 const DETAIL_STATE_EASE = [0.55, 0, 0.35, 1];
 const DETAIL_STATE_IN_DURATION = 420;
 const DETAIL_STATE_OUT_DURATION = 340;
@@ -3134,6 +3735,10 @@ function cancelDetailChartTransition() {
   if (statusEl) {
     statusEl.style.opacity = "";
     statusEl.style.transform = "";
+    const pausedWhisper = statusEl.querySelector(":scope > .sg-detail-loading-whisper");
+    if (pausedWhisper?.style.animationPlayState === "paused") {
+      statusEl.replaceChildren();
+    }
   }
   const expandWrap = document.getElementById("detail-ping-expand-wrap");
   if (expandWrap) {
@@ -3201,6 +3806,8 @@ function closeDetailModal() {
 
 let detailHistory;
 const pingPalette = ['ct', 'cu', 'cm'];
+let featuredPingTaskOrder = new Map();
+let pingNodeIds = new Set();
 
 function pingSeries(series) {
   return series.map((item, index) => {
@@ -3278,7 +3885,8 @@ function notifyDetailHistorySettled(nodeUuid, tab) {
 
 function ensureDetailHistory(node) {
   const { detailHours: hours } = state;
-  const hasPing = detailHistory?.uuid === node.uuid && Boolean(detailHistory.hasPing);
+  const hasPing = (detailHistory?.uuid === node.uuid && Boolean(detailHistory.hasPing))
+    || pingNodeIds.has(node.uuid);
   if (import.meta.env.DEV && node.uuid === 'preview-node-1') {
     if (detailHistory?.uuid === node.uuid && detailHistory.hours === hours) return;
     clearTimeout(previewDetailTransitionTimer);
@@ -3288,7 +3896,7 @@ function ensureDetailHistory(node) {
       load: undefined,
       ping: undefined,
       hasPing,
-      previewMode: detailHistory?.previewMode ?? 'static',
+      previewMode: detailHistory?.previewMode ?? 'transition',
       controller: new AbortController(),
     };
     detailHistory = request;
@@ -3302,6 +3910,7 @@ function ensureDetailHistory(node) {
           if (detailHistory !== request || state.selectedNodeId !== node.uuid) return;
           request.ping = mock.ping;
           request.hasPing = true;
+          pingNodeIds.add(node.uuid);
           notifyDetailHistorySettled(node.uuid, 'ping');
         }, 450);
       }, 650);
@@ -3313,10 +3922,13 @@ function ensureDetailHistory(node) {
   const request = { uuid: node.uuid, hours, hasPing, controller: new AbortController() };
   detailHistory = request;
   for (const tab of ['load', 'ping']) {
-    loadNodeHistory(node.uuid, hours, tab, request.controller.signal).then(
+    loadNodeHistory(node.uuid, hours, tab, request.controller.signal, featuredPingTaskOrder).then(
       result => {
         request[tab] = result;
-        if (tab === 'ping' && result.series.length) request.hasPing = true;
+        if (tab === 'ping' && result.series.length) {
+          request.hasPing = true;
+          pingNodeIds.add(node.uuid);
+        }
       },
       error => { if (error.name !== 'AbortError') request[tab] = false; },
     ).then(() => {
@@ -3329,25 +3941,34 @@ function ensureDetailHistory(node) {
 
 function historyStatus(tab) {
   const data = detailHistory?.[tab];
-  if (data === undefined) return bilingual('正在读取记录…', 'Loading records…');
   if (data === false) return bilingual('读取记录失败', 'Could not load records');
   if (tab === 'load' ? data.empty : data.series.length === 0) return bilingual('暂无历史记录', 'No history records');
   return '';
 }
 
 function buildDetailWhisperHtml(label) {
-  return `<span class="sg-detail-loading-whisper"><span class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
+  return `<span class="sg-detail-loading-whisper" style="--sg-loading-delay: ${LOADING_INDICATOR_DELAY_MS}ms"><span aria-hidden="true" class="sg-skel-dot h-[6px] w-[6px] shrink-0"></span><span>${escapeHtml(label)}</span></span>`;
 }
 
 function setDetailWhisper(el, label) {
-  if (!el) return;
-  const existing = el.querySelector(':scope > .sg-detail-loading-whisper');
+  const existing = el.querySelector(":scope > .sg-detail-loading-whisper");
   if (existing) {
     const labelEl = existing.lastElementChild;
     if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
+    if (existing.style.animationPlayState) existing.style.animationPlayState = "";
     return;
   }
   el.innerHTML = buildDetailWhisperHtml(label);
+}
+
+function getDetailWhisperOpacity(el) {
+  const whisper = el?.querySelector(":scope > .sg-detail-loading-whisper");
+  if (!whisper) return 0;
+  return Number(getComputedStyle(whisper).opacity) * Number(getComputedStyle(el).opacity);
+}
+
+function isDetailWhisperVisible(el) {
+  return getDetailWhisperOpacity(el) > 0.01;
 }
 
 function detailChartLoadingLabel(tab = state.detailTab) {
@@ -4015,6 +4636,23 @@ function drawDetailNetSlatsCanvas() {
   const node = state.nodes.find((n) => n.uuid === state.selectedNodeId);
   if (!canvas || !cell || !node) return;
 
+  const setTxt = (id, txt) => {
+    const el = document.getElementById(id);
+    if (el && el.textContent !== txt) el.textContent = txt;
+  };
+
+  // Populate the labels before measuring: the first frame must use the same
+  // line height and wrapping as a live redraw.
+  for (const [direction, rate, total] of [
+    ["up", node.online ? node.netOut : 0, node.totalUpGB],
+    ["down", node.online ? node.netIn : 0, node.totalDownGB],
+  ]) {
+    const { value, unit } = formatRateParts(rate);
+    setTxt(`dnet-${direction}-rate`, value);
+    setTxt(`dnet-${direction}-unit`, unit);
+    setTxt(`dnet-${direction}-total`, formatTrafficGB(total));
+  }
+
   const W = cell.offsetWidth;
   const H = cell.offsetHeight;
   if (W < 20 || H < 20) return;
@@ -4083,24 +4721,8 @@ function drawDetailNetSlatsCanvas() {
   const isDark = state.theme === "dark";
   const grid = SLAT_GRID[state.theme];
 
-  const setTxt = (id, txt) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = txt;
-  };
-
-  const calcNodeCeiling = (arr) => {
-    const peak = Math.max(0, ...arr);
-    if (peak < 1) {
-      const kbPeak = Math.max(10, peak * 1024);
-      const kbStep = kbPeak >= 500 ? 200 : kbPeak >= 200 ? 100 : kbPeak >= 80 ? 50 : kbPeak >= 20 ? 20 : 10;
-      return (Math.ceil((kbPeak * 1.15) / kbStep) * kbStep) / 1024;
-    }
-    const rawMax = Math.max(2, peak);
-    const step = rawMax >= 200 ? 50 : rawMax >= 80 ? 20 : rawMax >= 30 ? 10 : rawMax >= 10 ? 5 : 2;
-    return Math.ceil((rawMax * 1.15) / step) * step;
-  };
-  const upMax = calcNodeCeiling(upSamples);
-  const downMax = calcNodeCeiling(downSamples);
+  const upMax = calcRateCeiling(upSamples);
+  const downMax = calcRateCeiling(downSamples);
 
   detailNetMeta = {
     cols, upBaseRow, downBaseRow, splitRow, originX, originY, pitchX, pitchY, slatW,
@@ -4210,15 +4832,6 @@ function drawDetailNetSlatsCanvas() {
   setTxt("dnet-down-ymid", fmtRateTick(downMax * 0.5));
   setTxt("dnet-down-xstart", startLabel);
   setTxt("dnet-down-xend", endLabel);
-  for (const [direction, rate, total] of [
-    ["up", node.online ? node.netOut : 0, node.totalUpGB],
-    ["down", node.online ? node.netIn : 0, node.totalDownGB],
-  ]) {
-    const { value, unit } = formatRateParts(rate);
-    setTxt(`dnet-${direction}-rate`, value);
-    setTxt(`dnet-${direction}-unit`, unit);
-    setTxt(`dnet-${direction}-total`, formatTrafficGB(total));
-  }
 }
 
 function renderDetailSegments(attribute, options, selected, label, { titleTabs = false } = {}) {
@@ -4231,7 +4844,7 @@ function renderDetailSegments(attribute, options, selected, label, { titleTabs =
   });
 }
 
-function renderDetailModal() {
+function renderDetailModal({ readoutsOnly = false } = {}) {
   const modal = document.getElementById("detail-modal");
   const dialog = document.getElementById("detail-dialog");
   const node = state.nodes.find((n) => n.uuid === state.selectedNodeId);
@@ -4241,28 +4854,25 @@ function renderDetailModal() {
   }
 
   const prevScrollTop = modal.open ? dialog.scrollTop : 0;
-  clearTimeout(detailCloseTimer);
-  cancelDetailChartTransition();
-  detailChartHoverCol = -1;
-  detailNetHover = { kind: null, col: -1 };
-  ensureDetailHistory(node);
+  if (!readoutsOnly) {
+    clearTimeout(detailCloseTimer);
+    cancelDetailChartTransition();
+    detailChartHoverCol = -1;
+    detailNetHover = { kind: null, col: -1 };
+    ensureDetailHistory(node);
+  }
   const getLivePingCount = () => detailHistory?.ping?.series?.length;
   const pingCount = getLivePingCount();
-  if (!detailHistory.hasPing) {
-    state.detailTab = "load";
-    state.detailPingFocus = -1;
-    state.detailPingExpanded = false;
-  } else {
-    if (pingCount !== undefined && pingCount <= DETAIL_PING_COLLAPSED_COUNT) {
+  if (!readoutsOnly) {
+    if (!detailHistory.hasPing) {
+      state.detailTab = "load";
+      state.detailPingFocus = -1;
       state.detailPingExpanded = false;
-    }
-    if (pingCount !== undefined && state.detailPingFocus >= pingCount) {
+    } else if (pingCount !== undefined && state.detailPingFocus >= pingCount) {
       state.detailPingFocus = -1;
     }
+    detailChartTransition.pingExpandProgress = state.detailPingExpanded ? 1 : 0;
   }
-  detailChartTransition.pingExpandProgress = state.detailPingExpanded ? 1 : 0;
-
-  const ramPctVal = node.online && node.ramTotal > 0 ? (node.ramUsed / node.ramTotal * 100).toFixed(1) + '%' : "—";
   const hasQuota = node.trafficLimitTB > 0;
   const quotaPct = hasQuota ? Math.min(100, (node.trafficUsedTB / node.trafficLimitTB) * 100) : 0;
   const quotaPctColor = quotaPct >= 95 ? "var(--sg-danger)" : quotaPct >= 85 ? "var(--sg-warn)" : "var(--sg-subtle-fg)";
@@ -4270,16 +4880,18 @@ function renderDetailModal() {
   const isZh = state.lang === "zh-CN";
   const pingTipTitle = isZh ? "点击单独查看该线路（再次点击恢复全部）" : "Click to isolate route (click again to show all)";
   const buildDetailLegendHtml = () => {
-    const pf = state.detailPingFocus;
-    const loadLegendHtml = `
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style="color: var(--muted-foreground);">
-        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: var(--sg-series-cpu);"></span>CPU (%) · <strong class="mono-num" style="color: var(--foreground);">${node.online ? node.cpu.toFixed(1) + "%" : "—"}</strong></span>
-        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: var(--sg-series-ram);"></span>RAM (%) · <strong class="mono-num" style="color: var(--foreground);">${ramPctVal}</strong> ${node.online && node.ramTotal > 0 ? `<span class="mono-num text-[10.5px]" style="color: var(--sg-subtle-fg);">(${formatCapacity(node.ramUsed)} / ${formatCapacity(node.ramTotal)} GB)</span>` : ""}</span>
-      </div>
-    `;
     if (state.detailTab === "load") {
-      return loadLegendHtml;
+      const nodeData = state.nodes.find(({ uuid }) => uuid === node.uuid) ?? node;
+      const { online, cpu, ramUsed, ramTotal } = nodeData;
+      const ramPctVal = online && ramTotal > 0 ? (ramUsed / ramTotal * 100).toFixed(1) + "%" : "—";
+      return `
+      <div id="detail-load-legend" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style="color: var(--muted-foreground);">
+        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: var(--sg-series-cpu);"></span>CPU (%) · <strong class="mono-num" style="color: var(--foreground);">${online ? cpu.toFixed(1) + "%" : "—"}</strong></span>
+        <span class="flex items-center gap-1.5"><span class="h-[7px] w-[7px] shrink-0 rounded-[1.5px]" style="background: var(--sg-series-ram);"></span>RAM (%) · <strong class="mono-num" style="color: var(--foreground);">${ramPctVal}</strong> ${online && ramTotal > 0 ? `<span class="mono-num text-[10.5px]" style="color: var(--sg-subtle-fg);">(${formatCapacity(ramUsed)} / ${formatCapacity(ramTotal)} GB)</span>` : ""}</span>
+      </div>
+      `;
     }
+    const pf = state.detailPingFocus;
     const pingPreview = pingSeries(detailHistory?.ping?.series ?? []);
     if (!pingPreview.length) return "";
     // Always display all Ping test nodes in the top legend (never collapse legend items)
@@ -4357,7 +4969,7 @@ function renderDetailModal() {
       : node.arch
         ? (isZh ? "架构" : "Arch")
         : (isZh ? "虚拟化" : "Virtualization");
-    sysRows.push([archVirtLbl, `<span class="mono-num">${archVirtVal}</span>`]);
+    sysRows.push([archVirtLbl, `<span class="mono-num">${escapeHtml(archVirtVal)}</span>`]);
   }
   if (node.gpuName && node.gpuName !== "None") {
     sysRows.push(["GPU", `<span class="mono-num">${escapeHtml(node.gpuName)}</span>`]);
@@ -4440,7 +5052,7 @@ function renderDetailModal() {
     ? renderDetailSegments("data-dtab", [["load", t("loadTab"), DETAIL_LOAD_ICON_SVG], ["ping", t("pingTab"), DETAIL_PING_ICON_SVG]], state.detailTab, isZh ? "图表类型" : "Chart type", { titleTabs: true })
     : staticLoadTitleHtml;
 
-  dialog.innerHTML = `
+  const markup = `
     <div class="flex items-start justify-between gap-3">
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2">
@@ -4448,22 +5060,32 @@ function renderDetailModal() {
           <h1 id="detail-title" class="min-w-0 truncate text-[17px] font-semibold tracking-[-0.02em]">${escapeHtml(node.name)}</h1>
           ${renderNodeBadge(`
             <span aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px] bg-current"></span>
-            <span>${node.online ? t("online") : t("offline")}</span>
-          `, { tone: node.online ? "text-(--sg-success)" : "text-(--sg-danger)" })}
+            <span>${node.online === null ? "—" : node.online ? t("online") : t("offline")}</span>
+          `, {
+            classes: "sg-detail-presence",
+            tone: node.online === null ? "text-muted-foreground" : node.online ? "text-(--sg-success)" : "text-(--sg-danger)",
+          })}
           ${detailPinActionHtml}
         </div>
-        <div class="mt-1 truncate text-xs" style="color: var(--muted-foreground);">${escapeHtml(subtitleParts.join(" · "))}</div>
+        <div id="detail-subtitle" class="mt-1 truncate text-xs" style="color: var(--muted-foreground);">${escapeHtml(subtitleParts.join(" · "))}</div>
         ${node.public_remark ? `<div class="mt-0.5 truncate text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.public_remark)}</div>` : ""}
       </div>
-      <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" aria-label="关闭" autofocus class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">
-        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
+      <div class="flex shrink-0 items-center gap-1">
+        <button id="btn-copy-detail" type="button" data-slot="button" data-variant="ghost" class="inline-flex h-7 min-w-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+          <svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l2-2"/></svg>
+          <span>${bilingual("复制链接", "Copy link")}</span>
+        </button>
+        <span id="detail-copy-status" role="status" class="sr-only"></span>
+        <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" aria-label="${bilingual("关闭", "Close")}" autofocus class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">
+          <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
     </div>
 
-    <div class="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+    <div id="detail-kpis" class="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
       <div class="border rounded-md p-2.5">
         <div class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "在线时长" : "Uptime"}</div>
-        <div class="mt-1 text-sm font-semibold mono-num" style="color: ${node.online ? "var(--foreground)" : "var(--muted-foreground)"};">${node.online ? formatUptime(node.uptimeSec) : (isZh ? "离线" : "Offline")}</div>
+        <div class="mt-1 text-sm font-semibold mono-num" style="color: ${node.online ? "var(--foreground)" : "var(--muted-foreground)"};">${node.online === null ? "—" : node.online ? formatUptime(node.uptimeSec) : t("offline")}</div>
       </div>
       <div class="border rounded-md p-2.5">
         <div class="flex items-center justify-between gap-1 text-[11px]" style="color: var(--muted-foreground);">
@@ -4485,8 +5107,8 @@ function renderDetailModal() {
     <div id="detail-chart-card" class="km-load-chart glass-panel relative mt-4 overflow-hidden rounded-lg">
       <canvas id="detail-slats-canvas" class="absolute top-0 left-0 block cursor-crosshair" aria-hidden="true"></canvas>
       <div class="relative z-10 px-4 pt-3.5 pb-0.5">
-        <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div id="detail-chart-header-left" class="contents">${buildChartHeaderLeft()}</div>
+        <div class="sg-detail-chart-toolbar mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div id="detail-chart-header-left">${buildChartHeaderLeft()}</div>
           ${renderDetailSegments("data-dhours", [[1, "1h"], [6, "6h"], [24, "24h"]], state.detailHours, isZh ? "时间范围" : "Time range")}
         </div>
         <div id="detail-legend-slot" class="sg-detail-legend-slot">${legendHtml}</div>
@@ -4502,7 +5124,7 @@ function renderDetailModal() {
 
     <div class="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-[1.06fr_1.18fr]">
       <!-- Left Card: Node Network & Traffic Micro Slats Chart (1:1 synced with homepage Network & Traffic depth) -->
-      <div id="detail-net-cell" class="glass-panel relative flex min-h-[320px] flex-col overflow-hidden rounded-lg">
+      <div id="detail-net-cell" class="glass-panel relative flex ${state.settings.card_density === "roomy" ? "min-h-[344px]" : "min-h-[320px]"} flex-col overflow-hidden rounded-lg">
         <canvas id="detail-net-canvas" class="absolute inset-0 block h-full w-full cursor-crosshair" aria-hidden="true"></canvas>
 
         <div id="dnet-top-header" class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
@@ -4548,6 +5170,7 @@ function renderDetailModal() {
         title: isZh ? "系统信息" : "System Info",
         iconSvg: DETAIL_CPU_ICON_SVG,
         metaHtml: node.arch ? `<span class="mono-num text-[10px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.arch)}</span>` : "",
+        shellClass: "sg-detail-system",
         bodyClass: "flex-1 space-y-0.5 p-1.5",
         bodyHtml: sysRows
           .map(
@@ -4564,6 +5187,20 @@ function renderDetailModal() {
 
     ${billingCardHtml}
   `;
+
+  if (readoutsOnly) {
+    // Keep the chart, focus, and copy state intact when bootstrap telemetry arrives.
+    const next = document.createElement("template");
+    next.innerHTML = markup;
+    for (const selector of [".sg-detail-presence", "#detail-subtitle", "#detail-kpis", ".sg-detail-system"]) {
+      morphdom(dialog.querySelector(selector), next.content.querySelector(selector));
+    }
+    const liveLegend = dialog.querySelector("#detail-load-legend");
+    const nextLegend = next.content.querySelector("#detail-load-legend");
+    if (liveLegend && nextLegend) morphdom(liveLegend, nextLegend, { childrenOnly: true });
+    return;
+  }
+  dialog.innerHTML = markup;
 
   if (!modal.open) {
     modal.setAttribute("data-open", "false");
@@ -4846,7 +5483,6 @@ function renderDetailModal() {
     fadeLegend = false,
     fadeExpandBtn = false,
     whisperMode = null,
-    exitingWhisperLabel = "",
     targetStatusText = "",
     overrideHistory = null,
     overrideTab = null,
@@ -4860,6 +5496,7 @@ function renderDetailModal() {
     if (!card || !plotArea || !legendSlotEl) return;
 
     const statusEl = whisperMode ? document.getElementById("detail-history-status") : null;
+    const fadeStatus = whisperMode === "out" && isDetailWhisperVisible(statusEl);
     const startWhisperOpacity =
       detailChartTransition.active && statusEl && statusEl.style.opacity !== ""
         ? Math.max(0, Math.min(1, Number(statusEl.style.opacity)))
@@ -4901,14 +5538,19 @@ function renderDetailModal() {
       expandWrap.style.transform = `translateY(${((1 - fromReveal) * 3).toFixed(2)}px)`;
     }
     if (statusEl) {
-      if (whisperMode === "out") {
-        setDetailWhisper(statusEl, exitingWhisperLabel || detailChartLoadingLabel());
+      if (whisperMode === "in") {
+        setDetailWhisper(statusEl, detailChartLoadingLabel());
+        statusEl.style.opacity = "";
+        statusEl.style.transform = "";
+      } else if (!fadeStatus) {
+        statusEl.textContent = targetStatusText;
+        statusEl.style.opacity = "";
+        statusEl.style.transform = "";
+      } else {
+        const whisper = statusEl.querySelector(":scope > .sg-detail-loading-whisper");
+        if (whisper) whisper.style.animationPlayState = "paused";
         statusEl.style.opacity = startWhisperOpacity.toFixed(3);
         statusEl.style.transform = "translateY(0px)";
-      } else if (whisperMode === "in") {
-        setDetailWhisper(statusEl, detailChartLoadingLabel());
-        statusEl.style.opacity = "0";
-        statusEl.style.transform = "translateY(3px)";
       }
     }
 
@@ -4956,32 +5598,19 @@ function renderDetailModal() {
         expandWrap.style.opacity = curReveal.toFixed(3);
         expandWrap.style.transform = `translateY(${((1 - curReveal) * 3).toFixed(2)}px)`;
       }
-      if (statusEl) {
-        if (whisperMode === "out") {
-          if (targetStatusText) {
-            if (rawT < 0.45) {
-              const outT = evalCubicBezier(0.45, 0, 0.55, 1, rawT / 0.45);
-              statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
-              statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
-            } else {
-              if (!swappedToTargetStatus) {
-                swappedToTargetStatus = true;
-                statusEl.textContent = targetStatusText;
-              }
-              const inT = evalCubicBezier(0.45, 0, 0.55, 1, (rawT - 0.45) / 0.55);
-              statusEl.style.opacity = inT.toFixed(3);
-              statusEl.style.transform = `translateY(${(3 * (1 - inT)).toFixed(2)}px)`;
-            }
-          } else {
-            const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / 0.55));
-            statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
-            statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
+      if (statusEl && fadeStatus) {
+        if (targetStatusText && rawT >= 0.45) {
+          if (!swappedToTargetStatus) {
+            swappedToTargetStatus = true;
+            statusEl.textContent = targetStatusText;
           }
-        } else if (whisperMode === "in") {
-          const inRaw = Math.max(0, (rawT - 0.28) / 0.72);
-          const inT = evalCubicBezier(0.45, 0, 0.55, 1, inRaw);
+          const inT = evalCubicBezier(0.45, 0, 0.55, 1, (rawT - 0.45) / 0.55);
           statusEl.style.opacity = inT.toFixed(3);
           statusEl.style.transform = `translateY(${(3 * (1 - inT)).toFixed(2)}px)`;
+        } else {
+          const outT = evalCubicBezier(0.45, 0, 0.55, 1, Math.min(1, rawT / (targetStatusText ? 0.45 : 0.55)));
+          statusEl.style.opacity = (startWhisperOpacity * (1 - outT)).toFixed(3);
+          statusEl.style.transform = `translateY(${(-3 * outT).toFixed(2)}px)`;
         }
       }
 
@@ -5024,7 +5653,7 @@ function renderDetailModal() {
         onFinish();
         return;
       }
-      renderDetailChartStatus();
+      if (statusEl) renderDetailChartStatus();
       drawDetailSlatsChartCanvas();
     };
 
@@ -5089,304 +5718,200 @@ function renderDetailModal() {
   drawDetailSlatsChartCanvas();
   drawDetailNetSlatsCanvas();
 
-  const syncDetailChartInPlace = (prevTab) => {
-    const card = document.getElementById("detail-chart-card");
-    const plotArea = document.getElementById("detail-plot-area");
-    const fromLegendH = legendSlotEl ? (legendSlotEl.offsetHeight || 24) : 24;
-    const fromPlotH = plotArea ? (plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT) : DETAIL_PLOT_BASE_HEIGHT;
-    const fromCardH = card ? (card.offsetHeight || 290) : 290;
-    const fromDialogH = dialog.offsetHeight;
-    const fromDialogScrollH = dialog.scrollHeight;
-    const prevPlotTop = plotArea ? plotArea.offsetTop : 0;
-    const prevPingExpanded = state.detailPingExpanded;
-    const prevPingFocus = state.detailPingFocus;
-    const wasLoading = detailHistory?.[prevTab] === undefined;
-    const isNowLoading = detailHistory?.[state.detailTab] === undefined;
-    const livePingCount = getLivePingCount();
+  const chartCard = document.getElementById("detail-chart-card");
+  const historyPlot = document.getElementById("detail-plot-area");
+  const historyStatusEl = document.getElementById("detail-history-status");
+  const historyExpandWrap = document.getElementById("detail-ping-expand-wrap");
 
-    cancelDetailChartTransition();
-    if (state.detailTab === "load") {
-      state.detailPingExpanded = false;
-      detailChartTransition.pingExpandProgress = 0;
-    }
+  const measureHistoryFrame = () => ({
+    fromLegendH: legendSlotEl.offsetHeight,
+    fromPlotH: historyPlot.offsetHeight,
+    fromCardH: chartCard.offsetHeight,
+    fromDialogH: dialog.offsetHeight,
+    fromDialogScrollH: dialog.scrollHeight,
+  });
 
-    dialog.querySelectorAll("[data-dtab]").forEach((b) => {
-      const active = String(b.dataset.dtab === state.detailTab);
-      b.setAttribute("data-active", active);
-      b.setAttribute("aria-pressed", active);
-    });
+  const clearHistoryHover = () => {
+    detailChartHoverCol = -1;
+    detailTip?.classList.add("hidden");
+    detailTip?.classList.remove("inline-flex");
+  };
 
+  const revealDetailHistory = (wasLoading) => {
+    const frame = measureHistoryFrame();
+    const prevPlotTop = historyPlot.offsetTop;
+    if (!wasLoading || legendSlotEl.inert) cancelDetailChartTransition();
+    clearHistoryHover();
     const nextLegendHtml = buildDetailLegendHtml();
     const toLegendH = measureLegendHeight(nextLegendHtml);
     legendSlotEl.innerHTML = nextLegendHtml;
     bindPingFocusButtons();
     renderDetailPingExpandButton();
-    const toPlotH = detailPlotHeight(state.detailTab, livePingCount, state.detailPingExpanded);
 
-    detailChartHoverCol = -1;
-    if (detailTip) {
-      detailTip.classList.add("hidden");
-      detailTip.classList.remove("inline-flex");
+    const ping = state.detailTab === "ping";
+    const pingCount = getLivePingCount();
+    const toPlotH = detailPlotHeight(state.detailTab, pingCount, state.detailPingExpanded);
+    const expand = state.detailPingExpanded ? 1 : 0;
+    if (!wasLoading) {
+      renderDetailChartStatus();
+      if (Math.abs(toLegendH - frame.fromLegendH) < 1 && Math.abs(toPlotH - frame.fromPlotH) < 1) {
+        historyPlot.style.height = `${toPlotH}px`;
+        drawDetailSlatsChartCanvas();
+        return;
+      }
     }
-
-    if (!wasLoading && isNowLoading && card && plotArea && legendSlotEl) {
-      // Completed -> Loading ease-in-out when switching from a loaded tab to a still-loading tab
-      const prevHist = detailHistory?.[prevTab];
-      runDetailChartAnimation({
-        fromLegendH,
-        toLegendH,
-        fromPlotH,
-        toPlotH,
-        fromCardH,
-        fromDialogH,
-        fromDialogScrollH,
-        fromExpand: prevPingExpanded ? 1 : 0,
-        toExpand: prevPingExpanded ? 1 : 0,
-        fromReveal: 1,
-        toReveal: 0,
-        ease: DETAIL_STATE_EASE,
-        duration: DETAIL_STATE_OUT_DURATION,
-        whisperMode: "in",
-        overrideHistory: prevHist,
-        overrideTab: prevTab,
-        anchorPlotBoxTop: prevPlotTop,
-        anchorPlotBoxH: fromPlotH,
-        overridePingFocus: prevPingFocus,
-      });
-      return;
-    }
-
-    if (wasLoading && !isNowLoading && card && plotArea && legendSlotEl) {
-      // Loading -> Completed ease-in-out when switching from a loading tab to an already-loaded tab
-      const targetPlotBoxTop = prevPlotTop + (toLegendH - fromLegendH);
-      runDetailChartAnimation({
-        fromLegendH,
-        toLegendH,
-        fromPlotH,
-        toPlotH,
-        fromCardH,
-        fromDialogH,
-        fromDialogScrollH,
-        fromExpand: state.detailPingExpanded ? 1 : 0,
-        toExpand: state.detailPingExpanded ? 1 : 0,
-        fromReveal: 0,
-        toReveal: 1,
-        ease: DETAIL_STATE_EASE,
-        duration: DETAIL_STATE_IN_DURATION,
-        fadeLegend: "in",
-        fadeExpandBtn: state.detailTab === "ping" && (livePingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT ? "in" : false,
-        whisperMode: "out",
-        exitingWhisperLabel: detailChartLoadingLabel(prevTab),
-        targetStatusText: historyStatus(state.detailTab),
-        anchorPlotBoxTop: targetPlotBoxTop,
-        anchorPlotBoxH: toPlotH,
-      });
-      return;
-    }
-
-    renderDetailChartStatus();
-
-    const heightChanges = Math.abs(toLegendH - fromLegendH) >= 1 || Math.abs(toPlotH - fromPlotH) >= 1;
-    if (heightChanges && card && plotArea && legendSlotEl) {
-      const targetPlotBoxTop = prevPlotTop + (toLegendH - fromLegendH);
-      runDetailChartAnimation({
-        fromLegendH,
-        toLegendH,
-        fromPlotH,
-        toPlotH,
-        fromCardH,
-        fromDialogH,
-        fromDialogScrollH,
-        fromExpand: state.detailPingExpanded ? 1 : 0,
-        toExpand: state.detailPingExpanded ? 1 : 0,
-        fromReveal: 0,
-        toReveal: 1,
-        ease: DETAIL_EXPAND_EASE,
-        duration: 380,
-        animateChevron: false,
-        fadeLegend: "in",
-        anchorPlotBoxTop: targetPlotBoxTop,
-        anchorPlotBoxH: toPlotH,
-      });
-    } else {
-      if (legendSlotEl) legendSlotEl.style.height = "";
-      if (plotArea) plotArea.style.height = `${toPlotH}px`;
-      drawDetailSlatsChartCanvas();
-    }
+    runDetailChartAnimation({
+      ...frame,
+      toLegendH,
+      toPlotH,
+      fromExpand: expand,
+      toExpand: expand,
+      fromReveal: 0,
+      fadeLegend: Boolean(nextLegendHtml) && (ping || !wasLoading),
+      fadeExpandBtn: wasLoading && ping && (pingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT,
+      whisperMode: wasLoading ? "out" : null,
+      targetStatusText: historyStatus(state.detailTab),
+      ease: wasLoading ? DETAIL_STATE_EASE : DETAIL_EXPAND_EASE,
+      duration: wasLoading ? DETAIL_STATE_IN_DURATION : 380,
+      anchorPlotBoxTop: prevPlotTop + (toLegendH - frame.fromLegendH),
+      anchorPlotBoxH: toPlotH,
+    });
   };
 
-  const transitionToLoading = (prevHistory, prevTab, prevPingExpanded, prevPingFocus) => {
-    if (legendSlotEl.inert) return; // The outgoing Ping frame already owns this fade.
-    const card = document.getElementById("detail-chart-card");
-    const plotArea = document.getElementById("detail-plot-area");
-    const fromLegendH = legendSlotEl ? (legendSlotEl.offsetHeight || 24) : 24;
-    const fromPlotH = plotArea ? (plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT) : DETAIL_PLOT_BASE_HEIGHT;
-    const fromCardH = card ? (card.offsetHeight || 290) : 290;
-    const fromDialogH = dialog.offsetHeight;
-    const fromDialogScrollH = dialog.scrollHeight;
-    const prevPlotTop = plotArea ? plotArea.offsetTop : 0;
-
-    const wasChartLoaded = Boolean(prevHistory?.[prevTab]) && (prevTab === "load" || Boolean(prevHistory[prevTab]?.series?.length));
-    cancelDetailChartTransition();
-    syncChartHeader();
-    // The existing frame stays visible but inert until its canvas and controls reach zero opacity.
-    const fadePing = wasChartLoaded && prevTab === "ping" && Boolean(legendSlotEl.firstElementChild);
-    const pingExpandWrap = document.getElementById("detail-ping-expand-wrap");
-    const nextLegendHtml = buildDetailLegendHtml();
-    const toLegendH = fadePing ? fromLegendH : measureLegendHeight(nextLegendHtml);
-    if (fadePing) {
-      legendSlotEl.inert = true;
-      pingExpandWrap.inert = true;
-    } else {
-      legendSlotEl.innerHTML = nextLegendHtml;
+  const finishDetailFadeOut = (reservedLegendH) => {
+    if (legendSlotEl.inert) {
+      legendSlotEl.inert = false;
+      historyExpandWrap.inert = false;
+      legendSlotEl.replaceChildren();
       renderDetailPingExpandButton();
     }
-
-    detailChartHoverCol = -1;
-    if (detailTip) {
-      detailTip.classList.add("hidden");
-      detailTip.classList.remove("inline-flex");
-    }
-
-    if (wasChartLoaded && card && plotArea && legendSlotEl) {
-      const toPlotH = DETAIL_PLOT_BASE_HEIGHT;
-      runDetailChartAnimation({
-        fromLegendH,
-        toLegendH,
-        fromPlotH,
-        toPlotH,
-        fromCardH,
-        fromDialogH,
-        fromDialogScrollH,
-        fromExpand: prevPingExpanded ? 1 : 0,
-        toExpand: prevPingExpanded ? 1 : 0,
-        fromReveal: 1,
-        toReveal: 0,
-        ease: DETAIL_STATE_EASE,
-        duration: DETAIL_STATE_OUT_DURATION,
-        fadeLegend: fadePing,
-        fadeExpandBtn: fadePing && Boolean(pingExpandWrap.firstElementChild),
-        whisperMode: "in",
-        overrideHistory: prevHistory[prevTab],
-        overrideTab: prevTab,
-        anchorPlotBoxTop: prevPlotTop,
-        anchorPlotBoxH: fromPlotH,
-        overridePingFocus: prevPingFocus,
-        onFinish: fadePing ? () => {
-          legendSlotEl.inert = false;
-          pingExpandWrap.inert = false;
-          if (detailHistory?.ping !== undefined) {
-            onHistorySettled("ping");
-          } else {
-            legendSlotEl.replaceChildren();
-            renderDetailPingExpandButton();
-            renderDetailChartStatus();
-            drawDetailSlatsChartCanvas();
-          }
-        } : undefined,
-      });
+    if (reservedLegendH) legendSlotEl.style.height = `${reservedLegendH}px`;
+    syncChartHeader();
+    if (detailHistory?.[state.detailTab] !== undefined) {
+      onHistorySettled(state.detailTab);
     } else {
-      if (plotArea) plotArea.style.height = `${DETAIL_PLOT_BASE_HEIGHT}px`;
+      if (state.detailTab === "load" && !legendSlotEl.firstElementChild) {
+        legendSlotEl.innerHTML = buildDetailLegendHtml();
+      }
       renderDetailChartStatus();
       drawDetailSlatsChartCanvas();
     }
   };
 
-  const onHistorySettled = (settledTab) => {
-    const card = document.getElementById("detail-chart-card");
-    const plotArea = document.getElementById("detail-plot-area");
-
-    if (settledTab === "load") {
-      if (state.detailTab === "load" && card && plotArea && legendSlotEl) {
-        const curLegendH = legendSlotEl.offsetHeight || 24;
-        const curPlotH = plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT;
-        const toLegendH = measureLegendHeight(buildDetailLegendHtml());
+  const transitionToLoading = (prevHistory, prevTab, prevPingExpanded, prevPingFocus) => {
+    syncChartHeader();
+    if (!isDetailWhisperVisible(historyStatusEl)) {
+      historyStatusEl.replaceChildren();
+    }
+    if (detailChartTransition.overrideTab !== null) {
+      renderDetailChartStatus();
+      return;
+    }
+    const frame = measureHistoryFrame();
+    const prevPlotTop = historyPlot.offsetTop;
+    cancelDetailChartTransition();
+    clearHistoryHover();
+    const wasChartLoaded = Boolean(prevHistory?.[prevTab]) && (prevTab === "load" || Boolean(prevHistory[prevTab].series.length));
+    const isSamePingTab = state.detailTab === "ping" && prevTab === "ping";
+    const keepExpanded = state.detailTab === "ping" && state.detailPingExpanded;
+    const preservePingLegend = isSamePingTab && (wasChartLoaded || frame.fromLegendH > 24);
+    const fadePing = wasChartLoaded && prevTab === "ping" && Boolean(legendSlotEl.firstElementChild);
+    const nextLegendHtml = buildDetailLegendHtml();
+    const toLegendH = preservePingLegend || keepExpanded ? frame.fromLegendH : measureLegendHeight(nextLegendHtml);
+    const toPlotH = keepExpanded ? frame.fromPlotH : DETAIL_PLOT_BASE_HEIGHT;
+    if (fadePing) {
+      legendSlotEl.inert = true;
+      historyExpandWrap.inert = true;
+    } else {
+      legendSlotEl.innerHTML = nextLegendHtml;
+      bindPingFocusButtons();
+      renderDetailPingExpandButton();
+    }
+    if (!wasChartLoaded) {
+      renderDetailChartStatus();
+      if (Math.abs(toLegendH - frame.fromLegendH) >= 1 || Math.abs(toPlotH - frame.fromPlotH) >= 1) {
         runDetailChartAnimation({
-          fromLegendH: curLegendH,
+          ...frame,
           toLegendH,
-          fromPlotH: curPlotH,
-          toPlotH: DETAIL_PLOT_BASE_HEIGHT,
-          fromCardH: card.offsetHeight || 290,
-          fromDialogH: dialog.offsetHeight,
-          fromDialogScrollH: dialog.scrollHeight,
-          fromExpand: 0,
-          toExpand: 0,
-          fromReveal: 0,
+          toPlotH,
+          fromExpand: prevPingExpanded ? 1 : 0,
+          toExpand: keepExpanded ? 1 : 0,
+          fromReveal: 1,
           toReveal: 1,
           ease: DETAIL_STATE_EASE,
-          duration: DETAIL_STATE_IN_DURATION,
-          fadeLegend: false,
-          whisperMode: "out",
-          exitingWhisperLabel: detailChartLoadingLabel("load"),
-          targetStatusText: historyStatus("load"),
+          duration: DETAIL_STATE_OUT_DURATION,
+          onFinish: () => finishDetailFadeOut(preservePingLegend || keepExpanded ? toLegendH : 0),
         });
+        return;
+      }
+      if (preservePingLegend || keepExpanded) legendSlotEl.style.height = `${toLegendH}px`;
+      historyPlot.style.height = `${toPlotH}px`;
+      drawDetailSlatsChartCanvas();
+      return;
+    }
+    runDetailChartAnimation({
+      ...frame,
+      toLegendH,
+      toPlotH,
+      fromExpand: prevPingExpanded ? 1 : 0,
+      toExpand: prevPingExpanded ? 1 : 0,
+      fromReveal: 1,
+      toReveal: 0,
+      ease: DETAIL_STATE_EASE,
+      duration: DETAIL_STATE_OUT_DURATION,
+      fadeLegend: fadePing,
+      fadeExpandBtn: fadePing && Boolean(historyExpandWrap.firstElementChild),
+      whisperMode: "in",
+      overrideHistory: prevHistory[prevTab],
+      overrideTab: prevTab,
+      anchorPlotBoxTop: prevPlotTop,
+      anchorPlotBoxH: frame.fromPlotH,
+      overridePingFocus: prevPingFocus,
+      onFinish: () => finishDetailFadeOut(preservePingLegend || keepExpanded ? toLegendH : 0),
+    });
+  };
+
+  const onHistorySettled = (settledTab) => {
+    // The outgoing frame owns the plot until its completion handler runs.
+    if (detailChartTransition.overrideTab !== null) {
+      if (state.detailTab === settledTab && !isDetailWhisperVisible(historyStatusEl)) {
+        historyStatusEl.replaceChildren();
       }
       return;
     }
-
     if (settledTab === "ping") {
-      if (legendSlotEl.inert) return;
-      const livePingCount = getLivePingCount();
-      syncChartHeader();
-      if (livePingCount !== undefined && livePingCount <= DETAIL_PING_COLLAPSED_COUNT) {
-        state.detailPingExpanded = false;
-      }
-      if (livePingCount !== undefined && state.detailPingFocus >= livePingCount) {
-        state.detailPingFocus = -1;
-      }
-      if (state.detailTab === "ping" && card && plotArea && legendSlotEl) {
-        const fromLegendH = legendSlotEl.offsetHeight || 24;
-        const fromPlotH = plotArea.offsetHeight || DETAIL_PLOT_BASE_HEIGHT;
-        const fromCardH = card.offsetHeight || 290;
-        const fromDialogH = dialog.offsetHeight;
-        const fromDialogScrollH = dialog.scrollHeight;
-        const prevPlotTop = plotArea.offsetTop;
-
-        const nextLegendHtml = buildDetailLegendHtml();
-        const toLegendH = measureLegendHeight(nextLegendHtml);
-        const toPlotH = detailPlotHeight("ping", livePingCount, state.detailPingExpanded);
-
-        legendSlotEl.innerHTML = nextLegendHtml;
-        bindPingFocusButtons();
-        renderDetailPingExpandButton();
-
-        const targetPlotBoxTop = prevPlotTop + (toLegendH - fromLegendH);
-        runDetailChartAnimation({
-          fromLegendH,
-          toLegendH,
-          fromPlotH,
-          toPlotH,
-          fromCardH,
-          fromDialogH,
-          fromDialogScrollH,
-          fromExpand: 0,
-          toExpand: state.detailPingExpanded ? 1 : 0,
-          fromReveal: 0,
-          toReveal: 1,
-          ease: DETAIL_STATE_EASE,
-          duration: DETAIL_STATE_IN_DURATION,
-          fadeLegend: nextLegendHtml ? "in" : false,
-          fadeExpandBtn: (livePingCount ?? 0) > DETAIL_PING_COLLAPSED_COUNT ? "in" : false,
-          whisperMode: "out",
-          exitingWhisperLabel: detailChartLoadingLabel("ping"),
-          targetStatusText: historyStatus("ping"),
-          anchorPlotBoxTop: targetPlotBoxTop,
-          anchorPlotBoxH: toPlotH,
-        });
-      }
+      const livePingCount = getLivePingCount() ?? 0;
+      if (state.detailPingFocus >= livePingCount) state.detailPingFocus = -1;
+      if (state.detailTab !== settledTab) syncChartHeader();
     }
-  };
-
-  activeDetailModalHandlers = {
-    uuid: node.uuid,
-    onHistorySettled,
-    transitionToLoading,
+    if (state.detailTab === settledTab) {
+      revealDetailHistory(true);
+      syncChartHeader();
+    }
   };
 
   renderDetailChartStatus();
 
-  document.getElementById("btn-close-detail").addEventListener("click", () => {
-    closeDetailModal();
+  document.getElementById("btn-close-detail").addEventListener("click", dismissDetailModal);
+  const copyButton = document.getElementById("btn-copy-detail");
+  const copyLabel = copyButton.querySelector("span");
+  const copyStatus = document.getElementById("detail-copy-status");
+  const copyLabelDefault = copyLabel.textContent;
+  let copyFeedbackTimer;
+  copyButton.addEventListener("click", async () => {
+    let message;
+    try {
+      await copyDetailUrl(node.uuid, dialog);
+      message = bilingual("已复制", "Copied");
+    } catch {
+      message = bilingual("复制失败", "Copy failed");
+    }
+    clearTimeout(copyFeedbackTimer);
+    copyLabel.textContent = copyStatus.textContent = message;
+    copyFeedbackTimer = setTimeout(() => {
+      copyLabel.textContent = copyLabelDefault;
+      copyStatus.textContent = "";
+    }, 2000);
   });
   const detailPinBtn = document.getElementById("btn-detail-pin");
   if (detailPinBtn) {
@@ -5407,12 +5932,30 @@ function renderDetailModal() {
     chartHeader.innerHTML = buildChartHeaderLeft();
     if (hadFocus) dialog.querySelector('[data-dhours][aria-pressed="true"]')?.focus();
   };
+  activeDetailModalHandlers = {
+    uuid: node.uuid,
+    onHistorySettled,
+    syncChartHeader,
+    transitionToLoading,
+  };
   chartHeader.addEventListener("click", (event) => {
     const nextTab = event.target.closest("[data-dtab]")?.dataset.dtab;
     if (!nextTab || state.detailTab === nextTab) return;
     const prevTab = state.detailTab;
+    const wasLoading = detailHistory[prevTab] === undefined;
+    const prevPingExpanded = state.detailPingExpanded;
     state.detailTab = nextTab;
-    syncDetailChartInPlace(prevTab);
+    if (nextTab === "load") state.detailPingExpanded = false;
+    for (const button of chartHeader.querySelectorAll("[data-dtab]")) {
+      const active = String(button.dataset.dtab === nextTab);
+      button.setAttribute("data-active", active);
+      button.setAttribute("aria-pressed", active);
+    }
+    if (detailHistory[nextTab] === undefined) {
+      transitionToLoading(detailHistory, prevTab, prevPingExpanded, state.detailPingFocus);
+    } else {
+      revealDetailHistory(wasLoading);
+    }
   });
   dialog.querySelectorAll("[data-dhours]").forEach((b) => {
     b.addEventListener("click", () => {
@@ -5423,7 +5966,6 @@ function renderDetailModal() {
       const prevPingExpanded = state.detailPingExpanded;
       const prevPingFocus = state.detailPingFocus;
       state.detailHours = nextHours;
-      state.detailPingExpanded = false;
       state.detailPingFocus = -1;
       dialog.querySelectorAll("[data-dhours]").forEach((btn) => {
         const active = String(Number(btn.dataset.dhours) === state.detailHours);
@@ -5456,11 +5998,11 @@ function renderAll({ syncCharts = false } = {}) {
 // ---- Event Listeners ----
 let themeTransitionSeq = 0;
 
-function applyAppearanceChange(nextAppearance) {
+function applyAppearanceChange(nextAppearance, { persist = true } = {}) {
   const nextTheme = resolveAppearance(nextAppearance);
   const themeChanged = nextTheme !== state.theme;
   state.appearance = nextAppearance;
-  storePreferences();
+  if (persist) storePreferences({ appearance: nextAppearance });
 
   const syncRender = () => renderAll({ syncCharts: true });
 
@@ -5495,15 +6037,22 @@ document.querySelectorAll("#theme-tabs [data-appearance]").forEach((tab) => {
 
 if (mediaDark && mediaDark.addEventListener) {
   mediaDark.addEventListener("change", () => {
-    if (state.appearance === "system") applyAppearanceChange("system");
+    if (state.appearance === "system") applyAppearanceChange("system", { persist: false });
   });
 }
 
-document.getElementById("btn-view-card").addEventListener("click", () => { state.view = "card"; renderAll(); });
-document.getElementById("btn-view-table").addEventListener("click", () => { state.view = "table"; renderAll(); });
+document.getElementById("btn-view-card").addEventListener("click", () => setDisplayPreferences({ view: "card" }));
+document.getElementById("btn-view-table").addEventListener("click", () => setDisplayPreferences({ view: "table" }));
+document.getElementById("btn-reset-display").addEventListener("click", () => {
+  displayOverrides = {};
+  setMapOverlapMode("cluster");
+  applyDisplayPreferences();
+  storePreferences({ displayOverrides, mapOverlapMode: state.mapOverlapMode });
+  renderAll();
+});
 document.getElementById("btn-lang").addEventListener("click", () => {
   state.lang = state.lang === "zh-CN" ? "en" : "zh-CN";
-  storePreferences();
+  storePreferences({ lang: state.lang });
   renderAll();
 });
 document.getElementById("btn-online-only").addEventListener("click", () => { state.onlyOnline = !state.onlyOnline; renderAll(); });
@@ -5513,12 +6062,22 @@ document.getElementById("search-input").addEventListener("input", (e) => {
   renderMapMarkers();
 });
 
-// Mutually exclusive view options and sort popovers
+// Mutually exclusive probe status, view options, and sort popovers
+document.getElementById("probe-status-trigger").addEventListener("click", (e) => {
+  e.stopPropagation();
+  state.probeMenuOpen = !state.probeMenuOpen;
+  if (state.probeMenuOpen) {
+    if (state.sortMenuOpen) { state.sortMenuOpen = false; renderSortSelect(); }
+    if (state.viewOptionsOpen) { state.viewOptionsOpen = false; renderViewOptionsMenu(); }
+  }
+  renderProbeStatus({ syncCustomInput: state.probeMenuOpen });
+});
 document.getElementById("btn-view-options").addEventListener("click", (e) => {
   e.stopPropagation();
   state.viewOptionsOpen = !state.viewOptionsOpen;
   if (state.viewOptionsOpen) {
     if (state.sortMenuOpen) { state.sortMenuOpen = false; renderSortSelect(); }
+    if (state.probeMenuOpen) { state.probeMenuOpen = false; renderProbeStatus(); }
   }
   renderViewOptionsMenu();
 });
@@ -5527,6 +6086,7 @@ document.getElementById("sort-select-trigger").addEventListener("click", (e) => 
   state.sortMenuOpen = !state.sortMenuOpen;
   if (state.sortMenuOpen) {
     if (state.viewOptionsOpen) { state.viewOptionsOpen = false; renderViewOptionsMenu(); }
+    if (state.probeMenuOpen) { state.probeMenuOpen = false; renderProbeStatus(); }
   }
   renderSortSelect();
 });
@@ -5567,13 +6127,12 @@ const detailCardEl = document.getElementById("detail-dialog");
 detailModalEl.addEventListener("cancel", (e) => {
   if (e.cancelable) {
     e.preventDefault();
-    closeDetailModal();
+    dismissDetailModal();
   }
 });
 detailModalEl.addEventListener("close", () => {
-  state.selectedNodeId = null;
-  detailHistory?.controller.abort();
-  detailHistory = undefined;
+  if (detailModalEl.open) return;
+  dismissDetailModal();
   detailModalEl.setAttribute("data-open", "false");
   detailModalEl.returnValue = "";
 });
@@ -5587,7 +6146,7 @@ detailModalEl.addEventListener("pointerdown", (e) => {
 });
 detailModalEl.addEventListener("pointerup", (e) => {
   if (detailPressedOutside && isOutsideEl(e, detailCardEl)) {
-    closeDetailModal();
+    dismissDetailModal();
   }
   detailPressedOutside = false;
 });
@@ -5693,6 +6252,13 @@ authModalEl.addEventListener("pointerup", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    if (state.probeMenuOpen) {
+      const menu = document.getElementById("probe-status-menu");
+      const restoreFocus = menu && menu.contains(document.activeElement);
+      state.probeMenuOpen = false;
+      renderProbeStatus();
+      if (restoreFocus) document.getElementById("probe-status-trigger")?.focus();
+    }
     if (state.sortMenuOpen) {
       state.sortMenuOpen = false;
       renderSortSelect();
@@ -5705,6 +6271,11 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("click", (e) => {
+  const probeRoot = document.getElementById("probe-status-root");
+  if (state.probeMenuOpen && probeRoot && !probeRoot.contains(e.target)) {
+    state.probeMenuOpen = false;
+    renderProbeStatus();
+  }
   const sortRoot = document.getElementById("sort-select-root");
   if (state.sortMenuOpen && sortRoot && !sortRoot.contains(e.target)) {
     state.sortMenuOpen = false;
@@ -5735,6 +6306,7 @@ window.addEventListener("resize", () => {
       drawDetailSlatsChartCanvas();
       drawDetailNetSlatsCanvas();
     }
+    if (state.probeMenuOpen) clampMenuInViewport(document.getElementById("probe-status-root"), document.getElementById("probe-status-menu"), "bottom-start");
     if (state.viewOptionsOpen) clampMenuInViewport(document.getElementById("view-tabs-root"), document.getElementById("view-options-menu"));
     if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
   });
@@ -6253,7 +6825,7 @@ const clearPinnedBtn = document.getElementById("btn-clear-pinned");
 
 if (clearPinnedBtn) {
   clearPinnedBtn.addEventListener("click", () => {
-    if (!state.loggedIn) return;
+    if (!state.loggedIn || !state.settings.featured_nodes?.length) return;
     state.settings.featured_nodes = [];
     void saveSiteSettings({ featured_nodes: [] });
     renderPinnedNodesDrawer();
@@ -6262,12 +6834,9 @@ if (clearPinnedBtn) {
 }
 
 let lastTerminatorMinute = -1;
-function updateUtc8Clock() {
+function updateMapClockAndTerminator() {
   const now = Date.now();
-  if (state.settings.show_map_clock) {
-    const clockEl = document.getElementById("map-utc8-time");
-    if (clockEl) clockEl.textContent = formatUtc8Time(now);
-  }
+  if (state.settings.show_map_clock) renderMapClock(now);
   const minBucket = Math.floor(now / 60000);
   if (
     lastTerminatorMinute !== -1 &&
@@ -6287,6 +6856,7 @@ function bilingual(zh, en) {
 
 function connectionMessage() {
   if (state.privateSite) return bilingual('登录后查看节点', 'Sign in to view nodes');
+  if (state.connection === 'paused') return bilingual('实时刷新已暂停', 'Live refresh paused');
   if (state.connection === 'connecting') return bilingual('正在连接 Komari…', 'Connecting to Komari…');
   if (state.nodes.length) return bilingual('连接中断 · 显示上次数据', 'Connection lost · Showing last data');
   return bilingual('未连接到 Komari', 'Not connected to Komari');
@@ -6297,11 +6867,19 @@ function emptyNodesMessage() {
   return t('empty');
 }
 
-function storePreferences() {
-  const { appearance, lang, mapOverlapMode, settings } = state;
-  const local = pickDisplayPreferences(settings);
-  preferences.settings = local;
-  try { localStorage.setItem(preferencesKey, JSON.stringify({ appearance, lang, mapOverlapMode, settings: local })); } catch {}
+function setMapOverlapMode(mode) {
+  state.mapOverlapMode = mode;
+  state.pinnedClusterKey = null;
+  state.hoveredClusterKey = null;
+  document.getElementById("map-tooltip").classList.add("hidden");
+}
+
+function storePreferences(changes) {
+  try {
+    if (Object.hasOwn(changes, "appearance")) localStorage.setItem("appearance", changes.appearance);
+    if (Object.hasOwn(changes, "lang")) localStorage.setItem("language", changes.lang);
+    localStorage.setItem(preferencesKey, JSON.stringify({ ...readPreferences(), ...changes }));
+  } catch {}
 }
 
 let saveTimer;
@@ -6328,7 +6906,6 @@ function scheduleSiteSettingsSave() {
   saveTimer = setTimeout(() => void saveSiteSettings({ hero_title: state.settings.hero_title }), 450);
 }
 
-let stopTelemetry;
 let dashboardVersion = 0;
 let receivedSnapshot = false;
 
@@ -6339,29 +6916,40 @@ function loaderStageLabel(stage) {
   return bilingual('正在连接 Komari', 'Connecting to Komari');
 }
 
+function finishHomepageReveal() {
+  void globalLoader.hide({
+    onReveal: mode => initHeroWordmarkShuffle({ startLeadMs: mode === 'fast' ? 60 : mode === 'standard' ? 130 : 0 }),
+  });
+}
+
 async function refreshDashboard() {
   const version = ++dashboardVersion;
-  stopTelemetry?.();
+  telemetryCtrl?.stop();
+  telemetryCtrl = null;
   state.loading = true;
   state.loadingStage = 'connecting';
   state.connection = 'connecting';
+  state.lastSyncAt = 0;
   state.nodes = [];
+  pingNodeIds = new Set();
   receivedSnapshot = false;
+  detailNodesReady = false;
   eventFeed.items = [];
   eventFeed.highCpuSet.clear();
   netTelemetry.frames.length = 0;
   closeDetailModal();
-  renderAll();
   globalLoader.show({ label: loaderStageLabel('connecting'), resetTimer: true });
   let dashboard;
   try {
-    dashboard = await loadDashboard();
+    const request = loadDashboard();
+    renderAll();
+    dashboard = await request;
   } catch (error) {
     if (version !== dashboardVersion) return;
     state.loading = false;
     state.connection = 'disconnected';
     renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
-    void globalLoader.hide();
+    globalLoader.hide();
     renderAll();
     throw error;
   }
@@ -6370,33 +6958,48 @@ async function refreshDashboard() {
   state.loggedIn = loggedIn;
   state.privateSite = Boolean(publicSettings.private_site && !loggedIn);
   state.settings = {
-    ...defaultPreferences,
-    ...pickDisplayPreferences(preferences.settings),
+    ...defaultSiteSettings,
     hero_title: typeof settings.hero_title === 'string' ? settings.hero_title : defaultSiteSettings.hero_title,
     featured_nodes: readFeaturedNodes(settings.featured_nodes),
     site_notice: typeof settings.site_notice === 'string' ? settings.site_notice : defaultSiteSettings.site_notice,
     loading_effect: normalizeEffect(settings.loading_effect ?? 'drive'),
   };
+  siteDisplayDefaults = readSiteDisplayDefaults(settings);
+  applyDisplayPreferences();
+  featuredPingTaskOrder = readFeaturedPingTaskOrder(settings.featured_ping_tasks);
   cacheLoadingEffect(state.settings.loading_effect);
   globalLoader.setEffect(state.settings.loading_effect, { forceReset: false });
   heroTitleInput.value = state.settings.hero_title;
   renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
   state.loading = !state.privateSite;
   if (state.privateSite) {
-    void globalLoader.hide();
+    globalLoader.hide();
   } else {
     state.loadingStage = 'telemetry';
+    state.nodes = normalizeNodes(nodes, null, { loggedIn });
+    detailNodesReady = true;
   }
   renderAll();
   if (state.privateSite) return;
+  syncDetailRoute();
+  void loadPingNodeIds().then(ids => {
+    if (version !== dashboardVersion) return;
+    for (const id of ids) pingNodeIds.add(id);
+    if (detailHistory && !detailHistory.hasPing && ids.has(detailHistory.uuid)) {
+      detailHistory.hasPing = true;
+      activeDetailModalHandlers?.syncChartHeader();
+    }
+  }, () => {});
 
-  stopTelemetry = watchTelemetry(snapshot => {
+  telemetryCtrl = watchTelemetry(snapshot => {
     const previous = state.nodes;
     state.nodes = normalizeNodes(nodes, snapshot, { loggedIn });
-    state.connection = 'live';
+    const paused = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) === 0;
+    state.connection = paused ? 'paused' : 'live';
     state.loading = false;
     const isFirstSnapshot = !receivedSnapshot;
     const at = Date.now();
+    state.lastSyncAt = at;
     const frame = { time: fmtClock(at), up: 0, down: 0, byNode: new Map() };
     for (const node of state.nodes) {
       if (!node.online) continue;
@@ -6408,7 +7011,8 @@ async function refreshDashboard() {
     }
     netTelemetry.frames.push(frame);
     if (netTelemetry.frames.length > 160) netTelemetry.frames.shift();
-    updateEvents(previous, at);
+    updateEvents(isFirstSnapshot ? [] : previous, at);
+    renderProbeStatus();
     renderSummary();
     renderGroups();
     renderNodes();
@@ -6416,34 +7020,97 @@ async function refreshDashboard() {
     if (state.selectedNodeId) drawDetailNetSlatsCanvas();
     if (isFirstSnapshot) {
       receivedSnapshot = true;
+      renderViewOptionsMenu();
       if (loggedIn && state.drawerOpen) renderPinnedNodesDrawer();
-      void globalLoader.hide({
-        onExitStart: ({ skippedCard } = {}) => {
-          if (version === dashboardVersion) initHeroWordmarkShuffle({ startLeadMs: skippedCard ? 60 : 130 });
-        },
-      });
+      if (state.selectedNodeId) renderDetailModal({ readoutsOnly: true });
+      finishHomepageReveal();
     }
   }, status => {
     state.connection = status;
     if (status === 'disconnected' || status === 'stale') {
       state.loading = false;
-      void globalLoader.hide();
+      globalLoader.hide();
     }
+    renderProbeStatus();
     renderEventFeed();
     if (!state.nodes.length) renderNodes();
+  }, {
+    intervalMs: normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) * 1000,
+    pauseWhenHidden: true,
   });
 }
 
 bindTooltips(document.getElementById('sg-tooltip'));
 initWorldMapInteractions();
-updateUtc8Clock();
-setInterval(() => { if (!document.hidden) updateUtc8Clock(); }, 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) updateUtc8Clock(); });
+updateMapClockAndTerminator();
+setInterval(() => { if (!document.hidden) updateMapClockAndTerminator(); }, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) updateMapClockAndTerminator(); });
 
 if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('loader')) {
   renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
   renderAll();
+  const ensurePreviewNode = () => {
+    if (!state.nodes.length) {
+      state.nodes = [{
+        uuid: 'preview-node-1',
+        name: 'Tokyo Edge · Preview',
+        region: 'JP',
+        flag: '🇯🇵',
+        group: 'Asia',
+        city: '东京',
+        lng: 139.69,
+        lat: 35.69,
+        os: 'Debian 12',
+        kernel: '6.1.0-amd64',
+        virt: 'KVM',
+        arch: 'x86_64',
+        cpu_name: 'AMD EPYC 7763',
+        cores: 4,
+        physicalCores: 4,
+        gpuName: '',
+        public_remark: '',
+        online: true,
+        hasTelemetry: true,
+        updatedAt: new Date().toISOString(),
+        weight: 1,
+        tags: ['Preview', 'Solid Glass'],
+        price: '',
+        billingAmount: '',
+        billingCycleDays: 0,
+        autoRenewal: false,
+        expiredDate: '',
+        expireDays: null,
+        uptimeSec: 1_240_000,
+        cpu: 24.6,
+        ramUsed: 3.8,
+        ramTotal: 8,
+        diskUsed: 18.4,
+        diskTotal: 80,
+        swapUsed: 0,
+        swapTotal: 0,
+        swapUsedGB: 0,
+        swapTotalGB: 0,
+        netIn: 18.4,
+        netOut: 42.7,
+        trafficUsedTB: 0.42,
+        trafficLimitTB: 2,
+        totalUpGB: 431,
+        totalDownGB: 367,
+        load: 0.42,
+        load5: 0.38,
+        load15: 0.35,
+        temp: 0,
+        proc: 128,
+        tcp: 64,
+        udp: 12,
+      }];
+    }
+    detailNodesReady = true;
+    pingNodeIds.add(state.nodes[0].uuid);
+    return state.nodes[0];
+  };
   import('./loader-preview.js').then(({ mountLoaderPreview }) => {
+    const hasDetailRoute = detailRoutePattern.test(location.pathname);
     mountLoaderPreview({
       globalLoader,
       getState: () => state,
@@ -6465,75 +7132,20 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
         globalLoader.setEffect(effect);
         renderHeader();
       },
-      onTriggerWordmarkShuffle: (opts) => initHeroWordmarkShuffle(opts),
+      onFinishHomepageReveal: finishHomepageReveal,
       onSetEmbeddedActive: (active) => {
-        state.connection = active ? 'connecting' : 'live';
+        const paused = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) === 0;
+        state.connection = active ? 'connecting' : (paused ? 'paused' : 'live');
         state.loading = active;
         if (active) state.nodes = [];
+        else state.lastSyncAt = Date.now();
+        renderProbeStatus();
         renderSummary();
         renderEventFeed();
         renderNodes();
         drawWorldMapCanvas();
       },
       onOpenDetailLoadingPreview: () => {
-        const ensurePreviewNode = () => {
-          if (!state.nodes.length) {
-            state.nodes = [{
-              uuid: 'preview-node-1',
-              name: 'Tokyo Edge · Preview',
-              region: 'JP',
-              flag: '🇯🇵',
-              group: 'Asia',
-              city: '东京',
-              lng: 139.69,
-              lat: 35.69,
-              os: 'Debian 12',
-              kernel: '6.1.0-amd64',
-              virt: 'KVM',
-              arch: 'x86_64',
-              cpu_name: 'AMD EPYC 7763',
-              cores: 4,
-              physicalCores: 4,
-              gpuName: '',
-              public_remark: '',
-              online: true,
-              hasTelemetry: true,
-              updatedAt: new Date().toISOString(),
-              weight: 1,
-              tags: ['Preview', 'Solid Glass'],
-              price: '',
-              billingAmount: '',
-              billingCycleDays: 0,
-              autoRenewal: false,
-              expiredDate: '',
-              expireDays: null,
-              uptimeSec: 1_240_000,
-              cpu: 24.6,
-              ramUsed: 3.8,
-              ramTotal: 8,
-              diskUsed: 18.4,
-              diskTotal: 80,
-              swapUsed: 0,
-              swapTotal: 2,
-              swapUsedGB: 0,
-              swapTotalGB: 2,
-              netIn: 18.4,
-              netOut: 42.7,
-              trafficUsedTB: 0.42,
-              trafficLimitTB: 2,
-              totalUpGB: 431,
-              totalDownGB: 367,
-              load: 0.42,
-              load5: 0.38,
-              load15: 0.35,
-              temp: 0,
-              proc: 128,
-              tcp: 64,
-              udp: 12,
-            }];
-          }
-          return state.nodes[0];
-        };
         const previewNode = ensurePreviewNode();
         clearTimeout(previewDetailTransitionTimer);
         const modalEl = document.getElementById("detail-modal");
@@ -6542,7 +7154,6 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
         const prevTab = state.detailTab;
         const prevPingExpanded = state.detailPingExpanded;
         const prevPingFocus = state.detailPingFocus;
-        state.selectedNodeId = previewNode.uuid;
         state.detailPingFocus = -1;
         state.detailPingExpanded = false;
         detailHistory = {
@@ -6550,7 +7161,7 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
           hours: state.detailHours,
           load: undefined,
           ping: undefined,
-          hasPing: Boolean(reuseOpen && prevHistory?.hasPing),
+          hasPing: Boolean((reuseOpen && prevHistory?.hasPing) || pingNodeIds.has(previewNode.uuid)),
           previewMode: 'static',
           controller: new AbortController(),
         };
@@ -6558,80 +7169,32 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
           activeDetailModalHandlers.transitionToLoading(prevHistory, prevTab, prevPingExpanded, prevPingFocus);
         } else {
           cancelDetailChartTransition();
-          renderDetailModal();
+          openDetailRoute(previewNode.uuid);
         }
       },
       onOpenDetailTransitionPreview: () => {
-        if (!state.nodes.length) {
-          state.nodes = [{
-            uuid: 'preview-node-1',
-            name: 'Tokyo Edge · Preview',
-            region: 'JP',
-            flag: '🇯🇵',
-            group: 'Asia',
-            city: '东京',
-            lng: 139.69,
-            lat: 35.69,
-            os: 'Debian 12',
-            kernel: '6.1.0-amd64',
-            virt: 'KVM',
-            arch: 'x86_64',
-            cpu_name: 'AMD EPYC 7763',
-            cores: 4,
-            physicalCores: 4,
-            gpuName: '',
-            public_remark: '',
-            online: true,
-            hasTelemetry: true,
-            updatedAt: new Date().toISOString(),
-            weight: 1,
-            tags: ['Preview', 'Solid Glass'],
-            price: '',
-            billingAmount: '',
-            billingCycleDays: 0,
-            autoRenewal: false,
-            expiredDate: '',
-            expireDays: null,
-            uptimeSec: 1_240_000,
-            cpu: 24.6,
-            ramUsed: 3.8,
-            ramTotal: 8,
-            diskUsed: 18.4,
-            diskTotal: 80,
-            swapUsed: 0,
-            swapTotal: 2,
-            swapUsedGB: 0,
-            swapTotalGB: 2,
-            netIn: 18.4,
-            netOut: 42.7,
-            trafficUsedTB: 0.42,
-            trafficLimitTB: 2,
-            totalUpGB: 431,
-            totalDownGB: 367,
-            load: 0.42,
-            load5: 0.38,
-            load15: 0.35,
-            temp: 0,
-            proc: 128,
-            tcp: 64,
-            udp: 12,
-          }];
-        }
-        const previewNode = state.nodes[0];
+        const previewNode = ensurePreviewNode();
         clearTimeout(previewDetailTransitionTimer);
-        state.selectedNodeId = previewNode.uuid;
         state.detailTab = 'load';
         state.detailPingFocus = -1;
         state.detailPingExpanded = false;
         cancelDetailChartTransition();
         detailHistory = { previewMode: 'transition' };
-        renderDetailModal();
+        openDetailRoute(previewNode.uuid);
       },
       getStageLabel: (stage) => {
         state.loadingStage = stage;
         return loaderStageLabel(stage);
       },
     });
+    if (hasDetailRoute) {
+      ensurePreviewNode();
+      state.connection = 'live';
+      state.loading = false;
+      globalLoader.hide({ immediate: true });
+      renderAll();
+      syncDetailRoute();
+    }
   });
 } else {
   void refreshDashboard().catch(() => {});

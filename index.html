@@ -5,22 +5,43 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content="A simple server monitor tool." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Komari Monitor</title>
     <style>
       html { background-color: oklch(0.925 0.008 286); }
       html.dark { background-color: oklch(0.16 0.007 286); }
     </style>
     <script>
-      try {
-        var p = JSON.parse(localStorage.getItem('komari-pane-preferences') || '{}');
-        var m = p && typeof p.appearance === 'string' ? p.appearance : 'dark';
-        var dark = m === 'system'
+      (() => {
+        const root = document.documentElement;
+        function readKomariPreference(key) {
+          const value = localStorage.getItem(key);
+          if (value?.startsWith('"')) {
+            try { return JSON.parse(value); } catch {}
+          }
+          return value;
+        }
+
+        let appearance;
+        let language;
+        try {
+          appearance = readKomariPreference('appearance');
+          language = readKomariPreference('language');
+          if (appearance == null || language == null) {
+            let preferences;
+            try { preferences = JSON.parse(localStorage.getItem('komari-pane-preferences')); } catch {}
+            appearance ??= preferences?.appearance;
+            language ??= preferences?.lang;
+          }
+        } catch {}
+
+        root.dataset.appearance = appearance === 'light' || appearance === 'system' ? appearance : 'dark';
+        root.lang = typeof language === 'string' && /^en(?:[-_]|$)/i.test(language) ? 'en' : 'zh-CN';
+        const dark = appearance === 'system'
           ? !(window.matchMedia && !window.matchMedia('(prefers-color-scheme: dark)').matches)
-          : m !== 'light';
-        if (dark) document.documentElement.classList.add('dark');
-      } catch {
-        document.documentElement.classList.add('dark');
-      }
+          : appearance !== 'light';
+        root.classList.toggle('dark', dark);
+      })();
     </script>
   </head>
   <body>

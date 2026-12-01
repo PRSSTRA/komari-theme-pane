@@ -1,7 +1,21 @@
 <div id="sg-stage" data-theme="dark" data-glass="translucent" data-loader-active="true" class="km-layout flex flex-col">
   <!-- Top utility controls without a navbar container. -->
-  <header inert class="km-navbar relative z-30 flex w-full items-center justify-end px-4 pt-4 sm:px-7">
-    <div class="flex flex-wrap items-center justify-end gap-2 sm:gap-2.5">
+  <header inert class="km-navbar relative z-30 flex w-full flex-wrap items-center justify-between gap-2 px-5 pt-4 sm:px-7">
+    <!-- Left: Probe Online Status & Refresh Interval Pill -->
+    <div id="probe-status-root" class="relative shrink-0">
+      <button id="probe-status-trigger" type="button" data-slot="button" data-variant="outline" aria-expanded="false" aria-controls="probe-status-menu" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap px-2.5 text-xs font-medium sm:px-3">
+        <span id="probe-status-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
+        <span id="probe-status-summary" class="mono-num"></span>
+        <span id="probe-status-sep" class="sg-probe-verbose" aria-hidden="true" style="color: var(--sg-subtle-fg);">·</span>
+        <span id="probe-status-rate" class="mono-num sg-probe-verbose" style="color: var(--muted-foreground);"></span>
+        <svg aria-hidden="true" class="sg-probe-chevron h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="probe-status-menu" data-slot="menubar-content" data-open="false" role="dialog" aria-labelledby="probe-menu-title" class="bg-popover sg-popover-anim sg-popover-left absolute left-0 top-10 z-40 w-72 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs">
+        <!-- Rendered by JS -->
+      </div>
+    </div>
+
+    <div class="km-navbar-controls ml-auto flex flex-wrap items-center justify-end gap-2 sm:gap-2.5">
       <!-- Leftmost: Theme Mode Tabs (Dark / Light / System) with rounded-rectangle outer edges -->
       <div id="theme-tabs" data-slot="tabs-list" data-variant="default" role="tablist" aria-label="外观主题" class="inline-flex items-center gap-0.5 rounded-lg bg-muted p-[3px] h-9 shrink-0">
         <button type="button" role="tab" data-slot="tabs-trigger" data-appearance="dark" class="inline-flex h-full cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) px-2.5 text-xs" title="暗黑模式" aria-label="暗黑模式">
@@ -70,17 +84,17 @@
             <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h2 class="sg-panel-title">
                 <svg class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-                <span data-i18n="mapTitle">全球节点分布</span>
+                <span class="sg-panel-text" data-i18n="mapTitle">全球节点分布</span>
               </h2>
-              <span id="map-utc8-clock" class="mono-num inline-flex items-center gap-1 whitespace-nowrap text-[11px]" style="color: var(--muted-foreground);">
-                <span style="color: var(--sg-subtle-fg);">UTC+8</span>
-                <span id="map-utc8-time">--:--:--</span>
+              <span id="map-clock" class="sg-panel-meta mono-num inline-flex items-center gap-1 whitespace-nowrap text-[11px]" style="color: var(--muted-foreground);">
+                <span id="map-clock-offset" class="sg-panel-text" style="color: var(--sg-subtle-fg);"></span>
+                <span id="map-clock-time" class="sg-panel-text">--:--:--</span>
               </span>
             </div>
-            <div class="flex items-center gap-3 whitespace-nowrap text-[11px]" style="color: var(--muted-foreground);">
-              <span class="inline-flex items-center gap-1.5 whitespace-nowrap"><span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-success);"></span><span data-i18n="online">在线</span></span>
-              <span class="inline-flex items-center gap-1.5 whitespace-nowrap"><span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-warn);"></span><span data-i18n="highLoad">高载</span></span>
-              <span class="inline-flex items-center gap-1.5 whitespace-nowrap"><span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-danger);"></span><span data-i18n="offline">离线</span></span>
+            <div class="sg-panel-meta flex items-center gap-3 whitespace-nowrap text-[11px]" style="color: var(--muted-foreground);">
+              <span class="inline-flex items-center gap-1.5 whitespace-nowrap"><span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-success);"></span><span class="sg-panel-text" data-i18n="online">在线</span></span>
+              <span class="inline-flex items-center gap-1.5 whitespace-nowrap"><span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-warn);"></span><span class="sg-panel-text" data-i18n="highLoad">高载</span></span>
+              <span class="inline-flex items-center gap-1.5 whitespace-nowrap"><span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-danger);"></span><span class="sg-panel-text" data-i18n="offline">离线</span></span>
             </div>
           </div>
 
@@ -168,6 +182,7 @@
           </div>
         </div>
       </div>
+      <p id="detail-route-status" role="status" class="px-4 pb-3 text-xs text-muted-foreground empty:sr-only"></p>
 
       <!-- Integrated Node Display Area (Card Grid or Edge-to-Edge Table inside the same block) -->
       <div id="nodes-container" class="km-node-display relative z-10"></div>
@@ -176,7 +191,7 @@
 
   <!-- Footer -->
   <footer inert class="km-footer mt-auto px-5 py-5 sm:px-7">
-    <div class="flex w-full flex-wrap items-center justify-between gap-2 border-t pt-4 text-xs" style="border-color: var(--border); color: var(--sg-subtle-fg);">
+    <div class="flex w-full flex-wrap items-center justify-between gap-2 text-xs" style="color: var(--sg-subtle-fg);">
       <div>Powered by Komari Monitor.</div>
     </div>
   </footer>
@@ -219,7 +234,7 @@
               <span id="drawer-pinned-label" class="truncate">置顶服务器</span>
               <span id="drawer-pinned-count" class="mono-num shrink-0 text-[10.5px] font-normal" style="color: var(--sg-subtle-fg);">1</span>
             </div>
-            <button id="btn-clear-pinned" type="button" data-slot="button" data-variant="ghost" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 items-center px-1.5 text-[11px]">清空</button>
+            <button id="btn-clear-pinned" type="button" data-slot="button" data-variant="ghost" disabled class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground inline-flex h-6 shrink-0 items-center px-1.5 text-[11px]">清空</button>
           </div>
           <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 items-center gap-2 px-2.5">
             <svg class="h-3.5 w-3.5 shrink-0" style="color: var(--sg-subtle-fg);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -231,20 +246,21 @@
 
         <!-- Panel-grouped Settings Cards (rendered dynamically by JS) -->
         <div id="managed-switches" class="space-y-3"></div>
+        <button id="btn-reset-display" type="button" data-slot="button" data-variant="ghost" class="inline-flex min-h-8 cursor-pointer items-center rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">恢复站点默认</button>
         <p id="settings-status" class="empty:hidden" role="status" style="color: var(--sg-danger);"></p>
       </div>
     </aside>
   </dialog>
 
   <!-- Native Top-Layer Node Detail Modal (Solid Glass Dialog: bg-popover thickest floating glass) -->
-  <dialog id="detail-modal" closedby="any" aria-labelledby="detail-title" class="sg-native-dialog">
-    <div id="detail-dialog" data-slot="dialog-content" class="bg-popover sg-scroll-thin max-h-[88vh] w-full max-w-3xl overflow-y-auto rounded-lg p-5"></div>
+  <dialog id="detail-modal" closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
+    <div id="detail-dialog" data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88vh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-5"></div>
   </dialog>
 
   <!-- Native Top-Layer Login Alert Dialog -->
   <dialog id="auth-modal" data-open="false" closedby="any" aria-labelledby="auth-title" class="sg-native-dialog">
     <!-- Komari accepts JSON only; without the submit handler, close without sending credentials. -->
-    <form id="auth-dialog" method="dialog" data-slot="dialog-content" class="bg-popover w-full max-w-sm rounded-lg p-5">
+    <form id="auth-dialog" method="dialog" data-slot="dialog-content" class="km-login-dialog bg-popover w-full max-w-sm rounded-lg p-5">
       <div class="flex items-center justify-between gap-3">
         <h2 id="auth-title" class="text-sm font-semibold tracking-tight">登录 Komari</h2>
         <button id="btn-auth-close" type="button" data-slot="button" data-variant="ghost" aria-label="关闭" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">

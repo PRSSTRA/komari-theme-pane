@@ -6,8 +6,18 @@ const GiB = 1024 ** 3;
 const TiB = 1024 ** 4;
 const DAY_MS = 86_400_000;
 const REQUEST_TIMEOUT_MS = 10_000;
-const POLL_INTERVAL_MS = 2_000;
+export const DEFAULT_REFRESH_SECONDS = 2;
+export const MIN_REFRESH_SECONDS = 1;
+export const MAX_REFRESH_SECONDS = 60;
+const POLL_INTERVAL_MS = DEFAULT_REFRESH_SECONDS * 1_000;
 const MAX_RETRY_MS = 15_000;
+
+export function normalizeRefreshInterval(value, fallback = DEFAULT_REFRESH_SECONDS) {
+  const parsed = typeof value === 'string' && value.trim() ? Number(value) : value;
+  if (!Number.isInteger(parsed)) return fallback;
+  if (parsed === 0 || (parsed >= MIN_REFRESH_SECONDS && parsed <= MAX_REFRESH_SECONDS)) return parsed;
+  return fallback;
+}
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value) => typeof value === 'string' ? value : '';
@@ -66,7 +76,8 @@ export async function loadDashboard() {
 
   const loggedIn = me.logged_in;
   // Komari reports private_site:false to guests holding a valid temporary share cookie.
-  const nodes = !loggedIn && publicSettings.private_site === true ? [] : await requestData('/api/nodes');
+  const privateGuest = !loggedIn && publicSettings.private_site === true;
+  const nodes = privateGuest ? [] : await requestData('/api/nodes');
   if (!Array.isArray(nodes)) throw new Error('/api/nodes: Expected a node array');
   return { nodes, settings, loggedIn, publicSettings };
 }
@@ -103,6 +114,19 @@ export function readFeaturedNodes(value) {
     try { value = JSON.parse(value); } catch { return []; }
   }
   return Array.isArray(value) ? value.filter((uuid) => typeof uuid === 'string') : [];
+}
+
+export async function loadPingNodeIds() {
+  const pingTasks = await requestData('/api/task/ping');
+  const ids = new Set();
+  if (!Array.isArray(pingTasks)) return ids;
+  for (const task of pingTasks) {
+    if (!Array.isArray(task?.clients)) continue;
+    for (const uuid of task.clients) {
+      if (typeof uuid === 'string' && uuid) ids.add(uuid);
+    }
+  }
+  return ids;
 }
 
 function countryCode(value) {
@@ -204,15 +228,32 @@ export function normalizeNodes(rawNodes, snapshot, { loggedIn = false } = {}) {
 
 // Snapshots are unwrapped {online, data} replies. Status is independent of
 // node presence: a dropped connection never emits an empty/offline snapshot.
-export function watchTelemetry(onSnapshot, onStatus) {
+export function watchTelemetry(onSnapshot, onStatus, { intervalMs = POLL_INTERVAL_MS, pauseWhenHidden = true } = {}) {
   const url = new URL('/api/clients', location.origin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
 
   let socket;
-  let timer;
+  let nextRequestTimer;
+  let deadlineTimer;
   let stopped = false;
   let status;
   let retryMs = 1_000;
+  let inFlight = false;
+  let hasInitialSnapshot = false;
+  let forceOneShot = false;
+  let lastSnapshotAt = 0;
+  let currentIntervalMs = normalizeIntervalMs(intervalMs);
+
+  function normalizeIntervalMs(ms) {
+    if (ms === 0) return 0;
+    const numeric = Number(ms);
+    if (!Number.isFinite(numeric) || numeric <= 0) return POLL_INTERVAL_MS;
+    return Math.min(MAX_REFRESH_SECONDS * 1_000, Math.max(MIN_REFRESH_SECONDS * 1_000, Math.round(numeric)));
+  }
+
+  function isHidden() {
+    return pauseWhenHidden && typeof document !== 'undefined' && document.hidden;
+  }
 
   function publishStatus(next) {
     if (status === next) return;
@@ -225,38 +266,66 @@ export function watchTelemetry(onSnapshot, onStatus) {
     socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
     socket.close();
     socket = undefined;
+    inFlight = false;
+  }
+
+  function schedulePoll(delayMs) {
+    clearTimeout(nextRequestTimer);
+    if (stopped || currentIntervalMs === 0 || isHidden()) return;
+    nextRequestTimer = setTimeout(request, delayMs);
   }
 
   function reconnect(next) {
-    clearTimeout(timer);
+    clearTimeout(nextRequestTimer);
+    clearTimeout(deadlineTimer);
     closeSocket();
-    timer = setTimeout(connect, retryMs);
+    if (stopped) return;
+    if (currentIntervalMs === 0 && hasInitialSnapshot && !forceOneShot) {
+      publishStatus('paused');
+      return;
+    }
+    if (isHidden() && hasInitialSnapshot) {
+      publishStatus(next);
+      return;
+    }
+    nextRequestTimer = setTimeout(connect, retryMs);
     retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
     publishStatus(next);
   }
 
   function request() {
+    if (stopped) return;
     if (socket?.readyState !== WebSocket.OPEN) {
       reconnect('disconnected');
       return;
     }
     // One outstanding request. A silent or malformed response cannot keep the feed live.
-    timer = setTimeout(() => reconnect('stale'), REQUEST_TIMEOUT_MS);
+    inFlight = true;
+    clearTimeout(nextRequestTimer);
+    deadlineTimer = setTimeout(() => reconnect('stale'), REQUEST_TIMEOUT_MS);
     socket.send('get');
   }
 
   function connect() {
     if (stopped) return;
+    clearTimeout(nextRequestTimer);
+    clearTimeout(deadlineTimer);
+    closeSocket();
     try {
       socket = new WebSocket(url);
     } catch {
       reconnect('disconnected');
       return;
     }
-    timer = setTimeout(() => reconnect('disconnected'), REQUEST_TIMEOUT_MS);
+    deadlineTimer = setTimeout(() => reconnect('disconnected'), REQUEST_TIMEOUT_MS);
     socket.onopen = () => {
-      clearTimeout(timer);
-      request();
+      clearTimeout(deadlineTimer);
+      if (stopped) return;
+      if (!hasInitialSnapshot || forceOneShot || (currentIntervalMs > 0 && !isHidden())) {
+        request();
+      } else if (currentIntervalMs === 0) {
+        publishStatus('paused');
+      }
     };
     socket.onerror = socket.onclose = () => reconnect('disconnected');
     socket.onmessage = ({ data }) => {
@@ -268,19 +337,88 @@ export function watchTelemetry(onSnapshot, onStatus) {
       }
       const snapshot = message?.data;
       if (message?.status !== 'success' || !Array.isArray(snapshot?.online) || !isObject(snapshot.data)) return;
-      clearTimeout(timer);
+      clearTimeout(deadlineTimer);
+      inFlight = false;
+      forceOneShot = false;
+      hasInitialSnapshot = true;
+      lastSnapshotAt = Date.now();
       retryMs = 1_000;
-      timer = setTimeout(request, POLL_INTERVAL_MS);
-      publishStatus('live');
+      publishStatus(currentIntervalMs === 0 ? 'paused' : 'live');
+      schedulePoll(currentIntervalMs);
       if (!stopped) onSnapshot(snapshot);
     };
     publishStatus('connecting');
   }
 
+  function refreshNow() {
+    if (stopped) return;
+    forceOneShot = true;
+    if (socket?.readyState === WebSocket.OPEN) {
+      if (!inFlight) request();
+      return;
+    }
+    if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+      retryMs = 1_000;
+      connect();
+    }
+  }
+
+  function setIntervalMs(nextMs) {
+    const normalized = normalizeIntervalMs(nextMs);
+    if (normalized === currentIntervalMs) return;
+    currentIntervalMs = normalized;
+    if (stopped) return;
+    if (currentIntervalMs === 0) {
+      if (hasInitialSnapshot && !forceOneShot) {
+        clearTimeout(nextRequestTimer);
+        publishStatus('paused');
+      }
+      return;
+    }
+    if (isHidden()) return;
+    if (socket?.readyState === WebSocket.OPEN) {
+      if (status === 'paused') publishStatus('live');
+      if (!inFlight) {
+        const elapsed = lastSnapshotAt ? Date.now() - lastSnapshotAt : currentIntervalMs;
+        const delay = Math.max(0, currentIntervalMs - elapsed);
+        if (delay === 0) request();
+        else schedulePoll(delay);
+      }
+      return;
+    }
+    if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+      retryMs = 1_000;
+      connect();
+    }
+  }
+
+  function handleVisibilityChange() {
+    if (stopped || !pauseWhenHidden) return;
+    if (document.hidden) {
+      clearTimeout(nextRequestTimer);
+      return;
+    }
+    if (currentIntervalMs > 0 || !hasInitialSnapshot || forceOneShot) {
+      refreshNow();
+    }
+  }
+
+  if (pauseWhenHidden && typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
+
   connect();
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
-    closeSocket();
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(nextRequestTimer);
+      clearTimeout(deadlineTimer);
+      if (pauseWhenHidden && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      closeSocket();
+    },
+    setIntervalMs,
+    refreshNow,
   };
 }

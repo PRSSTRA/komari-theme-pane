@@ -26,7 +26,8 @@ import {
 
 const SWEEP_WIDTH_COLS = 5;
 const SLAT_ROUNDNESS = 0.25;
-const GLOBAL_SHOW_DELAY_MS = 120;
+// Shared threshold before showing a loading indicator.
+export const LOADING_INDICATOR_DELAY_MS = 120;
 const GLOBAL_MIN_DWELL_MS = 420;
 const STAGE_LABEL_QUIET_MS = 160;
 
@@ -454,7 +455,8 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
   let visible = false;
   let cardVisible = false;
   let cardRevealTimer = null;
-  let hideSeq = 0;
+  let loadSequence = 0;
+  let curtainExit = null;
   let layout = null;
   let gradientSpan = null;
   let resizeObserver = null;
@@ -471,14 +473,10 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
     for (const region of stage.querySelectorAll(':scope > :is(header, main, footer)')) {
       region.inert = active;
     }
-    if (active) {
-      stage.removeAttribute('data-reveal-mode');
-      stage.setAttribute('data-loader-active', 'true');
-    } else {
-      if (revealMode) stage.setAttribute('data-reveal-mode', revealMode);
-      else stage.removeAttribute('data-reveal-mode');
-      stage.removeAttribute('data-loader-active');
-    }
+    if (revealMode) stage.dataset.revealMode = revealMode;
+    else stage.removeAttribute('data-reveal-mode');
+    if (active) stage.setAttribute('data-loader-active', 'true');
+    else stage.removeAttribute('data-loader-active');
   }
 
   function ensureMarkup() {
@@ -618,7 +616,9 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
     clearPendingCardReveal();
     const now = performance.now();
     const wasCardVisible = cardVisible;
-    overlayEl.removeAttribute('data-pending');
+    ensureMarkup();
+    overlayEl.hidden = false;
+    setEffect(currentEffect, { forceReset: false });
     cardVisible = true;
     if (!wasCardVisible) {
       shownAt = now;
@@ -638,23 +638,19 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
     label: nextLabel,
     effect: nextEffect,
     resetTimer = true,
-    delayMs = GLOBAL_SHOW_DELAY_MS,
+    delayMs = LOADING_INDICATOR_DELAY_MS,
   } = {}) {
-    hideSeq += 1;
+    loadSequence += 1;
     clearPendingCardReveal();
+    if (curtainExit) {
+      curtainExit = null;
+      overlayEl.hidden = true;
+      overlayEl.removeAttribute('data-closing');
+    }
     if (nextEffect !== undefined) currentEffect = normalizeEffect(nextEffect);
     if (nextLabel !== undefined) currentLabel = nextLabel;
 
-    ensureMarkup();
-    setEffect(currentEffect, { forceReset: false });
-    setLabel(currentLabel, { animate: false });
-
-    const wasVisible = visible && !overlayEl.hidden;
-    const wasCardVisible = wasVisible && cardVisible;
-    overlayEl.removeAttribute('data-closing');
-    overlayEl.removeAttribute('data-fast-exit');
-    overlayEl.hidden = false;
-    if (statusEl) statusEl.textContent = currentLabel;
+    const wasCardVisible = cardVisible;
     setStageLoaderActive(true);
     visible = true;
 
@@ -662,20 +658,14 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
       startedAt = performance.now();
     }
 
-    const effectiveDelay = reducedMotionQuery?.matches ? 0 : Math.max(0, Number(delayMs) || 0);
-    if (wasCardVisible || effectiveDelay === 0) {
+    if (wasCardVisible || delayMs <= 0) {
       revealCard(resetTimer);
     } else {
-      cardVisible = false;
-      shownAt = 0;
-      stopTimer();
-      stopCanvasLoop();
-      overlayEl.setAttribute('data-pending', 'true');
       cardRevealTimer = setTimeout(() => {
         cardRevealTimer = null;
         if (!visible) return;
         revealCard(true);
-      }, effectiveDelay);
+      }, delayMs);
     }
   }
 
@@ -685,7 +675,7 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
     const changed = resolved !== currentLabel;
     if (!changed && animate) return;
     currentLabel = resolved;
-    if (statusEl && visible) statusEl.textContent = resolved;
+    if (statusEl && cardVisible) statusEl.textContent = resolved;
     if (!labelEl) return;
 
     const now = performance.now();
@@ -736,76 +726,56 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
     if (visible && cardVisible) drawFrame(performance.now());
   }
 
-  async function hide({ immediate = false, onExitStart } = {}) {
-    clearPendingCardReveal();
-    if (!visible && (!immediate || overlayEl.hidden)) {
-      onExitStart?.({ skippedCard: overlayEl.hasAttribute('data-fast-exit') || overlayEl.hidden });
+  async function hide({ immediate = false, onReveal } = {}) {
+    if (!visible && !immediate) {
+      onReveal?.();
       return;
     }
-    const seq = ++hideSeq;
-    const wasCardVisible = cardVisible;
-
-    // Anti-flash minimum dwell once the card has actually appeared.
-    if (!immediate && wasCardVisible && shownAt > 0 && !reducedMotionQuery?.matches) {
-      const remaining = GLOBAL_MIN_DWELL_MS - (performance.now() - shownAt);
-      if (remaining > 20) {
-        await new Promise((resolve) => setTimeout(resolve, remaining));
-        if (seq !== hideSeq) return;
+    if (immediate) loadSequence += 1;
+    clearPendingCardReveal();
+    if (!immediate && cardVisible && !reducedMotionQuery?.matches) {
+      const remaining = Math.ceil(GLOBAL_MIN_DWELL_MS - (performance.now() - shownAt));
+      if (remaining > 0) {
+        const sequence = loadSequence;
+        await new Promise(resolve => setTimeout(resolve, remaining));
+        if (sequence !== loadSequence) return;
+        if (!visible) {
+          onReveal?.();
+          return;
+        }
       }
     }
-
-    const skippedCard = !wasCardVisible;
+    const revealMode = cardVisible ? 'standard' : 'fast';
     visible = false;
     cardVisible = false;
     clearTimeout(labelSwapTimer);
     overlayEl.querySelector('.sg-loading-label')?.removeAttribute('data-swapping');
     if (statusEl) statusEl.textContent = '';
-
-    if (skippedCard) {
-      overlayEl.setAttribute('data-fast-exit', 'true');
-    } else {
-      overlayEl.removeAttribute('data-fast-exit');
-    }
-
-    setStageLoaderActive(false, skippedCard ? 'fast' : 'standard');
-
-    if (immediate) {
-      overlayEl.removeAttribute('data-closing');
-      overlayEl.removeAttribute('data-pending');
-      overlayEl.removeAttribute('data-fast-exit');
-      overlayEl.hidden = true;
-      onExitStart?.({ skippedCard });
-      stopTimer();
-      stopCanvasLoop();
-      return;
-    }
-
-    // Keep display: flex while fading via data-closing so curtain and card dissolve smoothly across all browsers.
-    overlayEl.setAttribute('data-closing', '');
-    onExitStart?.({ skippedCard });
-
-    const card = overlayEl.querySelector('.sg-loading-card');
-    const animations = [
-      ...overlayEl.getAnimations(),
-      ...(wasCardVisible && card ? card.getAnimations() : []),
-    ].filter((anim) => anim.playState !== 'finished' && anim.effect?.getTiming?.().iterations !== Infinity);
-
-    if (animations.length > 0) {
-      await Promise.race([
-        Promise.allSettled(animations.map((anim) => anim.finished)),
-        new Promise((resolve) => setTimeout(resolve, skippedCard ? 520 : 720)),
-      ]);
-    }
-
-    if (seq !== hideSeq) return;
-    if (overlayEl.hasAttribute('data-closing')) {
-      overlayEl.removeAttribute('data-closing');
-      overlayEl.hidden = true;
-    }
-    overlayEl.removeAttribute('data-pending');
-    overlayEl.removeAttribute('data-fast-exit');
     stopTimer();
     stopCanvasLoop();
+    // Run the homepage entrance and the curtain exit together.
+    setStageLoaderActive(false, immediate ? null : revealMode);
+    onReveal?.(revealMode);
+
+    if (!immediate && revealMode === 'standard') {
+      overlayEl.setAttribute('data-closing', '');
+      const exit = overlayEl.getAnimations().find(animation => animation.transitionProperty === 'opacity');
+      if (exit) {
+        curtainExit = exit;
+        const finish = () => {
+          if (curtainExit !== exit) return;
+          curtainExit = null;
+          overlayEl.hidden = true;
+          overlayEl.removeAttribute('data-closing');
+        };
+        exit.finished.then(finish, finish);
+        return;
+      }
+    }
+
+    curtainExit = null;
+    overlayEl.hidden = true;
+    overlayEl.removeAttribute('data-closing');
   }
 
   reducedMotionQuery?.addEventListener?.('change', () => {
@@ -818,9 +788,7 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
     setLabel,
     setEffect,
     getEffect: () => currentEffect,
-    redraw: () => { if (visible && cardVisible) drawFrame(performance.now()); },
     isVisible: () => visible,
-    isCardVisible: () => cardVisible,
   };
 }
 

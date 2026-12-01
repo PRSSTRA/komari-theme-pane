@@ -2,18 +2,113 @@
   "name": "Pane",
   "short": "pane",
   "description": { "zh-CN": "基于 Solid Glass 设计系统的厚重烟熏玻璃风格 Komari 监控主题", "en": "A Solid Glass theme for Komari Monitor" },
-  "version": "1.0.3",
+  "version": "1.0.4",
   "author": "Prstra",
   "url": "https://github.com/PRSSTRA/komari-theme-pane",
   "preview": "preview.png",
   "configuration": {
     "type": "managed",
-    "name": { "zh-CN": "主题配置", "en": "Theme Settings" },
+    "icon": "/themes/pane/dist/pane-icon.svg",
+    "name": { "zh-CN": "Pane 主题配置", "en": "Pane Theme Settings" },
     "data": [
-      { "key": "hero_title", "name": { "zh-CN": "顶部自定义标语", "en": "Hero Wordmark" }, "type": "string", "default": "Komari Pane" },
-      { "key": "featured_nodes", "name": { "zh-CN": "置顶服务器", "en": "Pinned Servers" }, "type": "nodes", "default": "[]" },
-      { "key": "site_notice", "name": { "zh-CN": "公告", "en": "Announcement" }, "type": "richtext", "default": "" },
-      { "key": "loading_effect", "name": { "zh-CN": "加载动画", "en": "Loading Animation" }, "type": "select", "options": "drive,blade,radar,ripple,chart,telemetry", "default": "drive" }
+      { "type": "title", "name": { "zh-CN": "首页内容", "en": "Homepage Content" } },
+      {
+        "key": "hero_title",
+        "name": { "zh-CN": "顶部自定义标语", "en": "Hero Wordmark" },
+        "type": "string",
+        "default": "Komari Pane",
+        "help": { "zh-CN": "显示在首页顶部的标语。", "en": "Text displayed at the top of the homepage." }
+      },
+      {
+        "key": "featured_nodes",
+        "name": { "zh-CN": "置顶服务器", "en": "Pinned Servers" },
+        "type": "nodes",
+        "default": "[]",
+        "help": { "zh-CN": "选中的服务器会置顶显示在首页节点列表中。", "en": "Selected servers appear first in the homepage server list." }
+      },
+      {
+        "key": "site_notice",
+        "name": { "zh-CN": "公告", "en": "Announcement" },
+        "type": "richtext",
+        "default": "",
+        "help": { "zh-CN": "留空则隐藏公告。支持纯文本和基础 HTML，例如 <a> 链接和 <strong> 加粗。", "en": "Leave blank to hide the announcement. Accepts plain text and basic HTML, such as <a> links and <strong> for bold." }
+      },
+      { "type": "title", "name": { "zh-CN": "节点详情", "en": "Node Details" } },
+      {
+        "key": "featured_ping_tasks",
+        "name": { "zh-CN": "重点 Ping 线路", "en": "Featured Ping Routes" },
+        "type": "pingtasks",
+        "default": "[]",
+        "help": { "zh-CN": "节点已绑定的重点线路按选择顺序优先显示，其余线路保持原顺序。", "en": "Selected routes assigned to a node appear first in selection order. Other routes keep their original order." }
+      },
+      { "type": "title", "name": { "zh-CN": "默认界面布局", "en": "Default Layout" } },
+      {
+        "key": "default_view",
+        "name": { "zh-CN": "默认节点视图", "en": "Default Node View" },
+        "type": "select",
+        "options": "cards,table",
+        "default": "cards",
+        "help": { "zh-CN": "访客未选择视图时，使用卡片（cards）或列表（table）。", "en": "Show cards or a table when visitors have not chosen a view." }
+      },
+      {
+        "key": "default_density",
+        "name": { "zh-CN": "默认布局密度", "en": "Default Layout Density" },
+        "type": "select",
+        "options": "compact,standard,roomy",
+        "default": "standard",
+        "help": { "zh-CN": "访客未选择密度时，使用紧凑（compact）、标准（standard）或宽松（roomy）布局。", "en": "Use compact, standard, or roomy layout when visitors have not chosen a density." }
+      },
+      {
+        "key": "default_show_map",
+        "name": { "zh-CN": "默认显示地图", "en": "Show Map by Default" },
+        "type": "switch",
+        "default": true,
+        "help": { "zh-CN": "默认显示首页的全球节点分布地图。", "en": "Show the global node map on the homepage by default." }
+      },
+      {
+        "key": "default_show_network",
+        "name": { "zh-CN": "默认显示网络与流量", "en": "Show Network and Traffic by Default" },
+        "type": "switch",
+        "default": true,
+        "help": { "zh-CN": "默认显示首页的网络与流量面板。", "en": "Show the homepage network and traffic panel by default." }
+      },
+      {
+        "key": "default_show_events",
+        "name": { "zh-CN": "默认显示实时事件", "en": "Show Live Events by Default" },
+        "type": "switch",
+        "default": true,
+        "help": { "zh-CN": "默认显示首页的实时事件面板。", "en": "Show the homepage live events panel by default." }
+      },
+      {
+        "key": "default_show_terminator",
+        "name": { "zh-CN": "默认显示晨昏线", "en": "Show Solar Terminator by Default" },
+        "type": "switch",
+        "default": true,
+        "help": { "zh-CN": "地图可见时，默认标出昼夜分界。", "en": "Show the day–night boundary by default when the map is visible." }
+      },
+      { "type": "title", "name": { "zh-CN": "实时遥测", "en": "Live Telemetry" } },
+      {
+        "key": "default_refresh_interval",
+        "name": { "zh-CN": "默认刷新间隔（秒）", "en": "Default Refresh Interval (s)" },
+        "type": "number",
+        "default": 2,
+        "help": {
+          "zh-CN": "实时探针数据的默认拉取间隔（1–60 秒），设为 0 表示默认暂停。访客可在页面顶部状态胶囊中自行覆盖。",
+          "en": "Default live telemetry polling interval in seconds (1–60), or 0 to pause by default. Visitors can override this locally from the top status pill."
+        }
+      },
+      { "type": "title", "name": { "zh-CN": "加载外观", "en": "Loading Appearance" } },
+      {
+        "key": "loading_effect",
+        "name": { "zh-CN": "加载动画", "en": "Loading Animation" },
+        "type": "select",
+        "options": "drive,blade,radar,ripple,chart,telemetry",
+        "default": "drive",
+        "help": {
+          "zh-CN": "drive：人字波前扫光；blade：斜切光刃扫光；radar：往返探测扫光；ripple：节点涟漪扫光；chart：流量柱状波；telemetry：双轨负载波。",
+          "en": "drive: chevron sweep; blade: diagonal blade; radar: back-and-forth scan; ripple: radial node ripple; chart: traffic bar stream; telemetry: dual load waveform."
+        }
+      }
     ]
   }
 }
