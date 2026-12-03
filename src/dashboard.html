@@ -1,4 +1,4 @@
-<div id="sg-stage" data-theme="dark" data-glass="translucent" data-loader-active="true" data-mobile-app="false" data-mobile-tab="nodes" class="km-layout flex flex-col">
+<div id="sg-stage" data-theme="dark" data-glass="translucent" data-loader-active="true" data-mobile-app="false" data-mobile-tab="nodes" data-mobile-overview="inline" class="km-layout flex flex-col">
   <!-- Top utility controls without a navbar container. -->
   <header inert data-nav-compact="0" class="km-navbar relative z-30 flex w-full flex-nowrap items-center justify-between gap-2 px-5 pt-4 sm:px-7">
     <!-- Left: Probe Online Status & Refresh Interval Pill -->
@@ -120,6 +120,10 @@
           </div>
         </div>
       </section>
+      <div id="overview-carousel-controls" class="sg-overview-carousel-controls" hidden>
+        <nav id="overview-carousel-markers" class="sg-overview-carousel-pill" aria-label="切换概览卡片"></nav>
+        <p id="overview-carousel-status" class="sr-only" role="status" aria-live="polite"></p>
+      </div>
     </div>
 
     <!-- Unified Server List Block (Fluid full-width Solid Glass Panel: Options Toolbar + Node Cards/Table seamlessly merged without separator) -->
@@ -206,7 +210,8 @@
   <!-- Mobile Floating Solid Glass App Dock (strictly coarse-pointer mobile <= 767px) -->
   <nav id="mobile-dock" aria-label="移动导航" class="sg-mobile-dock" data-dock-hidden="false">
     <button id="dock-tab-nodes" type="button" data-dock-tab="nodes" aria-current="page" class="sg-dock-item">
-      <svg aria-hidden="true" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" x2="6.01" y1="7" y2="7"/><line x1="6" x2="6.01" y1="17" y2="17"/></svg>
+      <svg id="dock-icon-nodes" aria-hidden="true" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" x2="6.01" y1="7" y2="7"/><line x1="6" x2="6.01" y1="17" y2="17"/></svg>
+      <svg id="dock-icon-home" aria-hidden="true" class="hidden h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
       <span id="dock-label-nodes" class="sg-dock-label">节点</span>
     </button>
     <button id="dock-tab-overview" type="button" data-dock-tab="overview" class="sg-dock-item">

@@ -62,6 +62,7 @@ const defaultPreferences = {
   show_traffic_bar: false,
   show_load_temp: false,
   reduce_transparency: false,
+  mobile_overview_inline: true,
 };
 
 const displayChoices = { view: ["card", "table"], card_density: ["compact", "comfortable", "roomy"] };
@@ -110,6 +111,7 @@ function readSiteDisplayDefaults(settings) {
     show_summary_bar: settings.default_show_network,
     show_event_feed: settings.default_show_events,
     show_solar_terminator: settings.default_show_terminator,
+    mobile_overview_inline: settings.default_mobile_overview_inline,
   });
 }
 
@@ -1545,11 +1547,13 @@ function renderOverviewLayout() {
   if (showClock) renderMapClock(Date.now());
 
   // Keep wordmark tucked behind the top panels when hero is visible; cleanly spaced if all hero panels are hidden
+  const mobileInline = Boolean(state.mobileAppMode && state.settings.mobile_overview_inline && hasHero);
   state.hasHero = hasHero;
+  document.getElementById("sg-stage")?.setAttribute("data-mobile-overview", state.settings.mobile_overview_inline ? "inline" : "tab");
   wordmarkWrap.dataset.overlap = String(state.mobileAppMode ? true : hasHero);
   const dockOverviewBtn = document.getElementById("dock-tab-overview");
-  if (dockOverviewBtn) dockOverviewBtn.hidden = !hasHero;
-  if (state.mobileAppMode && !hasHero && state.mobileTab === "overview") {
+  if (dockOverviewBtn) dockOverviewBtn.hidden = !hasHero || Boolean(state.settings.mobile_overview_inline);
+  if (state.mobileAppMode && (!hasHero || state.settings.mobile_overview_inline) && state.mobileTab === "overview") {
     state.mobileTab = "nodes";
     document.getElementById("sg-stage")?.setAttribute("data-mobile-tab", "nodes");
   }
@@ -1613,6 +1617,303 @@ function renderOverviewLayout() {
   } else {
     eventPanel.className = `glass-panel relative order-1 flex ${roomy ? "h-[320px]" : "h-[300px]"} min-w-0 flex-col overflow-hidden rounded-lg`;
     if (eventInner) eventInner.className = "flex h-full min-h-0 flex-1 flex-col";
+  }
+
+  syncMobileOverviewCarousel({ mobileInline });
+}
+
+function getEligibleEventCount() {
+  return (state.loggedIn
+    ? eventFeed.items
+    : eventFeed.items.filter((ev) => ev.type !== "expiring")).length;
+}
+
+const overviewCarousel = {
+  slides: [],
+  activeIndex: 0,
+  settledIndex: -1,
+  pendingTargetIndex: null,
+  userInteracted: false,
+  lastLayoutSig: "",
+  lastMarkersSig: "",
+  scrollRaf: 0,
+  settleTimer: 0,
+  inited: false,
+};
+
+function getOverviewCarouselPlan() {
+  const mapPanel = document.getElementById("world-map-panel");
+  const summaryPanel = document.getElementById("summary-bar");
+  const eventPanel = document.getElementById("event-feed-panel");
+  const showMap = Boolean(state.settings.show_world_map && mapPanel);
+  const showSummary = Boolean(state.settings.show_summary_bar && summaryPanel);
+  const showEvents = Boolean(state.settings.show_event_feed && eventPanel);
+  const hasEvents = getEligibleEventCount() > 0;
+
+  const mapSlide = showMap ? { id: "map", el: mapPanel, label: t("mapTitle") } : null;
+  const summarySlide = showSummary ? { id: "summary", el: summaryPanel, label: t("networkTitle") } : null;
+  const eventsSlide = showEvents ? { id: "events", el: eventPanel, label: t("eventsTitle") } : null;
+
+  let slides = [];
+  let priorityIndex = 0;
+
+  if (mapSlide && summarySlide && eventsSlide) {
+    // 3 cards: put the priority card in the center (index 1) so both neighbors peek at screen edges.
+    if (hasEvents) {
+      slides = [mapSlide, eventsSlide, summarySlide];
+    } else {
+      slides = [mapSlide, summarySlide, eventsSlide];
+    }
+    priorityIndex = 1;
+  } else if (summarySlide && eventsSlide) {
+    slides = hasEvents ? [eventsSlide, summarySlide] : [summarySlide, eventsSlide];
+    priorityIndex = 0;
+  } else if (mapSlide && summarySlide) {
+    slides = [mapSlide, summarySlide];
+    priorityIndex = 1;
+  } else if (mapSlide && eventsSlide) {
+    slides = [mapSlide, eventsSlide];
+    priorityIndex = hasEvents ? 1 : 0;
+  } else {
+    slides = [mapSlide, summarySlide, eventsSlide].filter(Boolean);
+    priorityIndex = 0;
+  }
+
+  return { slides, priorityIndex, hasEvents };
+}
+
+function getOverviewSlideScrollLeft(hero, slideEl) {
+  if (!hero || !slideEl) return 0;
+  return Math.max(0, Math.round(slideEl.offsetLeft - (hero.clientWidth - slideEl.offsetWidth) / 2));
+}
+
+function findNearestOverviewSlideIndex(hero, slides) {
+  if (!hero || !slides.length) return 0;
+  const center = hero.scrollLeft + hero.clientWidth / 2;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < slides.length; i++) {
+    const el = slides[i].el;
+    const slideCenter = el.offsetLeft + el.offsetWidth / 2;
+    const dist = Math.abs(slideCenter - center);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function computeOverviewCarouselProgress(hero, slides) {
+  if (!hero || slides.length <= 1) return 0;
+  const scrollX = hero.scrollLeft;
+  const snaps = slides.map((s) => getOverviewSlideScrollLeft(hero, s.el));
+  if (scrollX <= snaps[0]) return 0;
+  const lastIdx = snaps.length - 1;
+  if (scrollX >= snaps[lastIdx]) return lastIdx;
+  for (let i = 0; i < lastIdx; i++) {
+    if (scrollX >= snaps[i] && scrollX <= snaps[i + 1]) {
+      const span = Math.max(1, snaps[i + 1] - snaps[i]);
+      return i + (scrollX - snaps[i]) / span;
+    }
+  }
+  return findNearestOverviewSlideIndex(hero, slides);
+}
+
+function updateOverviewCarouselMarkers(activeIdx, continuousPos = activeIdx) {
+  const markersEl = document.getElementById("overview-carousel-markers");
+  if (!markersEl) return;
+  overviewCarousel.activeIndex = activeIdx;
+  const clampedPos = Math.max(0, Math.min(Math.max(0, overviewCarousel.slides.length - 1), continuousPos));
+  markersEl.querySelectorAll(".sg-carousel-dot").forEach((btn, idx) => {
+    if (idx === activeIdx) btn.setAttribute("aria-current", "true");
+    else btn.removeAttribute("aria-current");
+    const bar = btn.querySelector(".sg-carousel-dot-bar");
+    if (bar) {
+      const closeness = Math.max(0, 1 - Math.abs(clampedPos - idx));
+      bar.style.setProperty("--sg-dot-p", closeness.toFixed(4));
+    }
+  });
+}
+
+function scrollOverviewCarouselTo(index, { instant = false, userInitiated = false } = {}) {
+  const hero = document.getElementById("overview-hero");
+  const slides = overviewCarousel.slides;
+  if (!hero || !slides.length) return;
+  const clamped = Math.max(0, Math.min(slides.length - 1, index));
+  const targetSlide = slides[clamped];
+  const targetLeft = getOverviewSlideScrollLeft(hero, targetSlide.el);
+  const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  const useInstant = instant || reducedMotion;
+
+  if (userInitiated) {
+    overviewCarousel.userInteracted = true;
+    overviewCarousel.pendingTargetIndex = useInstant ? null : clamped;
+    if (useInstant) {
+      updateOverviewCarouselMarkers(clamped, clamped);
+    } else {
+      // Mark accessible current target immediately while letting live scroll frames morph dot widths 1:1.
+      const markersEl = document.getElementById("overview-carousel-markers");
+      markersEl?.querySelectorAll(".sg-carousel-dot").forEach((btn, idx) => {
+        if (idx === clamped) btn.setAttribute("aria-current", "true");
+        else btn.removeAttribute("aria-current");
+      });
+    }
+  }
+  hero.scrollTo({ left: targetLeft, behavior: useInstant ? "instant" : "smooth" });
+  if (useInstant) {
+    overviewCarousel.pendingTargetIndex = null;
+    overviewCarousel.settledIndex = clamped;
+    updateOverviewCarouselMarkers(clamped, clamped);
+  }
+}
+
+function handleOverviewCarouselSettle() {
+  const hero = document.getElementById("overview-hero");
+  const slides = overviewCarousel.slides;
+  if (!hero || !slides.length) return;
+  const nearest = findNearestOverviewSlideIndex(hero, slides);
+  overviewCarousel.pendingTargetIndex = null;
+  updateOverviewCarouselMarkers(nearest, nearest);
+  const prevSettled = overviewCarousel.settledIndex;
+  overviewCarousel.settledIndex = nearest;
+  if (overviewCarousel.userInteracted && prevSettled !== -1 && prevSettled !== nearest) {
+    const statusEl = document.getElementById("overview-carousel-status");
+    const slide = slides[nearest];
+    if (statusEl && slide) {
+      statusEl.textContent = state.lang === "zh-CN"
+        ? `第 ${nearest + 1} / ${slides.length} 张：${slide.label}`
+        : `Slide ${nearest + 1} of ${slides.length}: ${slide.label}`;
+    }
+  }
+}
+
+function initMobileOverviewCarousel() {
+  if (overviewCarousel.inited) return;
+  const hero = document.getElementById("overview-hero");
+  if (!hero) return;
+  overviewCarousel.inited = true;
+
+  const markManualTouch = () => {
+    if (!state.mobileAppMode || !state.settings.mobile_overview_inline) return;
+    overviewCarousel.userInteracted = true;
+    overviewCarousel.pendingTargetIndex = null;
+  };
+  hero.addEventListener("touchstart", markManualTouch, { passive: true });
+  hero.addEventListener("pointerdown", markManualTouch, { passive: true });
+
+  const supportsScrollEnd = "onscrollend" in window;
+  hero.addEventListener("scroll", () => {
+    if (!state.mobileAppMode || !state.settings.mobile_overview_inline) return;
+    if (!supportsScrollEnd) {
+      clearTimeout(overviewCarousel.settleTimer);
+      overviewCarousel.settleTimer = setTimeout(handleOverviewCarouselSettle, 120);
+    }
+    if (overviewCarousel.scrollRaf) return;
+    overviewCarousel.scrollRaf = requestAnimationFrame(() => {
+      overviewCarousel.scrollRaf = 0;
+      const slides = overviewCarousel.slides;
+      if (!slides.length) return;
+      const pos = computeOverviewCarouselProgress(hero, slides);
+      const activeIdx = overviewCarousel.pendingTargetIndex ?? Math.round(pos);
+      updateOverviewCarouselMarkers(activeIdx, pos);
+    });
+  }, { passive: true });
+
+  if (supportsScrollEnd) {
+    hero.addEventListener("scrollend", () => {
+      if (!state.mobileAppMode || !state.settings.mobile_overview_inline) return;
+      handleOverviewCarouselSettle();
+    }, { passive: true });
+  }
+}
+
+function syncMobileOverviewCarousel({ mobileInline = Boolean(state.mobileAppMode && state.settings.mobile_overview_inline && state.hasHero) } = {}) {
+  const hero = document.getElementById("overview-hero");
+  const controls = document.getElementById("overview-carousel-controls");
+  const markersEl = document.getElementById("overview-carousel-markers");
+  const statusEl = document.getElementById("overview-carousel-status");
+  const mapPanel = document.getElementById("world-map-panel");
+  const summaryPanel = document.getElementById("summary-bar");
+  const eventPanel = document.getElementById("event-feed-panel");
+
+  if (!hero) return;
+
+  if (!mobileInline) {
+    hero.removeAttribute("aria-roledescription");
+    hero.removeAttribute("aria-label");
+    for (const panel of [mapPanel, summaryPanel, eventPanel]) {
+      if (!panel) continue;
+      panel.style.order = "";
+      panel.removeAttribute("role");
+      panel.removeAttribute("aria-roledescription");
+      panel.removeAttribute("aria-label");
+    }
+    if (controls) controls.hidden = true;
+    if (statusEl) statusEl.textContent = "";
+    overviewCarousel.slides = [];
+    overviewCarousel.lastLayoutSig = "";
+    overviewCarousel.lastMarkersSig = "";
+    return;
+  }
+
+  initMobileOverviewCarousel();
+  const isZh = state.lang === "zh-CN";
+  const { slides, priorityIndex, hasEvents } = getOverviewCarouselPlan();
+  overviewCarousel.slides = slides;
+
+  hero.setAttribute("aria-roledescription", "carousel");
+  hero.setAttribute("aria-label", isZh ? "概览卡片轮播" : "Overview highlights");
+
+  for (const panel of [mapPanel, summaryPanel, eventPanel]) {
+    if (!panel) continue;
+    panel.style.order = "";
+    panel.removeAttribute("role");
+    panel.removeAttribute("aria-roledescription");
+    panel.removeAttribute("aria-label");
+  }
+  slides.forEach((slide, idx) => {
+    slide.el.style.order = String(idx + 1);
+    slide.el.setAttribute("role", "group");
+    slide.el.setAttribute("aria-roledescription", "slide");
+    slide.el.setAttribute("aria-label", isZh
+      ? `第 ${idx + 1} / ${slides.length} 张：${slide.label}`
+      : `${idx + 1} of ${slides.length}: ${slide.label}`);
+  });
+
+  if (controls) controls.hidden = slides.length <= 1;
+  if (markersEl) {
+    markersEl.setAttribute("aria-label", isZh ? "切换概览卡片" : "Choose overview slide");
+    const markersSig = `${state.lang}|${slides.map((s) => s.id).join(",")}`;
+    if (overviewCarousel.lastMarkersSig !== markersSig) {
+      overviewCarousel.lastMarkersSig = markersSig;
+      markersEl.innerHTML = slides.map((slide, idx) => `
+        <button type="button" class="sg-carousel-dot" data-carousel-idx="${idx}" aria-label="${escapeHtml(isZh ? `查看${slide.label}` : `Show ${slide.label}`)}">
+          <span class="sg-carousel-dot-bar" aria-hidden="true"></span>
+        </button>
+      `).join("");
+      markersEl.querySelectorAll(".sg-carousel-dot").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.getAttribute("data-carousel-idx"));
+          scrollOverviewCarouselTo(idx, { userInitiated: true });
+        });
+      });
+    }
+  }
+
+  const layoutSig = `${slides.map((s) => s.id).join(",")}|${priorityIndex}|${hasEvents ? 1 : 0}`;
+  const layoutChanged = overviewCarousel.lastLayoutSig !== layoutSig;
+  overviewCarousel.lastLayoutSig = layoutSig;
+
+  if (!overviewCarousel.userInteracted && (layoutChanged || overviewCarousel.settledIndex === -1)) {
+    requestAnimationFrame(() => {
+      if (!state.mobileAppMode || !state.settings.mobile_overview_inline || overviewCarousel.userInteracted) return;
+      scrollOverviewCarouselTo(priorityIndex, { instant: true, userInitiated: false });
+      drawWorldMapCanvas();
+      drawNetSlatsChartCanvas();
+    });
+  } else {
+    updateOverviewCarouselMarkers(Math.min(overviewCarousel.activeIndex, Math.max(0, slides.length - 1)));
   }
 }
 
@@ -1819,6 +2120,9 @@ function renderEventFeed() {
         openDetailRoute(row.getAttribute("data-event-node"));
       });
     });
+  }
+  if (state.mobileAppMode && state.settings.mobile_overview_inline && !overviewCarousel.userInteracted) {
+    syncMobileOverviewCarousel({ mobileInline: true });
   }
 }
 
@@ -3044,12 +3348,15 @@ function renderHeader() {
   // Mobile Floating App Dock labels, visibility, and active tab state
   const dockNav = document.getElementById("mobile-dock");
   if (dockNav) {
+    const inlineOverview = Boolean(state.settings.mobile_overview_inline);
     dockNav.setAttribute("aria-label", isZh ? "移动导航" : "Mobile navigation");
-    setSimpleTxt("dock-label-nodes", isZh ? "节点" : "Nodes");
+    setSimpleTxt("dock-label-nodes", inlineOverview ? (isZh ? "主页" : "Home") : (isZh ? "节点" : "Nodes"));
     setSimpleTxt("dock-label-overview", isZh ? "概览" : "Overview");
     setSimpleTxt("dock-label-managed", isZh ? "配置" : "Theme");
     setSimpleTxt("dock-label-auth", isZh ? "登录" : "Sign in");
     setSimpleTxt("dock-label-admin", isZh ? "后台" : "Admin");
+    document.getElementById("dock-icon-nodes")?.classList.toggle("hidden", inlineOverview);
+    document.getElementById("dock-icon-home")?.classList.toggle("hidden", !inlineOverview);
     const dockAuth = document.getElementById("dock-btn-auth");
     const dockAdmin = document.getElementById("dock-btn-admin");
     if (dockAuth) dockAuth.hidden = state.loggedIn;
@@ -3057,12 +3364,12 @@ function renderHeader() {
     const dockNodes = document.getElementById("dock-tab-nodes");
     const dockOverview = document.getElementById("dock-tab-overview");
     if (dockNodes) {
-      if (state.mobileTab === "nodes") dockNodes.setAttribute("aria-current", "page");
+      if (inlineOverview || state.mobileTab === "nodes") dockNodes.setAttribute("aria-current", "page");
       else dockNodes.removeAttribute("aria-current");
     }
     if (dockOverview) {
-      dockOverview.hidden = !state.hasHero;
-      if (state.mobileTab === "overview") dockOverview.setAttribute("aria-current", "page");
+      dockOverview.hidden = !state.hasHero || inlineOverview;
+      if (!inlineOverview && state.mobileTab === "overview") dockOverview.setAttribute("aria-current", "page");
       else dockOverview.removeAttribute("aria-current");
     }
     document.getElementById("dock-btn-managed")?.setAttribute("data-active", String(state.drawerOpen));
@@ -3105,6 +3412,20 @@ function renderHeader() {
   if (swContainer.dataset.langSig !== state.lang) {
     swContainer.dataset.langSig = state.lang;
     swContainer.innerHTML = `
+      <!-- Mobile-Only Panel Card: Inline Overview Carousel -->
+      <div class="sg-mobile-only-setting border rounded-md p-3.5">
+        <div class="flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <span class="inline-flex items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
+              <svg class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>
+              <span>${isZh ? "概览与节点同页显示" : "Overview with Nodes"}</span>
+            </span>
+            <p class="mt-1 text-[11px] leading-snug" style="color: var(--muted-foreground);">${isZh ? "在节点顶部左右滑动查看概览，底部栏合并为主页" : "Show overview cards as a carousel above nodes and merge Home tab"}</p>
+          </div>
+          ${swHtml("mobile_overview_inline")}
+        </div>
+      </div>
+
       <!-- Panel Card: World Map -->
       <div class="border rounded-md p-3.5">
         <div class="flex items-center justify-between gap-3">
@@ -3261,7 +3582,13 @@ function renderHeader() {
     swContainer.querySelectorAll("[data-sw]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const k = btn.getAttribute("data-sw");
-        setDisplayPreferences({ [k]: !state.settings[k] });
+        const nextVal = !state.settings[k];
+        if (k === "mobile_overview_inline") {
+          overviewCarousel.userInteracted = false;
+          overviewCarousel.settledIndex = -1;
+          overviewCarousel.lastLayoutSig = "";
+        }
+        setDisplayPreferences({ [k]: nextVal });
       });
     });
 
@@ -6243,6 +6570,9 @@ document.getElementById("btn-view-table").addEventListener("click", () => setDis
 document.getElementById("btn-reset-display").addEventListener("click", () => {
   displayOverrides = {};
   setMapOverlapMode("cluster");
+  overviewCarousel.userInteracted = false;
+  overviewCarousel.settledIndex = -1;
+  overviewCarousel.lastLayoutSig = "";
   applyDisplayPreferences();
   storePreferences({ displayOverrides, mapOverlapMode: state.mapOverlapMode });
   renderAll();
@@ -6686,11 +7016,18 @@ function syncMobileAppMode() {
   const stage = document.getElementById("sg-stage");
   stage?.setAttribute("data-mobile-app", String(isMobile));
   stage?.setAttribute("data-mobile-tab", state.mobileTab);
+  stage?.setAttribute("data-mobile-overview", state.settings.mobile_overview_inline ? "inline" : "tab");
 
   portalMobileMenus(isMobile);
   const wordmarkWrap = document.getElementById("hero-wordmark-wrap");
   if (wordmarkWrap) {
     wordmarkWrap.dataset.overlap = String(isMobile ? true : state.hasHero);
+  }
+  if (changed) {
+    overviewCarousel.userInteracted = false;
+    overviewCarousel.settledIndex = -1;
+    overviewCarousel.lastLayoutSig = "";
+    renderOverviewLayout();
   }
   if (changed && !isMobile) {
     dockHiddenByScroll = false;
@@ -7136,6 +7473,11 @@ function initMobileAppShell() {
 
   document.getElementById("dock-tab-nodes")?.addEventListener("click", () => {
     closeAllInlineSheets();
+    if (state.settings.mobile_overview_inline) {
+      const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+      window.scrollTo({ top: 0, behavior: reducedMotion ? "instant" : "smooth" });
+      return;
+    }
     setMobileTab("nodes");
   });
   document.getElementById("dock-tab-overview")?.addEventListener("click", () => {
@@ -7244,6 +7586,9 @@ window.addEventListener("resize", () => {
     if (state.probeMenuOpen) clampMenuInViewport(document.getElementById("probe-status-root"), document.getElementById("probe-status-menu"), "bottom-start");
     if (state.viewOptionsOpen) clampMenuInViewport(document.getElementById("view-tabs-root"), document.getElementById("view-options-menu"));
     if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
+    if (state.mobileAppMode && state.settings.mobile_overview_inline && overviewCarousel.slides.length) {
+      scrollOverviewCarouselTo(overviewCarousel.activeIndex, { instant: true, userInitiated: false });
+    }
   });
 });
 

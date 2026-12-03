@@ -85,6 +85,16 @@
         "default": true,
         "help": { "zh-CN": "地图可见时，默认标出昼夜分界。", "en": "Show the day–night boundary by default when the map is visible." }
       },
+      {
+        "key": "default_mobile_overview_inline",
+        "name": { "zh-CN": "移动端默认概览与节点同页", "en": "Mobile Inline Overview by Default" },
+        "type": "switch",
+        "default": true,
+        "help": {
+          "zh-CN": "访客未单独设置时，移动端默认在节点顶部以横向轮播显示概览并将底部栏合并为主页。",
+          "en": "When visitors have not overridden it, mobile defaults to showing overview cards in a carousel above nodes and merging the Home dock tab."
+        }
+      },
       { "type": "title", "name": { "zh-CN": "实时遥测", "en": "Live Telemetry" } },
       {
         "key": "default_refresh_interval",

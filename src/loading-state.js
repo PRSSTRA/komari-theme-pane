@@ -470,7 +470,7 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
   function setStageLoaderActive(active, revealMode = null) {
     const stage = document.getElementById('sg-stage');
     if (!stage) return;
-    for (const region of stage.querySelectorAll(':scope > :is(header, main, footer)')) {
+    for (const region of stage.querySelectorAll(':scope > :is(header, main, footer, nav)')) {
       region.inert = active;
     }
     if (revealMode) stage.dataset.revealMode = revealMode;
