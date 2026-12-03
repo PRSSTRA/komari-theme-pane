@@ -1045,6 +1045,9 @@ html:not(.dark) .sg-flag {
 }
 
 /* ---- Mobile App Shell Defaults (Hidden on Desktop Fine-Pointer Devices) ---- */
+.sg-detail-sheet-body {
+  display: contents;
+}
 .sg-sheet-handle-bar,
 .sg-mobile-only-sheet-title {
   display: none;
@@ -1384,7 +1387,8 @@ html:not(.dark) .sg-flag {
     max-width: none;
     max-height: 82dvh;
     overflow-y: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior-y: none;
+    -webkit-overflow-scrolling: touch;
     border-radius: var(--radius) var(--radius) 0 0;
     padding: 0 1rem max(1.125rem, env(safe-area-inset-bottom, 0px));
     transform-origin: bottom center;
@@ -1450,6 +1454,10 @@ html:not(.dark) .sg-flag {
     padding-top: 0.5rem;
     padding-bottom: 0.75rem;
   }
+  #sg-stage[data-mobile-app="true"] #managed-drawer-panel .sg-scroll-thin {
+    overscroll-behavior-y: none;
+    -webkit-overflow-scrolling: touch;
+  }
 
   /* Native <dialog> Server Detail (94dvh Sheet, matching Theme Drawer motion) & Auth Modal -> Bottom Sheets */
   #sg-stage[data-mobile-app="true"] #detail-modal[open],
@@ -1468,14 +1476,20 @@ html:not(.dark) .sg-flag {
     opacity: 1;
     transition-duration: 450ms;
   }
+  #sg-stage[data-mobile-app="true"] :is(#detail-modal, #managed-drawer, #auth-modal)[data-dragging="true"]::backdrop {
+    opacity: var(--sg-sheet-backdrop, 1);
+    transition: none;
+  }
   #sg-stage[data-mobile-app="true"] #detail-dialog {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     width: 100%;
     max-width: none;
     height: 94dvh;
     max-height: 94dvh;
-    overflow-anchor: none;
     border-radius: var(--radius) var(--radius) 0 0;
-    padding: 0 1rem max(1.25rem, env(safe-area-inset-bottom, 0px));
+    padding: 0;
     transform-origin: bottom center;
     transform: translate3d(0, calc(100% + 2px), 0);
     opacity: 1;
@@ -1496,13 +1510,18 @@ html:not(.dark) .sg-flag {
     }
   }
   #sg-stage[data-mobile-app="true"] .sg-detail-sheet-head {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    margin-inline: -1rem;
+    flex-shrink: 0;
     padding: 0 1rem 0.75rem;
-    background-color: var(--pane-solid-card);
-    box-shadow: inset 0 1px 0 var(--glass-rim);
+  }
+  #sg-stage[data-mobile-app="true"] .sg-detail-sheet-body {
+    display: block;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: none;
+    -webkit-overflow-scrolling: touch;
+    overflow-anchor: none;
+    padding: 0 1rem max(1.25rem, env(safe-area-inset-bottom, 0px));
   }
   #sg-stage[data-mobile-app="true"] #btn-copy-detail {
     min-height: 44px;
@@ -1517,7 +1536,8 @@ html:not(.dark) .sg-flag {
     max-width: none;
     max-height: 90dvh;
     overflow-y: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior-y: none;
+    -webkit-overflow-scrolling: touch;
     border-radius: var(--radius) var(--radius) 0 0;
     padding: 0 1.25rem max(1.25rem, env(safe-area-inset-bottom, 0px));
     transform: translate3d(0, 100%, 0);

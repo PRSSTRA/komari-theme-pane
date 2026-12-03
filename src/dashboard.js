@@ -4949,6 +4949,15 @@ function renderDetailSegments(attribute, options, selected, label, { titleTabs =
   });
 }
 
+function getDetailScrollEl() {
+  const dialog = document.getElementById("detail-dialog");
+  if (!dialog) return null;
+  if (state.mobileAppMode) {
+    return dialog.querySelector(".sg-detail-sheet-body") || dialog;
+  }
+  return dialog;
+}
+
 function renderDetailModal({ readoutsOnly = false } = {}) {
   const modal = document.getElementById("detail-modal");
   const dialog = document.getElementById("detail-dialog");
@@ -4958,7 +4967,8 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
     return;
   }
 
-  const prevScrollTop = modal.open ? dialog.scrollTop : 0;
+  const prevScrollEl = modal.open ? getDetailScrollEl() : null;
+  const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
   if (!readoutsOnly) {
     clearTimeout(detailCloseTimer);
     cancelDetailChartTransition();
@@ -5194,6 +5204,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
       </div>
     </div>
 
+    <div class="sg-detail-sheet-body sg-scroll-thin">
     <div id="detail-kpis" class="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
       <div class="border rounded-md p-2.5">
         <div class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "在线时长" : "Uptime"}</div>
@@ -5298,6 +5309,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
     </div>
 
     ${billingCardHtml}
+    </div>
   `;
 
   if (readoutsOnly) {
@@ -5315,6 +5327,10 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
   dialog.innerHTML = markup;
 
   if (!modal.open) {
+    modal.removeAttribute("data-dragging");
+    modal.style.removeProperty("--sg-sheet-backdrop");
+    dialog.style.transition = "";
+    dialog.style.transform = "";
     modal.setAttribute("data-open", "false");
     modal.showModal();
     syncMobileOverlayState();
@@ -5328,7 +5344,8 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
   } else {
     modal.setAttribute("data-open", "true");
     syncMobileOverlayState();
-    if (prevScrollTop) dialog.scrollTop = prevScrollTop;
+    const nextScrollEl = getDetailScrollEl();
+    if (prevScrollTop && nextScrollEl) nextScrollEl.scrollTop = prevScrollTop;
   }
 
   const detailCanvas = document.getElementById("detail-slats-canvas");
@@ -6619,88 +6636,383 @@ function syncMobileAppMode() {
   scheduleNavbarFit();
 }
 
-function attachSheetSwipeDismiss(panelEl, { getScrollEl, onClose }) {
+function attachSheetSwipeDismiss(panelEl, { getScrollEl, modalEl = null, backdropEl = null, onClose }) {
   if (!panelEl) return;
+
+  // iOS UISheetPresentationController-inspired state machine:
+  // - Touch events with passive: false on touchmove intercept downward pull at scrollTop <= 0
+  //   on the very first frame (preventing Safari/Chrome inner rubber-banding & pull-to-refresh).
+  // - Supports continuous scroll-to-top -> pull-to-dismiss handoff within one unbroken gesture.
+  // - Computes release velocity over a rolling 100ms window and evaluates projected landing
+  //   position (WWDC Fluid Interfaces), cancelling dismiss if the user flicks back upward.
+  const reducedMotionMedia = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  let mode = "idle"; // "idle" | "pending" | "scroll" | "drag" | "ignore"
+  let activeTouchId = null;
   let activePointerId = null;
   let startX = 0;
   let startY = 0;
+  let lastX = 0;
   let lastY = 0;
-  let lastTime = 0;
-  let velocityY = 0;
-  let dragging = false;
+  let dragOriginY = 0;
   let currentDy = 0;
+  let startedOnHandleOrHead = false;
+  let startedAtTop = false;
+  let lockedScrollEl = null;
+  let scrollAncestors = [];
+  let samples = [];
+  let settleTimer = 0;
 
-  const isInteractiveTarget = (target) =>
+  const isHeadInteractive = (target) =>
     Boolean(target?.closest?.("button, a, input, select, textarea, [role='switch'], [role='slider']"));
+  const isNativeRangeOrInput = (target) =>
+    Boolean(target?.closest?.("input[type='range'], select, textarea, [role='slider']"));
 
-  const resetTransform = () => {
-    panelEl.style.transition = "";
-    panelEl.style.transform = "";
+  const collectScrollAncestors = (target, rootScrollEl) => {
+    const list = [];
+    let el = target instanceof Element ? target : null;
+    while (el && el !== panelEl) {
+      const style = getComputedStyle(el);
+      const oy = style.overflowY;
+      if ((oy === "auto" || oy === "scroll" || oy === "overlay") && el.scrollHeight > el.clientHeight + 1) {
+        list.push(el);
+      }
+      if (el === rootScrollEl) break;
+      el = el.parentElement;
+    }
+    if (rootScrollEl && !list.includes(rootScrollEl)) {
+      list.push(rootScrollEl);
+    }
+    return list;
   };
 
-  panelEl.addEventListener("pointerdown", (e) => {
+  const allScrollAncestorsAtTop = () =>
+    scrollAncestors.every((el) => el.scrollTop <= 1);
+
+  const unlockScrollEl = () => {
+    if (lockedScrollEl) {
+      lockedScrollEl.style.overflowY = "";
+      lockedScrollEl = null;
+    }
+  };
+
+  const setBackdropProgress = (dy) => {
+    const sheetH = Math.max(200, panelEl.offsetHeight || 500);
+    const progress = Math.max(0, Math.min(1, dy / (sheetH * 0.9)));
+    const opacity = (1 - progress).toFixed(3);
+    if (modalEl) {
+      modalEl.setAttribute("data-dragging", "true");
+      modalEl.style.setProperty("--sg-sheet-backdrop", opacity);
+    } else if (backdropEl) {
+      backdropEl.style.transition = "none";
+      backdropEl.style.opacity = opacity;
+    }
+  };
+
+  const clearBackdropDrag = () => {
+    if (modalEl) {
+      modalEl.removeAttribute("data-dragging");
+      modalEl.style.removeProperty("--sg-sheet-backdrop");
+    } else if (backdropEl) {
+      backdropEl.style.transition = "";
+      backdropEl.style.opacity = "";
+    }
+  };
+
+  const clearSettleTimer = () => {
+    if (settleTimer) {
+      clearTimeout(settleTimer);
+      settleTimer = 0;
+    }
+  };
+
+  const scheduleTransitionCleanup = (durationMs) => {
+    clearSettleTimer();
+    const cleanup = () => {
+      clearSettleTimer();
+      panelEl.removeEventListener("transitionend", onEnd);
+      if (mode !== "drag") {
+        panelEl.style.transition = "";
+      }
+    };
+    const onEnd = (ev) => {
+      if (ev.target === panelEl && ev.propertyName === "transform") cleanup();
+    };
+    panelEl.addEventListener("transitionend", onEnd);
+    settleTimer = setTimeout(cleanup, durationMs + 90);
+  };
+
+  const pushSample = (y, now) => {
+    samples.push({ y, t: now });
+    while (samples.length > 2 && now - samples[0].t > 100) {
+      samples.shift();
+    }
+  };
+
+  const computeReleaseVelocity = (endTime) => {
+    const recent = samples.filter((s) => endTime - s.t <= 100);
+    if (recent.length < 2) return 0;
+    const last = recent[recent.length - 1];
+    if (endTime - last.t > 80) return 0;
+    // Walk backwards across the final consistent movement direction so a quick
+    // direction reversal (e.g. pulling down then flicking back up to cancel)
+    // is never masked by earlier samples in the opposite direction.
+    let anchor = recent[recent.length - 2];
+    const finalSign = Math.sign(last.y - anchor.y);
+    for (let i = recent.length - 2; i >= 0; i--) {
+      const prev = recent[i];
+      if (last.t - prev.t > 80) break;
+      const stepSign = Math.sign(recent[i + 1].y - prev.y);
+      if (finalSign !== 0 && stepSign !== 0 && stepSign !== finalSign) break;
+      anchor = prev;
+    }
+    const dt = last.t - anchor.t;
+    return dt > 0 ? (last.y - anchor.y) / dt : 0;
+  };
+
+  const enterDragMode = (originY, now, scrollEl, lockInnerScroll) => {
+    clearSettleTimer();
+    mode = "drag";
+    dragOriginY = originY;
+    currentDy = 0;
+    samples = [{ y: originY, t: now }];
+    panelEl.style.transition = "none";
+    if (lockInnerScroll && scrollEl && lockedScrollEl !== scrollEl) {
+      scrollEl.scrollTop = 0;
+      scrollEl.style.overflowY = "hidden";
+      lockedScrollEl = scrollEl;
+    }
+    setBackdropProgress(0);
+  };
+
+  const applyDragPosition = (clientY, now) => {
+    pushSample(clientY, now);
+    const rawDy = clientY - dragOriginY;
+    currentDy = Math.max(0, rawDy);
+    panelEl.style.transform = `translate3d(0, ${currentDy}px, 0)`;
+    setBackdropProgress(currentDy);
+  };
+
+  const finalizeGesture = (cancelled = false) => {
+    const wasDragging = mode === "drag";
+    mode = "idle";
+    activeTouchId = null;
+    activePointerId = null;
+    unlockScrollEl();
+    if (!wasDragging) {
+      samples = [];
+      return;
+    }
+
+    const endTime = performance.now();
+    const velocityY = cancelled ? 0 : computeReleaseVelocity(endTime);
+    const sheetH = Math.max(200, panelEl.offsetHeight || 500);
+    const projectedY = currentDy + velocityY * 220;
+    const distanceThreshold = Math.min(180, sheetH * 0.34);
+    const projectedThreshold = Math.min(260, sheetH * 0.42);
+    const flickingUp = velocityY < -0.25;
+    const shouldDismiss = !cancelled && !flickingUp && (
+      (velocityY >= 0.55 && currentDy >= 24) ||
+      currentDy >= distanceThreshold ||
+      (velocityY > 0.15 && currentDy >= 36 && projectedY >= projectedThreshold)
+    );
+
+    const isReduced = Boolean(reducedMotionMedia?.matches);
+    clearBackdropDrag();
+
+    if (shouldDismiss) {
+      const remaining = Math.max(0, sheetH - currentDy);
+      const speed = Math.max(0.65, velocityY);
+      const exitMs = isReduced ? 1 : Math.round(Math.max(180, Math.min(340, (remaining / speed) * 0.75)));
+      panelEl.style.transition = `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1)`;
+      panelEl.style.transform = "";
+      scheduleTransitionCleanup(exitMs);
+      onClose();
+    } else {
+      const snapMs = isReduced ? 1 : 360;
+      if (currentDy > 0) {
+        panelEl.style.transition = `transform ${snapMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+        panelEl.style.transform = "";
+        scheduleTransitionCleanup(snapMs);
+      } else {
+        panelEl.style.transition = "";
+        panelEl.style.transform = "";
+      }
+    }
+    currentDy = 0;
+    samples = [];
+  };
+
+  // --- Primary Touch Handler (iOS Safari + Android Chrome) ---
+  panelEl.addEventListener("touchstart", (e) => {
     if (!state.mobileAppMode) return;
-    if (e.button !== 0 && e.pointerType === "mouse") return;
-    const onHandle = Boolean(e.target?.closest?.(".sg-sheet-handle-bar"));
-    const onDragHead = Boolean(e.target?.closest?.(".sg-sheet-drag-head")) && !isInteractiveTarget(e.target);
+    if (e.touches.length !== 1) {
+      if (mode === "drag") finalizeGesture(true);
+      return;
+    }
+    const target = e.target;
+    if (isNativeRangeOrInput(target)) return;
+    const touch = e.touches[0];
+    const onHandle = Boolean(target?.closest?.(".sg-sheet-handle-bar"));
+    const onDragHead = Boolean(target?.closest?.(".sg-sheet-drag-head")) && !isHeadInteractive(target);
     const scrollEl = getScrollEl ? getScrollEl() : panelEl;
-    const atTop = !scrollEl || scrollEl.scrollTop <= 1;
-    if (!onHandle && !onDragHead && (!atTop || isInteractiveTarget(e.target))) return;
+
+    activeTouchId = touch.identifier;
+    startX = touch.clientX;
+    startY = touch.clientY;
+    lastX = touch.clientX;
+    lastY = touch.clientY;
+    dragOriginY = touch.clientY;
+    currentDy = 0;
+    startedOnHandleOrHead = onHandle || onDragHead;
+    scrollAncestors = startedOnHandleOrHead ? [] : collectScrollAncestors(target, scrollEl);
+    startedAtTop = startedOnHandleOrHead || allScrollAncestorsAtTop();
+    samples = [];
+
+    if (onHandle) {
+      enterDragMode(touch.clientY, performance.now(), scrollEl, false);
+    } else {
+      mode = "pending";
+    }
+  }, { passive: true });
+
+  panelEl.addEventListener("touchmove", (e) => {
+    if (activeTouchId === null || !state.mobileAppMode || mode === "idle" || mode === "ignore") return;
+    if (e.touches.length > 1) {
+      finalizeGesture(true);
+      return;
+    }
+    let touch = null;
+    for (let i = 0; i < e.touches.length; i++) {
+      if (e.touches[i].identifier === activeTouchId) {
+        touch = e.touches[i];
+        break;
+      }
+    }
+    if (!touch) return;
+
+    const now = performance.now();
+    const clientX = touch.clientX;
+    const clientY = touch.clientY;
+    const dx = clientX - startX;
+    const dy = clientY - startY;
+    const stepX = clientX - lastX;
+    const stepY = clientY - lastY;
+    lastX = clientX;
+    lastY = clientY;
+    const scrollEl = getScrollEl ? getScrollEl() : panelEl;
+
+    if (mode === "pending") {
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        mode = "ignore";
+        return;
+      }
+      if (Math.abs(dy) < 1.5) return;
+
+      if (dy > 0 && dy >= Math.abs(dx) && (startedOnHandleOrHead || (startedAtTop && allScrollAncestorsAtTop()))) {
+        // Intercept on the very first downward move frame before Safari/Chrome commits native rubber-band scroll.
+        if (e.cancelable) e.preventDefault();
+        enterDragMode(clientY, now, scrollEl, !e.cancelable);
+        return;
+      }
+      if (startedOnHandleOrHead) {
+        // Upward drag on the header does nothing (no bottom gap).
+        mode = "ignore";
+        return;
+      }
+      mode = "scroll";
+    }
+
+    if (mode === "scroll") {
+      // Continuous iOS handoff: user scrolled back up to scrollTop <= 0 and keeps dragging down.
+      if (stepY > 0 && Math.abs(stepY) >= Math.abs(stepX) && allScrollAncestorsAtTop()) {
+        if (e.cancelable) e.preventDefault();
+        enterDragMode(clientY, now, scrollEl, !e.cancelable);
+      }
+      return;
+    }
+
+    if (mode === "drag") {
+      if (e.cancelable) e.preventDefault();
+      applyDragPosition(clientY, now);
+    }
+  }, { passive: false });
+
+  const onTouchEnd = (e) => {
+    if (activeTouchId === null) return;
+    let ended = false;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === activeTouchId) {
+        ended = true;
+        break;
+      }
+    }
+    if (!ended) return;
+    finalizeGesture(e.type === "touchcancel");
+  };
+
+  panelEl.addEventListener("touchend", onTouchEnd, { passive: true });
+  panelEl.addEventListener("touchcancel", onTouchEnd, { passive: true });
+
+  // --- Secondary Non-Touch Pointer Fallback (Stylus / Mouse drag in narrow touch-emulated viewports) ---
+  panelEl.addEventListener("pointerdown", (e) => {
+    if (!state.mobileAppMode || e.pointerType === "touch") return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const target = e.target;
+    if (isNativeRangeOrInput(target)) return;
+    const onHandle = Boolean(target?.closest?.(".sg-sheet-handle-bar"));
+    const onDragHead = Boolean(target?.closest?.(".sg-sheet-drag-head")) && !isHeadInteractive(target);
+    const scrollEl = getScrollEl ? getScrollEl() : panelEl;
+    scrollAncestors = (onHandle || onDragHead) ? [] : collectScrollAncestors(target, scrollEl);
+    const atTop = onHandle || onDragHead || allScrollAncestorsAtTop();
+    if (!onHandle && !onDragHead && (!atTop || isHeadInteractive(target))) return;
 
     activePointerId = e.pointerId;
     startX = e.clientX;
     startY = e.clientY;
+    lastX = e.clientX;
     lastY = e.clientY;
-    lastTime = performance.now();
-    velocityY = 0;
-    dragging = onHandle;
-    currentDy = 0;
+    startedOnHandleOrHead = onHandle || onDragHead;
+    startedAtTop = atTop;
     if (onHandle) {
-      panelEl.style.transition = "none";
+      enterDragMode(e.clientY, performance.now(), scrollEl, false);
+    } else {
+      mode = "pending";
     }
   });
 
   panelEl.addEventListener("pointermove", (e) => {
-    if (activePointerId !== e.pointerId || !state.mobileAppMode) return;
+    if (activePointerId !== e.pointerId || e.pointerType === "touch" || !state.mobileAppMode) return;
+    const now = performance.now();
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
-    if (!dragging) {
-      if (dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.25) {
-        const scrollEl = getScrollEl ? getScrollEl() : panelEl;
-        if (scrollEl && scrollEl.scrollTop > 1) {
+    const scrollEl = getScrollEl ? getScrollEl() : panelEl;
+    if (mode === "pending") {
+      if (dy > 6 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+        if (!startedOnHandleOrHead && !allScrollAncestorsAtTop()) {
           activePointerId = null;
+          mode = "idle";
           return;
         }
-        dragging = true;
-        panelEl.style.transition = "none";
-      } else if (Math.abs(dx) > 12 || dy < -10) {
+        enterDragMode(e.clientY, now, scrollEl, false);
+      } else if (Math.abs(dx) > 10 || dy < -6) {
         activePointerId = null;
+        mode = "idle";
         return;
       } else {
         return;
       }
     }
-    const now = performance.now();
-    const dt = Math.max(1, now - lastTime);
-    velocityY = (e.clientY - lastY) / dt;
-    lastY = e.clientY;
-    lastTime = now;
-    currentDy = Math.max(0, dy);
-    panelEl.style.transform = `translate3d(0, ${currentDy}px, 0)`;
+    if (mode === "drag") {
+      applyDragPosition(e.clientY, now);
+    }
   });
 
-  const finishDrag = (e) => {
-    if (activePointerId !== e.pointerId) return;
-    activePointerId = null;
-    if (!dragging) return;
-    dragging = false;
-    const shouldDismiss = currentDy > 88 || (currentDy > 28 && velocityY > 0.55);
-    resetTransform();
-    if (shouldDismiss) onClose();
+  const onPointerEnd = (e) => {
+    if (activePointerId !== e.pointerId || e.pointerType === "touch") return;
+    finalizeGesture(e.type === "pointercancel");
   };
-
-  panelEl.addEventListener("pointerup", finishDrag);
-  panelEl.addEventListener("pointercancel", finishDrag);
+  panelEl.addEventListener("pointerup", onPointerEnd);
+  panelEl.addEventListener("pointercancel", onPointerEnd);
 }
 
 function initMobileAppShell() {
@@ -6770,25 +7082,32 @@ function initMobileAppShell() {
     });
   }, { passive: true });
 
-  // Swipe-down dismiss for all 6 mobile Bottom Sheets
+  // Swipe-down dismiss for all 6 mobile Bottom Sheets (iOS UISheetPresentationController physics)
+  const mobileBackdropEl = document.getElementById("mobile-sheet-backdrop");
   attachSheetSwipeDismiss(document.getElementById("probe-status-menu"), {
+    backdropEl: mobileBackdropEl,
     onClose: () => { state.probeMenuOpen = false; renderProbeStatus(); },
   });
   attachSheetSwipeDismiss(document.getElementById("view-options-menu"), {
+    backdropEl: mobileBackdropEl,
     onClose: () => { state.viewOptionsOpen = false; renderViewOptionsMenu(); },
   });
   attachSheetSwipeDismiss(document.getElementById("sort-select-menu"), {
+    backdropEl: mobileBackdropEl,
     onClose: () => { state.sortMenuOpen = false; renderSortSelect(); },
   });
   attachSheetSwipeDismiss(managedDrawerPanelEl, {
+    modalEl: managedDrawerEl,
     getScrollEl: () => managedDrawerPanelEl?.querySelector(".sg-scroll-thin"),
     onClose: () => setDrawerOpen(false),
   });
   attachSheetSwipeDismiss(detailCardEl, {
-    getScrollEl: () => detailCardEl,
+    modalEl: detailModalEl,
+    getScrollEl: () => getDetailScrollEl(),
     onClose: () => dismissDetailModal(),
   });
   attachSheetSwipeDismiss(authDialogEl, {
+    modalEl: authModalEl,
     getScrollEl: () => authDialogEl,
     onClose: () => closeAuthModal(),
   });
