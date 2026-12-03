@@ -2448,41 +2448,35 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
     menu.dataset.langSig = state.lang;
     menu.innerHTML = `
       <div class="flex items-center justify-between gap-2 pb-2.5">
-        <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
-          <span id="probe-menu-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
-          <span id="probe-menu-title-text" class="truncate"></span>
-        </h2>
+        <div class="flex min-w-0 items-center gap-2">
+          <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
+            <span id="probe-menu-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
+            <span id="probe-menu-title-text" class="truncate"></span>
+          </h2>
+          <span id="probe-last-sync" class="mono-num shrink-0 text-[11px]" style="color: var(--muted-foreground);">—</span>
+        </div>
         <button id="probe-refresh-now" type="button" data-slot="button" data-variant="ghost" class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 items-center gap-1 px-1.5 text-[11px] font-medium">
           <svg id="probe-refresh-icon" aria-hidden="true" class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
           <span>${isZh ? "立即刷新" : "Refresh"}</span>
         </button>
       </div>
 
-      <div class="sg-probe-summary-well space-y-1.5 px-2.5 py-2 text-[11px]">
-        <div class="flex items-center justify-between gap-2">
-          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
-            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-success);"></span>
-            <span>${t("online")}</span>
-            <span id="probe-count-online" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
-          </span>
-          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
-            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-warn);"></span>
-            <span>${t("highLoad")}</span>
-            <span id="probe-count-high" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
-          </span>
-          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
-            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-danger);"></span>
-            <span>${t("offline")}</span>
-            <span id="probe-count-offline" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
-          </span>
-        </div>
-        <div class="flex items-center justify-between gap-2 text-[10.5px]" style="color: var(--sg-subtle-fg);">
-          <span class="inline-flex items-center gap-1">
-            <span>${isZh ? "最近同步" : "Last sync"}</span>
-            <span id="probe-last-sync" class="mono-num" style="color: var(--muted-foreground);">—</span>
-          </span>
-          <span>${isZh ? "后台自动暂缓" : "Pauses in bg"}</span>
-        </div>
+      <div class="sg-probe-summary-well flex items-center justify-between gap-2 px-2.5 py-2 text-[11px]">
+        <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+          <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-success);"></span>
+          <span>${t("online")}</span>
+          <span id="probe-count-online" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+        </span>
+        <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+          <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-warn);"></span>
+          <span>${t("highLoad")}</span>
+          <span id="probe-count-high" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+        </span>
+        <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+          <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-danger);"></span>
+          <span>${t("offline")}</span>
+          <span id="probe-count-offline" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+        </span>
       </div>
 
       <div class="mt-3 space-y-2">
