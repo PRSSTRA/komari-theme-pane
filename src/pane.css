@@ -6,14 +6,9 @@
   --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", monospace;
 }
 
-body {
-  font-size-adjust: from-font;
-}
-
-@supports not (font-size-adjust: from-font) {
-  body {
-    line-height: 1.5;
-  }
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 /* Komari layout, telemetry colours and native control behaviour. */
@@ -920,13 +915,6 @@ html:not(.dark) .sg-flag {
 .mono-num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size-adjust: from-font;
-}
-
-@supports not (font-size-adjust: from-font) {
-  .mono-num {
-    letter-spacing: -0.01em;
-  }
 }
 
 .sg-table-grid {
@@ -1162,63 +1150,13 @@ html:not(.dark) .sg-flag {
 .sg-mobile-dock {
   display: none;
 }
-.sg-mobile-only-setting,
 .sg-overview-carousel-controls {
   display: none;
 }
 
-/* ---- Mobile App Mode (Strictly Coarse-Pointer Mobile <= 767px) ---- */
-@media (pointer: coarse) and (max-width: 767px) {
-  html:has(#sg-stage[data-mobile-app="true"]:not([data-private-locked="true"])) {
-    scroll-padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
-  }
-
-  #sg-stage[data-mobile-app="true"] button,
-  #sg-stage[data-mobile-app="true"] a[data-slot="button"],
-  #sg-stage[data-mobile-app="true"] .sg-dock-item,
-  #sg-stage[data-mobile-app="true"] [data-node] {
-    touch-action: manipulation;
-  }
-
-  #sg-stage[data-mobile-app="true"] .km-navbar #theme-tabs,
-  #sg-stage[data-mobile-app="true"] .km-navbar .sg-desktop-only-nav {
-    display: none;
-  }
-  #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle {
-    display: inline-flex;
-  }
-  #sg-stage[data-mobile-app="true"] .km-navbar #probe-status-trigger,
-  #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle,
-  #sg-stage[data-mobile-app="true"] .km-navbar #btn-lang {
-    min-height: 44px;
-    height: 44px;
-  }
-  #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle,
-  #sg-stage[data-mobile-app="true"] .km-navbar #btn-lang {
-    min-width: 44px;
-    width: 44px;
-    padding-inline: 0;
-  }
-  #sg-stage[data-mobile-app="true"] .km-navbar #probe-status-trigger {
-    padding-inline: 0.75rem;
-  }
-
-  /* Tabbed Primary Views (Nodes default vs Overview; wordmark + notice stay shared above active view) */
-  #sg-stage[data-mobile-app="true"]:not([data-mobile-overview="inline"])[data-mobile-tab="nodes"] #overview-hero {
-    display: none;
-  }
-  #sg-stage[data-mobile-app="true"]:not([data-mobile-overview="inline"])[data-mobile-tab="nodes"] .km-main {
-    gap: 0;
-  }
-  #sg-stage[data-mobile-app="true"]:not([data-mobile-overview="inline"])[data-mobile-tab="overview"] #nodes-panel {
-    display: none;
-  }
-  #sg-stage[data-mobile-app="true"] .sg-mobile-only-setting {
-    display: block;
-  }
-
-  /* Inline Mobile Overview Carousel (Apple Highlights peek-edge horizontal snap track, preserving full card size) */
-  #sg-stage[data-mobile-app="true"][data-mobile-overview="inline"] #overview-hero:not(.hidden) {
+/* ---- Narrow & Mobile Overview Carousel (Activated whenever overview stacks single-column < 1024px) ---- */
+@media (max-width: 1023px) {
+  #sg-stage[data-overview-carousel="true"] #overview-hero:not(.hidden) {
     --sg-carousel-pad-l: max(1.25rem, env(safe-area-inset-left, 0px));
     --sg-carousel-pad-r: max(1.25rem, env(safe-area-inset-right, 0px));
     display: flex;
@@ -1240,10 +1178,10 @@ html:not(.dark) .sg-flag {
     touch-action: pan-x pan-y;
     -webkit-overflow-scrolling: touch;
   }
-  #sg-stage[data-mobile-app="true"][data-mobile-overview="inline"] #overview-hero::-webkit-scrollbar {
+  #sg-stage[data-overview-carousel="true"] #overview-hero::-webkit-scrollbar {
     display: none;
   }
-  #sg-stage[data-mobile-app="true"][data-mobile-overview="inline"] #overview-hero > .glass-panel {
+  #sg-stage[data-overview-carousel="true"] #overview-hero > .glass-panel {
     flex: 0 0 100%;
     width: 100%;
     max-width: 100%;
@@ -1253,17 +1191,14 @@ html:not(.dark) .sg-flag {
     scroll-snap-align: center;
     scroll-snap-stop: always;
   }
-  #sg-stage[data-mobile-app="true"][data-mobile-overview="inline"] #overview-hero > #world-map-panel #map-viewport {
-    margin-block: auto;
-  }
-  #sg-stage[data-mobile-app="true"][data-mobile-overview="inline"] #overview-hero > #event-feed-panel #event-feed-inner {
+  #sg-stage[data-overview-carousel="true"] #overview-hero > #event-feed-panel #event-feed-inner {
     max-height: none;
     height: 100%;
   }
-  #sg-stage[data-mobile-app="true"][data-mobile-overview="inline"] #overview-hero > #event-feed-panel #event-feed-list {
+  #sg-stage[data-overview-carousel="true"] #overview-hero > #event-feed-panel #event-feed-list {
     overscroll-behavior-y: contain;
   }
-  #sg-stage[data-mobile-app="true"][data-mobile-overview="inline"] .sg-overview-carousel-controls:not([hidden]) {
+  #sg-stage[data-overview-carousel="true"] .sg-overview-carousel-controls:not([hidden]) {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1315,6 +1250,71 @@ html:not(.dark) .sg-flag {
   }
   .sg-carousel-dot[aria-current="true"] .sg-carousel-dot-bar {
     --sg-dot-p: 1;
+  }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  #sg-stage[data-overview-carousel="true"] #overview-hero:not(.hidden) {
+    --sg-carousel-pad-l: max(1.75rem, env(safe-area-inset-left, 0px));
+    --sg-carousel-pad-r: max(1.75rem, env(safe-area-inset-right, 0px));
+    gap: 12px;
+  }
+  #sg-stage[data-overview-carousel="true"] #overview-hero > .glass-panel {
+    height: clamp(280px, 44vw, 350px);
+    min-height: clamp(280px, 44vw, 350px);
+    max-height: clamp(280px, 44vw, 350px);
+  }
+}
+@media (max-width: 1023px) and (hover: hover) and (pointer: fine) {
+  .sg-carousel-dot:hover .sg-carousel-dot-bar {
+    opacity: max(0.75, calc(0.45 + 0.47 * var(--sg-dot-p)));
+  }
+}
+
+/* ---- Mobile App Mode (Strictly Coarse-Pointer Mobile <= 767px) ---- */
+@media (pointer: coarse) and (max-width: 767px) {
+  html:has(#sg-stage[data-mobile-app="true"]:not([data-private-locked="true"])) {
+    scroll-padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  #sg-stage[data-mobile-app="true"] button,
+  #sg-stage[data-mobile-app="true"] a[data-slot="button"],
+  #sg-stage[data-mobile-app="true"] .sg-dock-item,
+  #sg-stage[data-mobile-app="true"] [data-node] {
+    touch-action: manipulation;
+  }
+
+  #sg-stage[data-mobile-app="true"] .km-navbar #theme-tabs,
+  #sg-stage[data-mobile-app="true"] .km-navbar .sg-desktop-only-nav {
+    display: none;
+  }
+  #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle {
+    display: inline-flex;
+  }
+  #sg-stage[data-mobile-app="true"] .km-navbar #probe-status-trigger,
+  #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle,
+  #sg-stage[data-mobile-app="true"] .km-navbar #btn-lang {
+    min-height: 44px;
+    height: 44px;
+  }
+  #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle,
+  #sg-stage[data-mobile-app="true"] .km-navbar #btn-lang {
+    min-width: 44px;
+    width: 44px;
+    padding-inline: 0;
+  }
+  #sg-stage[data-mobile-app="true"] .km-navbar #probe-status-trigger {
+    padding-inline: 0.75rem;
+  }
+
+  /* Tabbed Primary Views (Nodes default vs Overview; wordmark + notice stay shared above active view) */
+  #sg-stage[data-mobile-app="true"]:not([data-mobile-overview="inline"])[data-mobile-tab="nodes"] #overview-hero {
+    display: none;
+  }
+  #sg-stage[data-mobile-app="true"]:not([data-mobile-overview="inline"])[data-mobile-tab="nodes"] .km-main {
+    gap: 0;
+  }
+  #sg-stage[data-mobile-app="true"]:not([data-mobile-overview="inline"])[data-mobile-tab="overview"] #nodes-panel {
+    display: none;
   }
 
   /* Generous footer & bottom safe-area clearance above floating App Dock + iOS Safari pill bar */
