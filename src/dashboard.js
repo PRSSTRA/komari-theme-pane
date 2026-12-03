@@ -2796,10 +2796,21 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
     dotEl.style.background = dotColor;
     dotEl.dataset.pulse = String(pulse);
   }
-  if (summaryEl && summaryEl.innerHTML !== summaryHtml) summaryEl.innerHTML = summaryHtml;
+  let pillLayoutChanged = false;
+  if (summaryEl && summaryEl.innerHTML !== summaryHtml) {
+    summaryEl.innerHTML = summaryHtml;
+    pillLayoutChanged = true;
+  }
   if (rateEl) {
-    rateEl.hidden = !showRate;
-    if (rateEl.textContent !== rateText) rateEl.textContent = rateText;
+    const nextRateHidden = !showRate;
+    if (rateEl.hidden !== nextRateHidden) {
+      rateEl.hidden = nextRateHidden;
+      pillLayoutChanged = true;
+    }
+    if (rateEl.textContent !== rateText) {
+      rateEl.textContent = rateText;
+      pillLayoutChanged = true;
+    }
   }
 
   const triggerLabel = isZh
@@ -2954,7 +2965,7 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
     clampMenuInViewport(root, menu, "bottom-start");
   }
   syncMobileOverlayState();
-  scheduleNavbarFit();
+  if (pillLayoutChanged) scheduleNavbarFit();
 }
 
 let lastSortMenuSig = "";
@@ -6769,9 +6780,10 @@ function openAuthModal() {
     authModalEl.setAttribute("data-open", "false");
     authModalEl.showModal();
     syncMobileOverlayState();
-    void authDialogEl.offsetWidth;
     requestAnimationFrame(() => {
-      if (authModalEl.open) authModalEl.setAttribute("data-open", "true");
+      requestAnimationFrame(() => {
+        if (authModalEl.open) authModalEl.setAttribute("data-open", "true");
+      });
     });
   } else {
     authModalEl.setAttribute("data-open", "true");
@@ -6787,12 +6799,24 @@ function closeAuthModal() {
   authModalEl.setAttribute("data-open", "false");
   syncMobileOverlayState();
   clearTimeout(authCloseTimer);
-  authCloseTimer = setTimeout(() => {
+  const finishClose = () => {
+    clearTimeout(authCloseTimer);
     if (authModalEl.getAttribute("data-open") === "false" && authModalEl.open) {
       authModalEl.close();
       syncMobileOverlayState();
     }
-  }, state.mobileAppMode ? 250 : 170);
+  };
+  if (state.mobileAppMode) {
+    const transitions = authModalEl.getAnimations({ subtree: true }).filter(({ effect }) =>
+      effect?.target === authDialogEl || effect?.target === authModalEl
+    );
+    if (transitions.length) {
+      Promise.allSettled(transitions.map((tr) => tr.finished)).then(finishClose);
+      authCloseTimer = setTimeout(finishClose, 480);
+      return;
+    }
+  }
+  authCloseTimer = setTimeout(finishClose, state.mobileAppMode ? 420 : 170);
 }
 
 document.getElementById("btn-auth").addEventListener("click", openAuthModal);
@@ -6901,7 +6925,6 @@ document.addEventListener("click", (e) => {
 
 // ---- Progressive Single-Row Navbar Fitter (ResizeObserver, zero wrapping on desktop & mobile) ----
 let navbarFitRaf = 0;
-let navbarMeasureClearRaf = 0;
 
 function measureAndFitNavbar() {
   const header = document.querySelector(".km-navbar");
@@ -6916,7 +6939,6 @@ function measureAndFitNavbar() {
   const padRight = parseFloat(headerStyle.paddingRight) || 0;
   const innerRight = headerRect.right - padRight;
 
-  header.setAttribute("data-nav-measuring", "true");
   let chosen = levels[levels.length - 1];
   for (const level of levels) {
     header.setAttribute("data-nav-compact", String(level));
@@ -6936,10 +6958,6 @@ function measureAndFitNavbar() {
     }
   }
   header.setAttribute("data-nav-compact", String(chosen));
-  cancelAnimationFrame(navbarMeasureClearRaf);
-  navbarMeasureClearRaf = requestAnimationFrame(() => {
-    header.removeAttribute("data-nav-measuring");
-  });
   if (String(chosen) !== prevLevel && state.probeMenuOpen && !state.mobileAppMode) {
     clampMenuInViewport(probeRoot, document.getElementById("probe-status-menu"), "bottom-start");
   }
@@ -6977,19 +6995,53 @@ const MOBILE_PORTAL_MENUS = [
   { menuId: "sort-select-menu", homeId: "sort-select-root" },
 ];
 let dockHiddenByScroll = false;
+let dockHideSettleTimer = 0;
+let bottomPullRevealed = false;
 let inlinePopoverWasOpen = false;
 let inlinePopoverOpenScrollY = 0;
 
-function hasOpenInlinePopover() {
-  return Boolean(state.probeMenuOpen || state.viewOptionsOpen || state.sortMenuOpen);
+const isIOSSafariBrowser = (() => {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const isIOS = /iP(hone|od|ad)/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/.test(ua);
+  return isIOS && isSafari;
+})();
+
+let iosViewportProbes = null;
+function ensureIOSViewportProbes() {
+  if (!isIOSSafariBrowser) return null;
+  if (iosViewportProbes) return iosViewportProbes;
+  const makeProbe = (unit) => {
+    const el = document.createElement("div");
+    el.setAttribute("aria-hidden", "true");
+    el.style.cssText = `position:fixed;top:0;left:0;width:0;height:100${unit};pointer-events:none;visibility:hidden;contain:strict;`;
+    document.body.appendChild(el);
+    return el;
+  };
+  iosViewportProbes = {
+    svh: makeProbe("svh"),
+    lvh: makeProbe("lvh"),
+    dvh: makeProbe("dvh"),
+  };
+  return iosViewportProbes;
 }
 
-function hasOpenBottomSheet() {
-  return Boolean(
-    state.drawerOpen ||
-    state.selectedNodeId ||
-    authModalEl?.open
-  );
+function readIOSSafariBarState() {
+  const probes = ensureIOSViewportProbes();
+  if (!probes) return { collapsible: false, collapsed: false };
+  const svh = probes.svh.getBoundingClientRect().height;
+  const lvh = probes.lvh.getBoundingClientRect().height;
+  const dvh = probes.dvh.getBoundingClientRect().height;
+  const span = lvh - svh;
+  if (span < 12) return { collapsible: false, collapsed: false };
+  const currentH = Math.max(window.innerHeight || 0, dvh);
+  const threshold = Math.min(8, span * 0.2);
+  return { collapsible: true, collapsed: currentH > svh + threshold };
+}
+
+function hasOpenInlinePopover() {
+  return Boolean(state.probeMenuOpen || state.viewOptionsOpen || state.sortMenuOpen);
 }
 
 function closeAllInlineSheets() {
@@ -7000,11 +7052,47 @@ function closeAllInlineSheets() {
   return changed;
 }
 
-function syncMobileDockVisibility() {
+function syncMobileDockVisibility({ fast = false, instant = false } = {}) {
   const dock = document.getElementById("mobile-dock");
   if (!dock) return;
-  const shouldHide = dockHiddenByScroll || hasOpenBottomSheet();
-  dock.setAttribute("data-dock-hidden", String(shouldHide));
+  const nextHidden = String(dockHiddenByScroll);
+  const nextEdge = String(Boolean(fast && !dockHiddenByScroll));
+  const hiddenChanged = dock.getAttribute("data-dock-hidden") !== nextHidden;
+  clearTimeout(dockHideSettleTimer);
+
+  if (instant && dockHiddenByScroll) {
+    dock.setAttribute("data-dock-revealed", "true");
+    dock.setAttribute("data-dock-edge", "false");
+    dock.setAttribute("data-dock-hidden", "true");
+    dock.setAttribute("data-dock-settled-hidden", "true");
+    return;
+  }
+
+  if (!dockHiddenByScroll && dock.hasAttribute("data-dock-settled-hidden")) {
+    // Restore visibility & backdrop-filter and commit the hidden start frame before fading in.
+    dock.removeAttribute("data-dock-settled-hidden");
+    void dock.offsetWidth;
+  }
+  if (hiddenChanged && dock.getAttribute("data-dock-revealed") !== "true") {
+    // Detach any still-running initial reveal animation and commit base styles before toggling
+    // data-dock-hidden, otherwise WebKit skips the CSS transition and snaps directly to the end state.
+    dock.setAttribute("data-dock-revealed", "true");
+    void dock.offsetWidth;
+  }
+  if (dock.getAttribute("data-dock-edge") !== nextEdge) {
+    dock.setAttribute("data-dock-edge", nextEdge);
+  }
+  if (hiddenChanged) {
+    dock.setAttribute("data-dock-hidden", nextHidden);
+    if (dockHiddenByScroll) {
+      // Generous fallback after full exit fade so Android Chrome never chops a delayed transition mid-flight.
+      dockHideSettleTimer = setTimeout(() => {
+        if (dockHiddenByScroll && dock.getAttribute("data-dock-hidden") === "true") {
+          dock.setAttribute("data-dock-settled-hidden", "true");
+        }
+      }, 650);
+    }
+  }
 }
 
 function syncMobileOverlayState() {
@@ -7573,10 +7661,124 @@ function initMobileAppShell() {
     openAuthModal();
   });
 
-  // Smart scroll hide/show for Mobile Floating App Dock (harmonizes with iOS Safari collapsing address pill)
-  let lastScrollY = window.scrollY || 0;
+  // Mark initial reveal animation done cleanly so CSS keyframes never contend with scroll transitions on iOS Safari.
+  const mobileDockEl = document.getElementById("mobile-dock");
+  mobileDockEl?.addEventListener("animationend", (e) => {
+    if (e.animationName === "sg-dock-reveal-in") {
+      mobileDockEl.setAttribute("data-dock-revealed", "true");
+    }
+  });
+  mobileDockEl?.addEventListener("transitionend", (e) => {
+    if (e.target !== mobileDockEl) return;
+    if (e.propertyName === "transform" && mobileDockEl.getAttribute("data-dock-edge") === "true") {
+      mobileDockEl.setAttribute("data-dock-edge", "false");
+    }
+    if (e.propertyName === "opacity" && dockHiddenByScroll && mobileDockEl.getAttribute("data-dock-hidden") === "true") {
+      clearTimeout(dockHideSettleTimer);
+      requestAnimationFrame(() => {
+        if (dockHiddenByScroll && mobileDockEl.getAttribute("data-dock-hidden") === "true") {
+          mobileDockEl.setAttribute("data-dock-settled-hidden", "true");
+        }
+      });
+    }
+  });
+
+  // Helper: evaluate iOS Safari address-bar collapse state (shown when expanded, hidden when collapsed/collapsing).
+  const getScrollBounds = () => {
+    const vh = window.innerHeight || 0;
+    const maxScrollY = Math.max(0, document.documentElement.scrollHeight - vh);
+    const rawY = window.scrollY || 0;
+    const y = Math.max(0, Math.min(maxScrollY, rawY));
+    return { vh, maxScrollY, rawY, y };
+  };
+
+  const syncIOSSafariBarDock = ({ instant = false } = {}) => {
+    if (!state.mobileAppMode) return false;
+    const bar = readIOSSafariBarState();
+    if (!bar.collapsible) return false;
+    const { maxScrollY, y } = getScrollBounds();
+    const atBottom = maxScrollY > 40 && y >= maxScrollY - 20;
+    if (!atBottom && y < maxScrollY - 48) {
+      bottomPullRevealed = false;
+    }
+    let nextHidden;
+    if (maxScrollY <= 40) {
+      nextHidden = false;
+    } else if (bar.collapsed) {
+      nextHidden = !(atBottom && bottomPullRevealed);
+    } else if (atBottom && dockHiddenByScroll && !bottomPullRevealed) {
+      // Unified bottom rule: do not auto-show just from reaching the bottom; require an intentional bottom pull.
+      nextHidden = true;
+    } else {
+      nextHidden = false;
+    }
+    if (dockHiddenByScroll !== nextHidden || (instant && nextHidden)) {
+      dockHiddenByScroll = nextHidden;
+      syncMobileDockVisibility({ fast: !nextHidden && y <= 40, instant });
+    }
+    return true;
+  };
+
+  if (isIOSSafariBrowser) {
+    const probes = ensureIOSViewportProbes();
+    if (probes && typeof ResizeObserver === "function") {
+      const barRo = new ResizeObserver(() => {
+        syncIOSSafariBarDock();
+      });
+      barRo.observe(probes.dvh);
+    }
+    window.addEventListener("resize", () => syncIOSSafariBarDock(), { passive: true });
+    window.visualViewport?.addEventListener("resize", () => syncIOSSafariBarDock(), { passive: true });
+    // If Safari is already in collapsed state on initial load, keep dock hidden immediately without flashing.
+    syncIOSSafariBarDock({ instant: true });
+  }
+
+  // Unified bottom-pull reveal (Android & iOS): arriving at the bottom keeps the dock hidden;
+  // pulling downward again while already at the bottom reveals the dock cleanly.
+  let bottomPullTouchId = null;
+  let bottomPullStartY = 0;
+  let bottomPullStartX = 0;
+  window.addEventListener("touchstart", (e) => {
+    if (!state.mobileAppMode || !dockHiddenByScroll || e.touches.length !== 1) {
+      bottomPullTouchId = null;
+      return;
+    }
+    if (state.drawerOpen || state.selectedNodeId || authModalEl?.open) {
+      bottomPullTouchId = null;
+      return;
+    }
+    const { maxScrollY, y } = getScrollBounds();
+    if (maxScrollY > 40 && y >= maxScrollY - 20) {
+      bottomPullTouchId = e.touches[0].identifier;
+      bottomPullStartY = e.touches[0].clientY;
+      bottomPullStartX = e.touches[0].clientX;
+    } else {
+      bottomPullTouchId = null;
+    }
+  }, { passive: true });
+  window.addEventListener("touchmove", (e) => {
+    if (bottomPullTouchId === null || !state.mobileAppMode || !dockHiddenByScroll) return;
+    const touch = Array.from(e.touches).find((t) => t.identifier === bottomPullTouchId);
+    if (!touch) return;
+    const pullDownIntent = bottomPullStartY - touch.clientY;
+    const driftX = Math.abs(touch.clientX - bottomPullStartX);
+    if (pullDownIntent > 28 && pullDownIntent > driftX * 1.2) {
+      bottomPullTouchId = null;
+      bottomPullRevealed = true;
+      dockHiddenByScroll = false;
+      syncMobileDockVisibility({ fast: true });
+    }
+  }, { passive: true });
+  const resetBottomPull = () => { bottomPullTouchId = null; };
+  window.addEventListener("touchend", resetBottomPull, { passive: true });
+  window.addEventListener("touchcancel", resetBottomPull, { passive: true });
+
+  // Smart scroll hide/show for Mobile Floating App Dock
+  let lastScrollY = Math.max(0, window.scrollY || 0);
+  let lastViewportH = window.innerHeight || 0;
   let scrollAccum = 0;
   let scrollRaf = 0;
+  let lastDockShowAt = 0;
   window.addEventListener("scroll", () => {
     if (!state.mobileAppMode) return;
     if (hasOpenInlinePopover()) {
@@ -7589,31 +7791,89 @@ function initMobileAppShell() {
     if (scrollRaf) return;
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = 0;
-      const y = Math.max(0, window.scrollY || 0);
+      const { vh, maxScrollY, rawY, y } = getScrollBounds();
       const delta = y - lastScrollY;
       lastScrollY = y;
-      const nearTop = y <= 32;
-      const nearBottom = y + window.innerHeight >= document.documentElement.scrollHeight - 64;
-      if (nearTop || nearBottom) {
+
+      if (maxScrollY <= 40) {
+        bottomPullRevealed = false;
         scrollAccum = 0;
         if (dockHiddenByScroll) {
           dockHiddenByScroll = false;
-          syncMobileDockVisibility();
+          syncMobileDockVisibility({ fast: false });
         }
         return;
       }
+
+      const atBottom = y >= maxScrollY - 20;
+      if (y < maxScrollY - 48) {
+        bottomPullRevealed = false;
+      }
+
+      // iOS Safari: drive visibility from address-bar collapse state (+ unified bottom rule).
+      if (isIOSSafariBrowser && readIOSSafariBarState().collapsible) {
+        if (atBottom && delta > 0 && !bottomPullRevealed && !dockHiddenByScroll) {
+          dockHiddenByScroll = true;
+          syncMobileDockVisibility({ fast: false });
+          return;
+        }
+        syncIOSSafariBarDock();
+        return;
+      }
+
+      // Android / non-collapsible mobile browsers: ignore toolbar height jumps.
+      if (Math.abs(vh - lastViewportH) > 10) {
+        lastViewportH = vh;
+        scrollAccum = 0;
+        if (y <= 40 && dockHiddenByScroll) {
+          dockHiddenByScroll = false;
+          lastDockShowAt = performance.now();
+          syncMobileDockVisibility({ fast: true });
+        }
+        return;
+      }
+
+      // Top edge: bring dock back smoothly.
+      if (y <= 40) {
+        scrollAccum = 0;
+        if (dockHiddenByScroll) {
+          dockHiddenByScroll = false;
+          lastDockShowAt = performance.now();
+          syncMobileDockVisibility({ fast: true });
+        }
+        return;
+      }
+
+      // Unified bottom rule: reaching the bottom does NOT show the dock (wait for a second pull at bottom).
+      if (atBottom) {
+        scrollAccum = 0;
+        if (delta > 0 && !bottomPullRevealed && !dockHiddenByScroll) {
+          dockHiddenByScroll = true;
+          syncMobileDockVisibility({ fast: false });
+        }
+        return;
+      }
+
+      // Ignore rubber-band overscroll outside [0, maxScrollY].
+      if (rawY < 0 || rawY > maxScrollY) {
+        scrollAccum = 0;
+        return;
+      }
+
       if ((delta > 0 && scrollAccum < 0) || (delta < 0 && scrollAccum > 0)) {
         scrollAccum = 0;
       }
       scrollAccum += delta;
-      if (scrollAccum > 16 && y > 56 && !dockHiddenByScroll) {
+      const now = performance.now();
+      if (scrollAccum > 18 && y > 56 && !dockHiddenByScroll && now - lastDockShowAt > 180) {
         dockHiddenByScroll = true;
         scrollAccum = 0;
-        syncMobileDockVisibility();
-      } else if (scrollAccum < -12 && dockHiddenByScroll) {
+        syncMobileDockVisibility({ fast: false });
+      } else if (scrollAccum < -14 && dockHiddenByScroll) {
         dockHiddenByScroll = false;
         scrollAccum = 0;
-        syncMobileDockVisibility();
+        lastDockShowAt = now;
+        syncMobileDockVisibility({ fast: false });
       }
     });
   }, { passive: true });

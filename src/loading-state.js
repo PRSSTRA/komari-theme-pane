@@ -475,8 +475,15 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
     }
     if (revealMode) stage.dataset.revealMode = revealMode;
     else stage.removeAttribute('data-reveal-mode');
-    if (active) stage.setAttribute('data-loader-active', 'true');
-    else stage.removeAttribute('data-loader-active');
+    if (active) {
+      stage.setAttribute('data-loader-active', 'true');
+      const dock = document.getElementById('mobile-dock');
+      if (dock && dock.getAttribute('data-dock-hidden') !== 'true') {
+        dock.removeAttribute('data-dock-revealed');
+      }
+    } else {
+      stage.removeAttribute('data-loader-active');
+    }
   }
 
   function ensureMarkup() {
