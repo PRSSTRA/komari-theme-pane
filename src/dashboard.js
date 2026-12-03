@@ -3696,27 +3696,73 @@ function detailPath(nodeId) {
   return `${nodeId === null ? "/" : `/instance/${encodeURIComponent(nodeId)}`}${location.search}${location.hash}`;
 }
 
-function copyDetailUrl(nodeId, dialog) {
-  const url = detailRoutePattern.test(location.pathname) ? location.href : new URL(detailPath(nodeId), location.origin).href;
-  if (navigator.clipboard) return navigator.clipboard.writeText(url);
-
-  // Plain HTTP deployments lack Async Clipboard. Keep selection inside the
-  // modal's active focus scope and use the browser's user-initiated copy action.
+function legacyCopyText(text, hostEl) {
   const previousFocus = document.activeElement;
   const field = document.createElement("textarea");
-  field.value = url;
-  field.readOnly = true;
+  field.value = text;
+  field.setAttribute("readonly", "");
   field.tabIndex = -1;
-  field.className = "sr-only";
-  dialog.append(field);
+  field.style.cssText = "position:fixed;top:0;left:0;font-size:16px;opacity:0;pointer-events:none;";
+  (hostEl || document.body).append(field);
   try {
+    field.focus({ preventScroll: true });
     field.select();
-    if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
+    field.setSelectionRange(0, text.length);
+    return document.execCommand("copy");
   } finally {
     field.remove();
-    previousFocus?.focus({ preventScroll: true });
+    if (previousFocus instanceof HTMLElement) previousFocus.focus({ preventScroll: true });
   }
 }
+
+async function copyDetailUrl(nodeId, dialog) {
+  const url = detailRoutePattern.test(location.pathname) ? location.href : new URL(detailPath(nodeId), location.origin).href;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      return;
+    } catch {
+      if (legacyCopyText(url, dialog)) return;
+      throw new Error("Clipboard unavailable");
+    }
+  }
+  if (!legacyCopyText(url, dialog)) throw new Error("Clipboard unavailable");
+}
+
+function triggerTactileHaptic(hostEl, pattern = "tap") {
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      navigator.vibrate(pattern === "error" ? [12, 40, 12] : 10);
+      return;
+    }
+    if (!state.mobileAppMode) return;
+    // iOS Safari 17.4+ triggers native Taptic Engine feedback when a checkbox[switch]
+    // label is clicked synchronously inside a user gesture within the active top-layer scope.
+    const scope = hostEl || document.body;
+    let label = scope.querySelector(":scope > .sg-haptic-switch");
+    if (!label) {
+      label = document.createElement("label");
+      label.className = "sg-haptic-switch";
+      label.setAttribute("aria-hidden", "true");
+      label.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.setAttribute("switch", "");
+      input.tabIndex = -1;
+      input.setAttribute("aria-hidden", "true");
+      label.appendChild(input);
+      label.addEventListener("click", (ev) => ev.stopPropagation());
+      scope.appendChild(label);
+    }
+    const prevFocus = document.activeElement;
+    label.click();
+    if (prevFocus instanceof HTMLElement && document.activeElement !== prevFocus) {
+      prevFocus.focus({ preventScroll: true });
+    }
+  } catch {}
+}
+
+let lastCopyAnnouncedMessage = "";
 
 function selectDetailNode(nodeId) {
   if (state.selectedNodeId === nodeId) return;
@@ -5192,9 +5238,14 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
           ${node.public_remark ? `<div class="mt-0.5 truncate text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.public_remark)}</div>` : ""}
         </div>
         <div class="flex shrink-0 items-center gap-1">
-          <button id="btn-copy-detail" type="button" data-slot="button" data-variant="ghost" class="inline-flex h-7 min-w-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${bilingual("复制链接", "Copy link")}" title="${bilingual("复制链接", "Copy link")}">
-            <svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l2-2"/></svg>
-            <span>${bilingual("复制链接", "Copy link")}</span>
+          <button id="btn-copy-detail" type="button" data-slot="button" data-variant="ghost" class="sg-copy-btn inline-flex h-7 min-w-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${bilingual("复制链接", "Copy link")}" title="${bilingual("复制链接", "Copy link")}">
+            <span class="sg-copy-icon-stack" aria-hidden="true">
+              <svg class="sg-copy-icon-link h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l2-2"/></svg>
+              <svg class="sg-copy-icon-check h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+              <svg class="sg-copy-icon-fail h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+            </span>
+            <span class="sg-copy-label">${bilingual("复制链接", "Copy link")}</span>
+            <span class="sg-copy-feedback" aria-hidden="true">${bilingual("已复制", "Copied")}</span>
           </button>
           <span id="detail-copy-status" role="status" class="sr-only"></span>
           <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" aria-label="${bilingual("关闭", "Close")}" autofocus class="sg-touch-close rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">
@@ -6027,24 +6078,43 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
 
   document.getElementById("btn-close-detail").addEventListener("click", dismissDetailModal);
   const copyButton = document.getElementById("btn-copy-detail");
-  const copyLabel = copyButton.querySelector("span");
+  const copyLabel = copyButton.querySelector(".sg-copy-label");
+  const copyFeedback = copyButton.querySelector(".sg-copy-feedback");
   const copyStatus = document.getElementById("detail-copy-status");
   const copyLabelDefault = copyLabel.textContent;
   let copyFeedbackTimer;
   copyButton.addEventListener("click", async () => {
-    let message;
+    // Fire haptic synchronously inside the user gesture so iOS Safari Taptic Engine activates.
+    triggerTactileHaptic(dialog, "tap");
+    let ok = false;
     try {
       await copyDetailUrl(node.uuid, dialog);
-      message = bilingual("已复制", "Copied");
+      ok = true;
     } catch {
-      message = bilingual("复制失败", "Copy failed");
+      triggerTactileHaptic(dialog, "error");
     }
+    const message = ok ? bilingual("已复制", "Copied") : bilingual("复制失败", "Copy failed");
+    const compactMessage = ok ? bilingual("已复制", "Copied") : bilingual("失败", "Failed");
     clearTimeout(copyFeedbackTimer);
-    copyLabel.textContent = copyStatus.textContent = message;
+    copyButton.removeAttribute("data-copied");
+    copyButton.removeAttribute("data-failed");
+    copyStatus.textContent = "";
+    void copyButton.offsetWidth;
+    copyLabel.textContent = message;
+    if (copyFeedback) copyFeedback.textContent = compactMessage;
+    copyButton.setAttribute(ok ? "data-copied" : "data-failed", "");
+    let announced = message;
+    if (announced === lastCopyAnnouncedMessage) announced += "\u00A0";
+    lastCopyAnnouncedMessage = announced;
+    requestAnimationFrame(() => {
+      copyStatus.textContent = announced;
+    });
     copyFeedbackTimer = setTimeout(() => {
+      copyButton.removeAttribute("data-copied");
+      copyButton.removeAttribute("data-failed");
       copyLabel.textContent = copyLabelDefault;
       copyStatus.textContent = "";
-    }, 2000);
+    }, 1800);
   });
   const detailPinBtn = document.getElementById("btn-detail-pin");
   if (detailPinBtn) {

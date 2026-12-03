@@ -1048,6 +1048,81 @@ html:not(.dark) .sg-flag {
 .sg-detail-sheet-body {
   display: contents;
 }
+.sg-copy-btn {
+  position: relative;
+}
+.sg-copy-icon-stack {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sg-copy-icon-stack svg {
+  position: absolute;
+  inset: 0;
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sg-copy-icon-link {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+.sg-copy-icon-check,
+.sg-copy-icon-fail {
+  opacity: 0;
+  transform: scale(0.55) rotate(-14deg);
+}
+.sg-copy-btn[data-copied] {
+  color: var(--sg-success);
+}
+.sg-copy-btn[data-copied] .sg-copy-icon-link {
+  opacity: 0;
+  transform: scale(0.55) rotate(14deg);
+}
+.sg-copy-btn[data-copied] .sg-copy-icon-check {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+.sg-copy-btn[data-failed] {
+  color: var(--sg-danger);
+}
+.sg-copy-btn[data-failed] .sg-copy-icon-link {
+  opacity: 0;
+  transform: scale(0.55) rotate(14deg);
+}
+.sg-copy-btn[data-failed] .sg-copy-icon-fail {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+.sg-copy-feedback {
+  display: none;
+}
+@keyframes sg-copy-pop {
+  0% { transform: scale(0.92); }
+  55% { transform: scale(1.04); }
+  100% { transform: scale(1); }
+}
+.sg-copy-btn:is([data-copied], [data-failed]) {
+  animation: sg-copy-pop 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-copy-icon-stack,
+  .sg-copy-icon-stack svg,
+  .sg-copy-feedback {
+    transition-duration: 100ms;
+    transform: none !important;
+  }
+  .sg-copy-btn:is([data-copied], [data-failed]) {
+    animation: none;
+  }
+}
 .sg-sheet-handle-bar,
 .sg-mobile-only-sheet-title {
   display: none;
@@ -1524,11 +1599,43 @@ html:not(.dark) .sg-flag {
     padding: 0 1rem max(1.25rem, env(safe-area-inset-bottom, 0px));
   }
   #sg-stage[data-mobile-app="true"] #btn-copy-detail {
+    min-width: 44px;
+    width: 44px;
     min-height: 44px;
-    padding-inline: 0.625rem;
+    height: 44px;
+    padding-inline: 0;
+    background-color: transparent;
   }
-  #sg-stage[data-mobile-app="true"] #btn-copy-detail span {
+  #sg-stage[data-mobile-app="true"] #btn-copy-detail:hover {
+    background-color: transparent;
+  }
+  #sg-stage[data-mobile-app="true"] #btn-copy-detail .sg-copy-label {
     display: none;
+  }
+  #sg-stage[data-mobile-app="true"] #btn-copy-detail .sg-copy-feedback {
+    position: absolute;
+    inset: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: scale(0.74);
+    transition:
+      opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #sg-stage[data-mobile-app="true"] #btn-copy-detail:is([data-copied], [data-failed]) .sg-copy-icon-stack {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  #sg-stage[data-mobile-app="true"] #btn-copy-detail:is([data-copied], [data-failed]) .sg-copy-feedback {
+    opacity: 1;
+    transform: scale(1);
   }
 
   #sg-stage[data-mobile-app="true"] #auth-dialog {
