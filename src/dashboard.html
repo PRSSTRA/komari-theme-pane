@@ -5,7 +5,7 @@
     <div id="probe-status-root" class="relative shrink-0">
       <button id="probe-status-trigger" type="button" data-slot="button" data-variant="outline" aria-expanded="false" aria-controls="probe-status-menu" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap px-2.5 text-xs font-medium sm:px-3">
         <span id="probe-status-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
-        <span id="probe-status-summary" class="mono-num"></span>
+        <span id="probe-status-summary"></span>
         <span id="probe-status-rate" class="mono-num sg-probe-verbose"></span>
         <svg aria-hidden="true" class="sg-probe-chevron h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
       </button>
@@ -35,7 +35,7 @@
       </button>
 
       <!-- Middle: Language Button (Solid Glass outline Button) -->
-      <button id="btn-lang" type="button" data-slot="button" data-variant="outline" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-9 min-w-[38px] shrink-0 items-center justify-center whitespace-nowrap px-3 text-xs font-medium mono-num" title="切换语言 / Switch Language">中</button>
+      <button id="btn-lang" type="button" data-slot="button" data-variant="outline" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-9 min-w-[38px] shrink-0 items-center justify-center whitespace-nowrap px-3 text-xs font-medium" title="切换语言 / Switch Language">中</button>
 
       <!-- Managed Theme Settings Drawer Trigger -->
       <button id="btn-managed" type="button" data-slot="button" data-variant="outline" class="sg-desktop-only-nav sg-nav-icon-btn rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium" aria-label="主题配置" title="主题配置">

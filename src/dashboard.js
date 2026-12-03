@@ -2429,7 +2429,7 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
           ? "var(--sg-warn)"
           : "var(--sg-success)";
     pulse = total > 0 && online > 0;
-    summaryHtml = `${online}/${total}<span class="sg-probe-verbose">${isZh ? " 在线" : " online"}</span>`;
+    summaryHtml = `<span class="mono-num">${online}/${total}</span><span class="sg-probe-verbose">${isZh ? " 在线" : " online"}</span>`;
     menuTitle = isZh ? "实时遥测在线" : "Live Telemetry";
   }
 

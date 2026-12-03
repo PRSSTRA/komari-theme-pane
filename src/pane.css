@@ -1,5 +1,21 @@
 @import "./solid-glass-theme.css";
 
+/* Cross-platform typography: self-hosted Geist Variable + Geist Mono Variable with calibrated CJK system fallbacks. */
+:root {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", monospace;
+}
+
+body {
+  font-size-adjust: from-font;
+}
+
+@supports not (font-size-adjust: from-font) {
+  body {
+    line-height: 1.5;
+  }
+}
+
 /* Komari layout, telemetry colours and native control behaviour. */
 #sg-stage {
   min-height: 100vh;
@@ -902,8 +918,15 @@ html:not(.dark) .sg-flag {
 }
 
 .mono-num {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  font-size-adjust: from-font;
+}
+
+@supports not (font-size-adjust: from-font) {
+  .mono-num {
+    letter-spacing: -0.01em;
+  }
 }
 
 .sg-table-grid {
