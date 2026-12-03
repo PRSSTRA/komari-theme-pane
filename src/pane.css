@@ -3,6 +3,33 @@
 /* Komari layout, telemetry colours and native control behaviour. */
 #sg-stage {
   min-height: 100vh;
+  min-height: 100dvh;
+}
+.km-navbar {
+  padding-top: max(1rem, env(safe-area-inset-top, 0px));
+  padding-left: max(1.25rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1.25rem, env(safe-area-inset-right, 0px));
+}
+@media (min-width: 640px) {
+  .km-navbar {
+    padding-left: max(1.75rem, env(safe-area-inset-left, 0px));
+    padding-right: max(1.75rem, env(safe-area-inset-right, 0px));
+  }
+}
+.km-main,
+.km-footer {
+  padding-left: max(1.25rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1.25rem, env(safe-area-inset-right, 0px));
+}
+@media (min-width: 640px) {
+  .km-main,
+  .km-footer {
+    padding-left: max(1.75rem, env(safe-area-inset-left, 0px));
+    padding-right: max(1.75rem, env(safe-area-inset-right, 0px));
+  }
+}
+.km-footer {
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
 }
 
 /* Synchronized whole-page cross-fade when switching between light and dark themes. */
@@ -118,7 +145,7 @@ html[data-theme-switching="true"] *::after {
 /* Unified overview panel heading bar: identical top inset, height, and title scale across Map, Network, and Events. */
 .sg-panel-header {
   display: flex;
-  min-height: 2rem;
+  min-height: 2.25rem;
   align-items: center;
   justify-content: space-between;
   gap: 0.375rem 0.75rem;
@@ -173,9 +200,11 @@ html[data-theme-switching="true"] *::after {
   white-space: nowrap;
 }
 
-/* Static in-flow cards sit on uniform panel ground: disabling backdrop-filter here prevents
-   browser blur edge-bleed darkening on individual cards while scrolling.
-   Hero panels, #nodes-panel, floating .bg-popover surfaces, and .glass-control keep their native blur. */
+/* Static in-flow panels and cards sit on uniform page ground: disabling backdrop-filter here
+   prevents browser compositor blur(48px) edge-bleed darkening when scrolling past the viewport edge.
+   Using the exact composited 03011202011 panel ground (--pane-solid-panel) keeps identical Zinc tone
+   and cleanly masks the tucked lower edge of #hero-wordmark, while floating .bg-popover surfaces,
+   the mobile App Dock, and navbar controls keep their native backdrop blur. */
 :is(.glass-panel, .bg-card) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -183,8 +212,7 @@ html[data-theme-switching="true"] *::after {
 #hero-stage > #notice-bar,
 #overview-hero > .glass-panel,
 #nodes-panel {
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background-color: var(--pane-solid-panel);
 }
 
 /* Detail chart panels and readout shells sit on their parent glass without a second lift. */
@@ -265,6 +293,24 @@ html[data-theme-switching="true"] *::after {
 :is([data-slot="button"], .group\/button):is([data-variant="outline"], .bg-background):not(:focus-visible):not([aria-invalid="true"]),
 :is([data-slot="toggle"], [data-slot="toggle-group-item"])[data-variant="outline"]:not([data-pressed]):not([aria-pressed="true"]):not(:focus-visible):not([aria-invalid="true"]) {
   border-color: var(--glass-edge);
+}
+
+/* Prevent sticky :hover highlight on touch devices (e.g. iOS Safari) after tapping switch/action buttons. */
+@media (hover: none), (pointer: coarse) {
+  :is([data-slot="button"], .group\/button):is([data-variant="outline"], [data-variant="secondary"], .bg-background, .bg-secondary):hover:not([aria-expanded="true"]):not([data-popup-open]):not([data-pressed]) {
+    background-color: var(--glass-control);
+  }
+  :is(button, a, [role="button"]).bg-primary:not([data-slot="badge"]):hover,
+  .glass-primary:hover {
+    background-color: color-mix(in oklch, var(--primary) var(--primary-solid), transparent);
+  }
+}
+
+/* Optically center button/control labels vertically with adjacent dots and icons (fixes CJK baseline sag in Safari/iOS). */
+.sg-control-label {
+  display: inline-block;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
 }
 
 /* Unify pressed/expanded states on standalone toolbar controls (#btn-online-only & #sort-select-trigger) across Light and Dark modes without 2px border+rim doubling. */
@@ -432,6 +478,7 @@ dialog.sg-native-dialog::backdrop {
   border-start-start-radius: var(--radius);
   border-end-start-radius: var(--radius);
   height: 100svh;
+  height: 100dvh;
   /* Solid Glass Drawer: right-edge slide, with a shorter exit. */
   transform-origin: right center;
   transform: translate3d(calc(100% + 2px), 0, 0);
@@ -652,9 +699,14 @@ dialog.sg-native-dialog::backdrop {
     transition-duration: 1ms;
   }
 }
-.sg-legend-chip:hover {
-  background: var(--hover);
-  color: var(--foreground);
+@media (hover: hover) {
+  .sg-legend-chip:hover {
+    background: var(--hover);
+    color: var(--foreground);
+  }
+  .sg-legend-chip[data-muted="true"]:hover {
+    opacity: 1;
+  }
 }
 .sg-legend-chip[data-focused="true"] {
   background: var(--glass-state);
@@ -663,9 +715,6 @@ dialog.sg-native-dialog::backdrop {
 }
 .sg-legend-chip[data-muted="true"] {
   opacity: 0.68;
-}
-.sg-legend-chip[data-muted="true"]:hover {
-  opacity: 1;
 }
 .sg-kv-row + .sg-kv-row {
   border-top: 1px solid color-mix(in oklch, var(--border) 58%, transparent);
@@ -865,8 +914,10 @@ html:not(.dark) .sg-flag {
   border-radius: max(4px, calc(var(--radius) - 8px));
   transition: background-color 110ms ease;
 }
-.sg-table-row:hover {
-  background-color: var(--hover-faint);
+@media (hover: hover) {
+  .sg-table-row:hover {
+    background-color: var(--hover-faint);
+  }
 }
 /* Compact flush-left value + unit rows in Table View (↑/↓ direction unified in column headers; Grid locks columns against width drift) */
 .sg-rate-line,
@@ -879,8 +930,10 @@ html:not(.dark) .sg-flag {
 .sg-event-row {
   transition: background-color 110ms ease;
 }
-.sg-event-row:hover {
-  background-color: var(--hover-faint);
+@media (hover: hover) {
+  .sg-event-row:hover {
+    background-color: var(--hover-faint);
+  }
 }
 
 .sg-scroll-thin {
@@ -961,29 +1014,539 @@ html:not(.dark) .sg-flag {
 .sg-probe-compact {
   display: none;
 }
-@media (min-width: 420px) and (max-width: 639px) {
-  .sg-probe-verbose {
+
+/* ---- Single-Row Progressive Navbar Collapse (driven by ResizeObserver on .km-navbar) ---- */
+.km-navbar[data-nav-measuring="true"] * {
+  transition: none !important;
+}
+.km-navbar[data-nav-compact="1"] .sg-nav-label,
+.km-navbar[data-nav-compact="2"] .sg-nav-label,
+.km-navbar[data-nav-compact="3"] .sg-nav-label {
+  display: none;
+}
+.km-navbar[data-nav-compact="1"] .sg-nav-icon-btn,
+.km-navbar[data-nav-compact="2"] .sg-nav-icon-btn,
+.km-navbar[data-nav-compact="3"] .sg-nav-icon-btn {
+  padding-inline: 0.625rem;
+}
+.km-navbar[data-nav-compact="2"] #theme-tabs,
+.km-navbar[data-nav-compact="3"] #theme-tabs {
+  display: none;
+}
+.km-navbar[data-nav-compact="2"] #btn-theme-toggle,
+.km-navbar[data-nav-compact="3"] #btn-theme-toggle {
+  display: inline-flex;
+}
+.km-navbar[data-nav-compact="3"] .sg-probe-verbose {
+  display: none;
+}
+.km-navbar[data-nav-compact="3"] .sg-probe-compact {
+  display: inline;
+}
+
+/* ---- Mobile App Shell Defaults (Hidden on Desktop Fine-Pointer Devices) ---- */
+.sg-sheet-handle-bar,
+.sg-mobile-only-sheet-title {
+  display: none;
+}
+.sg-mobile-sheet-backdrop {
+  display: none;
+}
+.sg-mobile-sheet-host {
+  display: contents;
+}
+.sg-mobile-dock {
+  display: none;
+}
+
+/* ---- Mobile App Mode (Strictly Coarse-Pointer Mobile <= 767px) ---- */
+@media (pointer: coarse) and (max-width: 767px) {
+  html:has(#sg-stage[data-mobile-app="true"]:not([data-private-locked="true"])) {
+    scroll-padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  #sg-stage[data-mobile-app="true"] button,
+  #sg-stage[data-mobile-app="true"] a[data-slot="button"],
+  #sg-stage[data-mobile-app="true"] .sg-dock-item,
+  #sg-stage[data-mobile-app="true"] [data-node] {
+    touch-action: manipulation;
+  }
+
+  #sg-stage[data-mobile-app="true"] .km-navbar #theme-tabs,
+  #sg-stage[data-mobile-app="true"] .km-navbar .sg-desktop-only-nav {
     display: none;
   }
-  .sg-probe-compact {
-    display: inline;
+  #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle {
+    display: inline-flex;
   }
-}
-@media (max-width: 419px) {
-  .km-navbar {
+  #sg-stage[data-mobile-app="true"] .km-navbar #probe-status-trigger,
+  #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle,
+  #sg-stage[data-mobile-app="true"] .km-navbar #btn-lang {
+    min-height: 44px;
+    height: 44px;
+  }
+  #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle,
+  #sg-stage[data-mobile-app="true"] .km-navbar #btn-lang {
+    min-width: 44px;
+    width: 44px;
+    padding-inline: 0;
+  }
+  #sg-stage[data-mobile-app="true"] .km-navbar #probe-status-trigger {
+    padding-inline: 0.75rem;
+  }
+
+  /* Tabbed Primary Views (Nodes default vs Overview; wordmark + notice stay shared above active view) */
+  #sg-stage[data-mobile-app="true"][data-mobile-tab="nodes"] #overview-hero {
+    display: none;
+  }
+  #sg-stage[data-mobile-app="true"][data-mobile-tab="nodes"] .km-main {
+    gap: 0;
+  }
+  #sg-stage[data-mobile-app="true"][data-mobile-tab="overview"] #nodes-panel {
+    display: none;
+  }
+
+  /* Generous footer & bottom safe-area clearance above floating App Dock + iOS Safari pill bar */
+  #sg-stage[data-mobile-app="true"]:not([data-private-locked="true"]) .km-footer {
+    padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Floating Solid Glass Bottom App Dock */
+  #sg-stage[data-mobile-app="true"]:not([data-private-locked="true"]) .sg-mobile-dock {
+    position: fixed;
+    left: 50%;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    gap: 2px;
+    width: min(calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 360px);
+    padding: 4px;
+    border-radius: var(--radius);
+    background-color: color-mix(in oklch, var(--popover) 38%, var(--pane-solid-popover));
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    box-shadow:
+      inset 0 1px 0 var(--glass-control-rim),
+      inset 0 -1px 0 var(--popover-under),
+      0 0 0 1px var(--popover-edge),
+      0 20px 44px -16px var(--glass-shade),
+      0 6px 16px -6px var(--glass-lift);
+    transform: translate3d(-50%, 0, 0);
+    opacity: 1;
+    will-change: transform, opacity;
+    transition:
+      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #sg-stage[data-mobile-app="true"][data-glass="opaque"] .sg-mobile-dock {
+    background-color: var(--pane-solid-popover);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  #sg-stage[data-mobile-app="true"] .sg-mobile-dock[data-dock-hidden="true"] {
+    transform: translate3d(-50%, calc(100% + 28px + env(safe-area-inset-bottom, 0px)), 0);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .sg-dock-item {
+    position: relative;
+    display: inline-flex;
+    flex: 1 1 0%;
     flex-direction: column;
-    align-items: stretch;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 44px;
+    min-height: 46px;
+    padding: 5px 6px;
+    border: 0;
+    border-radius: calc(var(--radius) - 4px);
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.1;
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      color 160ms ease,
+      background-color 160ms ease,
+      box-shadow 160ms ease,
+      transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .km-navbar > #probe-status-root {
-    align-self: flex-start;
+  .sg-dock-item[hidden] {
+    display: none;
   }
-  .km-navbar > .km-navbar-controls {
-    margin-left: 0;
+  .sg-dock-item:active {
+    transform: scale(0.95);
+  }
+  .sg-dock-item[aria-current="page"],
+  .sg-dock-item[data-active="true"] {
+    color: var(--foreground);
+    background-color: var(--glass-state);
+    box-shadow:
+      inset 0 1px 0 var(--glass-control-rim),
+      0 0 0 1px var(--sg-subpane-edge);
+  }
+  .sg-dock-item:focus-visible {
+    outline: 2px solid var(--focus-line);
+    outline-offset: -2px;
+  }
+  .sg-dock-label {
+    white-space: nowrap;
+  }
+
+  /* Symmetrical 2-column Group Tabs grid matching narrow desktop layout */
+  #sg-stage[data-mobile-app="true"] #toolbar-section > div:first-child {
     width: 100%;
-    justify-content: flex-end;
+    align-self: stretch;
   }
-  .km-navbar > .km-navbar-controls > #theme-tabs {
-    margin-right: auto;
+  #sg-stage[data-mobile-app="true"] #group-tabs[data-slot="tabs-list"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    height: auto;
+    gap: 4px;
+    --km-tab-inset: 4px;
+    overflow: visible;
+  }
+  #sg-stage[data-mobile-app="true"] #group-tabs [data-slot="tabs-trigger"] {
+    height: 34px;
+    width: 100%;
+    min-width: 0;
+  }
+  #sg-stage[data-mobile-app="true"] #group-tabs [data-slot="tabs-trigger"][data-span-all="true"] {
+    grid-column: span 2 / span 2;
+  }
+
+  /* One-Handed Mobile 2x2 Toolbar Grid:
+     Row 1 = [Search (1fr)] [Online only (col 2)]
+     Row 2 = [View Switcher (1fr)] [Sort (col 2, shares exact width with Online only)] */
+  #sg-stage[data-mobile-app="true"] .sg-toolbar-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(6.75rem, max-content);
+    align-items: center;
+    gap: 0.5rem;
+  }
+  #sg-stage[data-mobile-app="true"] .sg-toolbar-actions {
+    display: contents;
+  }
+  #sg-stage[data-mobile-app="true"] #toolbar-section [data-slot="input-group"] {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    width: 100%;
+    height: 44px;
+    padding-inline: 0.75rem;
+  }
+  #sg-stage[data-mobile-app="true"] #search-input,
+  #sg-stage[data-mobile-app="true"] #probe-custom-seconds,
+  #sg-stage[data-mobile-app="true"] #auth-user,
+  #sg-stage[data-mobile-app="true"] #auth-pass,
+  #sg-stage[data-mobile-app="true"] #auth-otp,
+  #sg-stage[data-mobile-app="true"] #input-hero-title,
+  #sg-stage[data-mobile-app="true"] #input-pinned-search {
+    font-size: 16px;
+  }
+  /* Keep input font-size at 16px to prevent iOS Safari focus-zoom, while matching placeholder text to 12px UI controls. */
+  #sg-stage[data-mobile-app="true"] :is(
+    #search-input,
+    #probe-custom-seconds,
+    #auth-user,
+    #auth-pass,
+    #auth-otp,
+    #input-hero-title,
+    #input-pinned-search
+  )::placeholder {
+    font-size: 0.75rem;
+  }
+  #sg-stage[data-mobile-app="true"] #btn-online-only {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+    height: 44px;
+    padding-inline: 0.75rem;
+    gap: 0.375rem;
+  }
+  #sg-stage[data-mobile-app="true"] #view-tabs-root {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+    width: 100%;
+  }
+  #sg-stage[data-mobile-app="true"] #view-tabs {
+    display: flex;
+    width: 100%;
+    height: 44px;
+  }
+  #sg-stage[data-mobile-app="true"] #view-tabs [data-slot="tabs-trigger"] {
+    flex: 1 1 0%;
+    min-width: 0;
+    padding-inline: 0.5rem;
+  }
+  #sg-stage[data-mobile-app="true"] #btn-view-options {
+    width: 38px;
+    min-width: 38px;
+  }
+  #sg-stage[data-mobile-app="true"] #sort-select-root {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+    width: 100%;
+    max-width: none;
+  }
+  #sg-stage[data-mobile-app="true"] #sort-select-trigger {
+    min-width: 0;
+    width: 100%;
+    height: 44px;
+    padding-inline: 0.75rem;
+    gap: 0.5rem;
+  }
+  #sg-stage[data-mobile-app="true"] .sg-touch-close {
+    position: relative;
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+  #sg-stage[data-mobile-app="true"] [data-slot="button"]:active,
+  #sg-stage[data-mobile-app="true"] [data-slot="toggle"]:active,
+  #sg-stage[data-mobile-app="true"] [data-slot="select-trigger"]:active {
+    transform: scale(0.97);
+  }
+
+  /* Unified Bottom Sheet Grab Handle */
+  #sg-stage[data-mobile-app="true"] .sg-sheet-handle-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 100%;
+    height: 24px;
+    padding-top: 6px;
+    touch-action: none;
+    cursor: grab;
+  }
+  .sg-sheet-handle {
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: 9999px;
+    background-color: var(--sg-subtle-fg);
+    opacity: 0.45;
+  }
+  #sg-stage[data-mobile-app="true"] .sg-sheet-drag-head {
+    touch-action: none;
+  }
+  #sg-stage[data-mobile-app="true"] .sg-mobile-only-sheet-title {
+    display: block;
+  }
+
+  /* Mobile Backdrop Scrim for Non-Dialog Bottom Sheets */
+  #sg-stage[data-mobile-app="true"] .sg-mobile-sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    display: block;
+    background: oklch(0 0 0 / 48%);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    overscroll-behavior: contain;
+    transition:
+      opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0ms linear 220ms;
+  }
+  #sg-stage[data-mobile-app="true"] .sg-mobile-sheet-backdrop[data-open="true"] {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      opacity 240ms cubic-bezier(0.16, 1, 0.3, 1),
+      visibility 0ms linear 0ms;
+  }
+
+  /* Portaled Inline Popovers -> Native-Feel Bottom Sheets */
+  #sg-stage[data-mobile-app="true"] #probe-status-menu,
+  #sg-stage[data-mobile-app="true"] #view-options-menu,
+  #sg-stage[data-mobile-app="true"] #sort-select-menu {
+    position: fixed;
+    inset-inline: 0;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 50;
+    width: 100%;
+    max-width: none;
+    max-height: 82dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius) var(--radius) 0 0;
+    padding: 0 1rem max(1.125rem, env(safe-area-inset-bottom, 0px));
+    transform-origin: bottom center;
+    transform: translate3d(0, 100%, 0);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      transform 260ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 200ms ease,
+      visibility 0ms linear 260ms;
+  }
+  #sg-stage[data-mobile-app="true"] #probe-status-menu[data-open="true"],
+  #sg-stage[data-mobile-app="true"] #view-options-menu[data-open="true"],
+  #sg-stage[data-mobile-app="true"] #sort-select-menu[data-open="true"] {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 200ms ease,
+      visibility 0ms linear 0ms;
+  }
+  #sg-stage[data-mobile-app="true"] #sort-select-menu [data-slot="select-item"] {
+    min-height: 44px;
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
+  }
+  #sg-stage[data-mobile-app="true"] #view-options-menu .sg-vo-row {
+    min-height: 44px;
+  }
+  #sg-stage[data-mobile-app="true"] #probe-status-menu [data-slot="tabs-list"],
+  #sg-stage[data-mobile-app="true"] #probe-status-menu [data-slot="input-group"],
+  #sg-stage[data-mobile-app="true"] #probe-status-menu #probe-custom-apply {
+    height: 42px;
+  }
+
+  /* Native <dialog> Theme Settings Drawer -> Bottom Sheet */
+  #sg-stage[data-mobile-app="true"] #managed-drawer[open] {
+    align-items: flex-end;
+    justify-content: center;
+  }
+  #sg-stage[data-mobile-app="true"] #managed-drawer-panel {
+    width: 100%;
+    max-width: none;
+    height: auto;
+    max-height: 88dvh;
+    border-radius: var(--radius) var(--radius) 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    transform-origin: bottom center;
+    transform: translate3d(0, calc(100% + 2px), 0);
+  }
+  #sg-stage[data-mobile-app="true"] #managed-drawer[data-open="true"] #managed-drawer-panel {
+    transform: translate3d(0, 0, 0);
+  }
+  @starting-style {
+    #sg-stage[data-mobile-app="true"] #managed-drawer[data-open="true"] #managed-drawer-panel {
+      transform: translate3d(0, calc(100% + 2px), 0);
+    }
+  }
+  #sg-stage[data-mobile-app="true"] #managed-drawer-panel .sg-sheet-drag-head {
+    padding-top: 0.5rem;
+    padding-bottom: 0.75rem;
+  }
+
+  /* Native <dialog> Server Detail (94dvh Sheet, matching Theme Drawer motion) & Auth Modal -> Bottom Sheets */
+  #sg-stage[data-mobile-app="true"] #detail-modal[open],
+  #sg-stage[data-mobile-app="true"] #auth-modal[open] {
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0;
+    overflow: clip;
+  }
+  #sg-stage[data-mobile-app="true"] #detail-modal::backdrop {
+    opacity: 0;
+    will-change: opacity;
+    transition: opacity 400ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  #sg-stage[data-mobile-app="true"] #detail-modal[data-open="true"]::backdrop {
+    opacity: 1;
+    transition-duration: 450ms;
+  }
+  #sg-stage[data-mobile-app="true"] #detail-dialog {
+    width: 100%;
+    max-width: none;
+    height: 94dvh;
+    max-height: 94dvh;
+    overflow-anchor: none;
+    border-radius: var(--radius) var(--radius) 0 0;
+    padding: 0 1rem max(1.25rem, env(safe-area-inset-bottom, 0px));
+    transform-origin: bottom center;
+    transform: translate3d(0, calc(100% + 2px), 0);
+    opacity: 1;
+    will-change: transform;
+    contain: layout style;
+    transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #sg-stage[data-mobile-app="true"] #detail-modal[data-open="true"] #detail-dialog {
+    transform: translate3d(0, 0, 0);
+    transition-duration: 450ms;
+  }
+  @starting-style {
+    #sg-stage[data-mobile-app="true"] #detail-modal[data-open="true"] #detail-dialog {
+      transform: translate3d(0, calc(100% + 2px), 0);
+    }
+    #sg-stage[data-mobile-app="true"] #detail-modal[data-open="true"]::backdrop {
+      opacity: 0;
+    }
+  }
+  #sg-stage[data-mobile-app="true"] .sg-detail-sheet-head {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    margin-inline: -1rem;
+    padding: 0 1rem 0.75rem;
+    background-color: var(--pane-solid-card);
+    box-shadow: inset 0 1px 0 var(--glass-rim);
+  }
+  #sg-stage[data-mobile-app="true"] #btn-copy-detail {
+    min-height: 44px;
+    padding-inline: 0.625rem;
+  }
+  #sg-stage[data-mobile-app="true"] #btn-copy-detail span {
+    display: none;
+  }
+
+  #sg-stage[data-mobile-app="true"] #auth-dialog {
+    width: 100%;
+    max-width: none;
+    max-height: 90dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius) var(--radius) 0 0;
+    padding: 0 1.25rem max(1.25rem, env(safe-area-inset-bottom, 0px));
+    transform: translate3d(0, 100%, 0);
+    opacity: 1;
+    transition: transform 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  #sg-stage[data-mobile-app="true"] #auth-modal[data-open="true"] #auth-dialog {
+    transform: translate3d(0, 0, 0);
+    transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #sg-stage[data-mobile-app="true"] #auth-dialog input {
+    height: 44px;
+  }
+  #sg-stage[data-mobile-app="true"] #btn-auth-cancel,
+  #sg-stage[data-mobile-app="true"] #btn-auth-submit {
+    min-height: 44px;
+    padding-inline: 1rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    #sg-stage[data-mobile-app="true"] .sg-mobile-dock,
+    #sg-stage[data-mobile-app="true"] .sg-mobile-sheet-backdrop,
+    #sg-stage[data-mobile-app="true"] #probe-status-menu,
+    #sg-stage[data-mobile-app="true"] #view-options-menu,
+    #sg-stage[data-mobile-app="true"] #sort-select-menu,
+    #sg-stage[data-mobile-app="true"] #detail-dialog,
+    #sg-stage[data-mobile-app="true"] #auth-dialog {
+      transition-duration: 1ms;
+    }
   }
 }
 

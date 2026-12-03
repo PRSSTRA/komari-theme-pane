@@ -241,6 +241,9 @@ const state = {
   loading: true,
   loadingStage: 'connecting',
   privateSite: false,
+  mobileAppMode: false,
+  mobileTab: "nodes", // "nodes" | "overview" (used only in mobileAppMode)
+  hasHero: true,
 };
 
 const globalLoader = createGlobalLoader(document.getElementById('global-loader'), {
@@ -1542,7 +1545,14 @@ function renderOverviewLayout() {
   if (showClock) renderMapClock(Date.now());
 
   // Keep wordmark tucked behind the top panels when hero is visible; cleanly spaced if all hero panels are hidden
-  wordmarkWrap.dataset.overlap = String(hasHero);
+  state.hasHero = hasHero;
+  wordmarkWrap.dataset.overlap = String(state.mobileAppMode ? true : hasHero);
+  const dockOverviewBtn = document.getElementById("dock-tab-overview");
+  if (dockOverviewBtn) dockOverviewBtn.hidden = !hasHero;
+  if (state.mobileAppMode && !hasHero && state.mobileTab === "overview") {
+    state.mobileTab = "nodes";
+    document.getElementById("sg-stage")?.setAttribute("data-mobile-tab", "nodes");
+  }
 
   // Reset base panel classes cleanly (applying hidden AFTER base classes so toggles always work reliably)
   if (!hasHero) {
@@ -1718,7 +1728,7 @@ function renderEventFeed() {
         ${renderSegmentedTabs({
           id: "event-filters",
           ariaLabelledBy: "event-feed-title",
-          listClass: "inline-flex h-8 shrink-0",
+          listClass: "inline-flex h-9 shrink-0",
           attr: "data-evfilter",
           options: [
             ["all", "", `<svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>`],
@@ -2288,7 +2298,14 @@ function renderSummary({ draw = true } = {}) {
 }
 
 function clampMenuInViewport(rootEl, menuEl, placement = 'bottom-end') {
-  if (menuEl?.dataset.open === 'true') void positionMenu(rootEl, menuEl, placement);
+  if (!menuEl) return;
+  if (state.mobileAppMode) {
+    menuEl.style.left = '';
+    menuEl.style.top = '';
+    menuEl.style.right = '';
+    return;
+  }
+  if (menuEl.dataset.open === 'true') void positionMenu(rootEl, menuEl, placement);
 }
 
 let probeRefreshSpinTimer = 0;
@@ -2445,7 +2462,8 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
   if (menu.dataset.langSig !== state.lang) {
     menu.dataset.langSig = state.lang;
     menu.innerHTML = `
-      <div class="flex items-center justify-between gap-2 pb-2.5">
+      <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle"></span></div>
+      <div class="sg-sheet-drag-head flex items-center justify-between gap-2 pb-2.5">
         <div class="flex min-w-0 items-center gap-2">
           <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
             <span id="probe-menu-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
@@ -2501,7 +2519,6 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
           <div class="flex items-center gap-1.5">
             <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 flex-1 items-center gap-1.5 px-2.5">
               <input id="probe-custom-seconds" name="seconds" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="probe-custom-error" placeholder="1–60" data-slot="input-group-control" class="mono-num w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" />
-              <span class="shrink-0 text-[11px]" style="color: var(--sg-subtle-fg);">s</span>
             </div>
             <button id="probe-custom-apply" type="submit" data-slot="button" data-variant="outline" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-8 shrink-0 items-center justify-center px-2.5 text-[11px] font-medium">${isZh ? "应用" : "Apply"}</button>
           </div>
@@ -2587,6 +2604,8 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
   if (state.probeMenuOpen) {
     clampMenuInViewport(root, menu, "bottom-start");
   }
+  syncMobileOverlayState();
+  scheduleNavbarFit();
 }
 
 let lastSortMenuSig = "";
@@ -2605,7 +2624,10 @@ function renderSortSelect() {
   const sig = state.lang;
   if (lastSortMenuSig !== sig) {
     lastSortMenuSig = sig;
-    menu.innerHTML = SORT_OPTIONS.map((opt) => `
+    menu.innerHTML = `
+      <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle"></span></div>
+      <div class="sg-mobile-only-sheet-title sg-sheet-drag-head pb-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">${state.lang === "zh-CN" ? "排序方式" : "Sort by"}</div>
+      ${SORT_OPTIONS.map((opt) => `
       <button type="button" role="option" data-slot="select-item" data-sort-val="${opt.value}" class="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) rounded-sm hover:bg-accent focus-visible:bg-accent flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left" style="color: var(--foreground);">
         <span class="inline-flex items-center gap-2">
           <span data-sort-icon class="inline-flex items-center">${opt.icon}</span>
@@ -2613,7 +2635,7 @@ function renderSortSelect() {
         </span>
         <svg data-sort-check class="h-3.5 w-3.5 shrink-0 transition-opacity duration-150" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
       </button>
-    `).join("");
+    `).join("")}`;
 
     menu.querySelectorAll("[data-sort-val]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -2639,6 +2661,7 @@ function renderSortSelect() {
   if (state.sortMenuOpen) {
     clampMenuInViewport(document.getElementById("sort-select-root"), menu);
   }
+  syncMobileOverlayState();
 }
 
 const VIEW_OPTION_ICONS = {
@@ -2689,14 +2712,15 @@ function renderViewOptionsMenu() {
       : (en ? "Table Columns" : "列表显示项");
 
     menu.innerHTML = `
-      <div class="mb-2.5 flex items-center">
+      <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle"></span></div>
+      <div class="sg-sheet-drag-head mb-2.5 flex items-center">
         <span class="text-[11px] font-semibold tracking-tight" style="color: var(--foreground);">${headerTitle}</span>
       </div>
       <div class="space-y-1">
         ${fields.map((f) => {
           const icon = VIEW_OPTION_ICONS[f.key] || "";
           return `
-            <div class="flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 transition-colors hover:bg-[var(--hover-faint)]">
+            <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 transition-colors hover:bg-[var(--hover-faint)]">
               <div class="flex min-w-0 items-center gap-2">
                 <span data-vo-icon="${f.key}" class="inline-flex shrink-0 items-center transition-colors duration-150">${icon}</span>
                 <div class="min-w-0">
@@ -2749,6 +2773,7 @@ function renderViewOptionsMenu() {
   if (state.viewOptionsOpen) {
     clampMenuInViewport(document.getElementById("view-tabs-root"), menu);
   }
+  syncMobileOverlayState();
 }
 
 async function setDrawerOpen(open) {
@@ -2756,6 +2781,8 @@ async function setDrawerOpen(open) {
   state.drawerOpen = open;
   const drawer = managedDrawerEl;
   document.getElementById("btn-managed").setAttribute("aria-expanded", String(open));
+  document.getElementById("dock-btn-managed")?.setAttribute("data-active", String(open));
+  syncMobileOverlayState();
 
   if (open && state.loggedIn) renderPinnedNodesDrawer();
   if (open) {
@@ -2926,6 +2953,7 @@ function renderHeader() {
   stage.setAttribute("data-theme", state.theme);
   stage.setAttribute("data-density", state.settings.card_density);
   stage.setAttribute("data-glass", state.settings.reduce_transparency ? "opaque" : "translucent");
+  stage.setAttribute("data-private-locked", String(Boolean(state.privateSite && !state.loggedIn)));
   if (globalLoader.isVisible()) {
     globalLoader.setLabel(loaderStageLabel(state.loadingStage));
   }
@@ -3005,12 +3033,50 @@ function renderHeader() {
   }
   if (state.loggedIn && state.drawerOpen) renderPinnedNodesDrawer();
 
-  // Solid Glass Theme Mode Tabs (Dark / Light / System)
+  // Solid Glass Theme Mode Tabs (Dark / Light / System) + Compact Dark/Light Single Toggle
   document.querySelectorAll("#theme-tabs [data-appearance]").forEach((tab) => {
     const active = tab.getAttribute("data-appearance") === state.appearance;
     tab.setAttribute("data-active", String(active));
     tab.setAttribute("aria-selected", String(active));
   });
+  const compactThemeBtn = document.getElementById("btn-theme-toggle");
+  if (compactThemeBtn) {
+    const isDarkNow = state.theme === "dark";
+    const toggleLabel = isDarkNow
+      ? (isZh ? "切换到明亮模式" : "Switch to light mode")
+      : (isZh ? "切换到暗黑模式" : "Switch to dark mode");
+    compactThemeBtn.setAttribute("title", toggleLabel);
+    compactThemeBtn.setAttribute("aria-label", toggleLabel);
+    document.getElementById("theme-toggle-icon-dark")?.classList.toggle("hidden", !isDarkNow);
+    document.getElementById("theme-toggle-icon-light")?.classList.toggle("hidden", isDarkNow);
+  }
+
+  // Mobile Floating App Dock labels, visibility, and active tab state
+  const dockNav = document.getElementById("mobile-dock");
+  if (dockNav) {
+    dockNav.setAttribute("aria-label", isZh ? "移动导航" : "Mobile navigation");
+    setSimpleTxt("dock-label-nodes", isZh ? "节点" : "Nodes");
+    setSimpleTxt("dock-label-overview", isZh ? "概览" : "Overview");
+    setSimpleTxt("dock-label-managed", isZh ? "配置" : "Theme");
+    setSimpleTxt("dock-label-auth", isZh ? "登录" : "Sign in");
+    setSimpleTxt("dock-label-admin", isZh ? "后台" : "Admin");
+    const dockAuth = document.getElementById("dock-btn-auth");
+    const dockAdmin = document.getElementById("dock-btn-admin");
+    if (dockAuth) dockAuth.hidden = state.loggedIn;
+    if (dockAdmin) dockAdmin.hidden = !state.loggedIn;
+    const dockNodes = document.getElementById("dock-tab-nodes");
+    const dockOverview = document.getElementById("dock-tab-overview");
+    if (dockNodes) {
+      if (state.mobileTab === "nodes") dockNodes.setAttribute("aria-current", "page");
+      else dockNodes.removeAttribute("aria-current");
+    }
+    if (dockOverview) {
+      dockOverview.hidden = !state.hasHero;
+      if (state.mobileTab === "overview") dockOverview.setAttribute("aria-current", "page");
+      else dockOverview.removeAttribute("aria-current");
+    }
+    document.getElementById("dock-btn-managed")?.setAttribute("data-active", String(state.drawerOpen));
+  }
 
   // Solid Glass View Switcher Tabs (Card / Table) in Server List Toolbar
   const cardBtn = document.getElementById("btn-view-card");
@@ -3115,6 +3181,20 @@ function renderHeader() {
           <span>${isZh ? "外观与性能" : "Appearance & Performance"}</span>
         </div>
         <div class="space-y-1.5">
+          <div id="drawer-appearance-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "外观主题" : "Appearance"}</div>
+          ${renderSegmentedTabs({
+            ariaLabelledBy: "drawer-appearance-label",
+            listClass: "flex h-8 w-full",
+            attr: "data-drawer-appearance",
+            fullWidth: true,
+            options: [
+              ["dark", isZh ? "暗黑" : "Dark"],
+              ["light", isZh ? "明亮" : "Light"],
+              ["system", isZh ? "跟随系统" : "System"],
+            ],
+          })}
+        </div>
+        <div class="space-y-1.5">
           <div id="drawer-layout-density-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "布局密度" : "Layout Density"}</div>
           ${renderSegmentedTabs({
             ariaLabelledBy: "drawer-layout-density-label",
@@ -3203,6 +3283,12 @@ function renderHeader() {
       });
     });
 
+    swContainer.querySelectorAll("[data-drawer-appearance]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyAppearanceChange(btn.getAttribute("data-drawer-appearance"));
+      });
+    });
+
     swContainer.querySelectorAll("[data-drawer-density]").forEach((btn) => {
       btn.addEventListener("click", () => {
         setDisplayPreferences({ card_density: btn.getAttribute("data-drawer-density") });
@@ -3225,6 +3311,11 @@ function renderHeader() {
   });
   swContainer.querySelectorAll("[data-overlap]").forEach((btn) => {
     const active = btn.getAttribute("data-overlap") === state.mapOverlapMode;
+    btn.setAttribute("data-active", String(active));
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  swContainer.querySelectorAll("[data-drawer-appearance]").forEach((btn) => {
+    const active = btn.getAttribute("data-drawer-appearance") === state.appearance;
     btn.setAttribute("data-active", String(active));
     btn.setAttribute("aria-pressed", String(active));
   });
@@ -3276,6 +3367,7 @@ function renderHeader() {
   renderViewOptionsMenu();
 
   renderSiteNotice(state.settings.site_notice);
+  scheduleNavbarFit();
 }
 
 function renderGroups() {
@@ -3786,14 +3878,34 @@ function closeDetailModal() {
   detailNetMeta = null;
   detailNetHover = { kind: null, col: -1 };
   const modal = document.getElementById("detail-modal");
-  if (!modal || !modal.open) return;
+  if (!modal || !modal.open) {
+    syncMobileOverlayState();
+    return;
+  }
   modal.setAttribute("data-open", "false");
+  syncMobileOverlayState();
   clearTimeout(detailCloseTimer);
-  detailCloseTimer = setTimeout(() => {
+  const finishClose = () => {
+    clearTimeout(detailCloseTimer);
     if (!state.selectedNodeId && modal.open) {
       modal.close();
+      syncMobileOverlayState();
     }
-  }, 170);
+  };
+  if (state.mobileAppMode) {
+    const dialogEl = document.getElementById("detail-dialog");
+    const transitions = modal.getAnimations({ subtree: true }).filter(({ effect }) =>
+      effect?.target === dialogEl || effect?.target === modal
+    );
+    if (transitions.length) {
+      Promise.allSettled(transitions.map((tr) => tr.finished)).then(finishClose);
+      detailCloseTimer = setTimeout(finishClose, 480);
+    } else {
+      detailCloseTimer = setTimeout(finishClose, 420);
+    }
+  } else {
+    detailCloseTimer = setTimeout(finishClose, 170);
+  }
 }
 
 let detailHistory;
@@ -4829,6 +4941,7 @@ function drawDetailNetSlatsCanvas() {
 function renderDetailSegments(attribute, options, selected, label, { titleTabs = false } = {}) {
   return renderSegmentedTabs({
     ariaLabel: label,
+    listClass: "inline-flex h-9",
     attr: attribute,
     options,
     selected,
@@ -5039,38 +5152,45 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
     [node.os, node.arch ? `(${node.arch})` : ""].filter(Boolean).join(" "),
   ].filter(Boolean);
 
-  const staticLoadTitleHtml = `<h2 class="sg-detail-title h-8"><svg aria-hidden="true" class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>${t("loadTab")}</span></h2>`;
+  const staticLoadTitleHtml = `<h2 class="sg-detail-title h-9"><svg aria-hidden="true" class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>${t("loadTab")}</span></h2>`;
   const buildChartHeaderLeft = () => detailHistory.hasPing
     ? renderDetailSegments("data-dtab", [["load", t("loadTab"), DETAIL_LOAD_ICON_SVG], ["ping", t("pingTab"), DETAIL_PING_ICON_SVG]], state.detailTab, isZh ? "图表类型" : "Chart type", { titleTabs: true })
     : staticLoadTitleHtml;
 
   const markup = `
-    <div class="flex items-start justify-between gap-3">
-      <div class="min-w-0 flex-1">
-        <div class="flex flex-wrap items-center gap-2">
-          ${renderFlagBadge(node.region, "lg")}
-          <h1 id="detail-title" class="min-w-0 truncate text-[17px] font-semibold tracking-[-0.02em]">${escapeHtml(node.name)}</h1>
-          ${renderNodeBadge(`
-            <span aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px] bg-current"></span>
-            <span>${node.online === null ? "—" : node.online ? t("online") : t("offline")}</span>
-          `, {
-            classes: "sg-detail-presence",
-            tone: node.online === null ? "text-muted-foreground" : node.online ? "text-(--sg-success)" : "text-(--sg-danger)",
-          })}
-          ${detailPinActionHtml}
+    <div class="sg-detail-sheet-head">
+      <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle"></span></div>
+      <div class="sg-sheet-drag-head flex items-start justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <span class="inline-flex min-w-0 max-w-full items-center gap-2">
+              ${renderFlagBadge(node.region, "lg")}
+              <h1 id="detail-title" class="min-w-0 truncate text-[17px] font-semibold tracking-[-0.02em]">${escapeHtml(node.name)}</h1>
+            </span>
+            <span class="inline-flex shrink-0 items-center gap-2">
+              ${renderNodeBadge(`
+                <span aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px] bg-current"></span>
+                <span>${node.online === null ? "—" : node.online ? t("online") : t("offline")}</span>
+              `, {
+                classes: "sg-detail-presence",
+                tone: node.online === null ? "text-muted-foreground" : node.online ? "text-(--sg-success)" : "text-(--sg-danger)",
+              })}
+              ${detailPinActionHtml}
+            </span>
+          </div>
+          <div id="detail-subtitle" class="mt-1 truncate text-xs" style="color: var(--muted-foreground);">${escapeHtml(subtitleParts.join(" · "))}</div>
+          ${node.public_remark ? `<div class="mt-0.5 truncate text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.public_remark)}</div>` : ""}
         </div>
-        <div id="detail-subtitle" class="mt-1 truncate text-xs" style="color: var(--muted-foreground);">${escapeHtml(subtitleParts.join(" · "))}</div>
-        ${node.public_remark ? `<div class="mt-0.5 truncate text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.public_remark)}</div>` : ""}
-      </div>
-      <div class="flex shrink-0 items-center gap-1">
-        <button id="btn-copy-detail" type="button" data-slot="button" data-variant="ghost" class="inline-flex h-7 min-w-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
-          <svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l2-2"/></svg>
-          <span>${bilingual("复制链接", "Copy link")}</span>
-        </button>
-        <span id="detail-copy-status" role="status" class="sr-only"></span>
-        <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" aria-label="${bilingual("关闭", "Close")}" autofocus class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">
-          <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>
+        <div class="flex shrink-0 items-center gap-1">
+          <button id="btn-copy-detail" type="button" data-slot="button" data-variant="ghost" class="inline-flex h-7 min-w-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${bilingual("复制链接", "Copy link")}" title="${bilingual("复制链接", "Copy link")}">
+            <svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l2-2"/></svg>
+            <span>${bilingual("复制链接", "Copy link")}</span>
+          </button>
+          <span id="detail-copy-status" role="status" class="sr-only"></span>
+          <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" aria-label="${bilingual("关闭", "Close")}" autofocus class="sg-touch-close rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">
+            <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -5080,7 +5200,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
         <div class="mt-1 text-sm font-semibold mono-num" style="color: ${node.online ? "var(--foreground)" : "var(--muted-foreground)"};">${node.online === null ? "—" : node.online ? formatUptime(node.uptimeSec) : t("offline")}</div>
       </div>
       <div class="border rounded-md p-2.5">
-        <div class="flex items-center justify-between gap-1 text-[11px]" style="color: var(--muted-foreground);">
+        <div class="flex items-center gap-1.5 text-[11px]" style="color: var(--muted-foreground);">
           <span>${hasQuota ? (isZh ? "月流量配额" : "Monthly Quota") : (isZh ? "累计流量" : "Total Traffic")}</span>
           ${hasQuota ? `<span class="mono-num text-[10px]" style="color: ${quotaPctColor};">${Math.round(quotaPct)}%</span>` : `<span class="text-[10px]" style="color: var(--sg-subtle-fg);">${isZh ? "不限" : "Unlimited"}</span>`}
         </div>
@@ -5100,7 +5220,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
       <canvas id="detail-slats-canvas" class="absolute top-0 left-0 block cursor-crosshair" aria-hidden="true"></canvas>
       <div class="relative z-10 px-4 pt-3.5 pb-0.5">
         <div class="sg-detail-chart-toolbar mb-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div id="detail-chart-header-left">${buildChartHeaderLeft()}</div>
+          <div id="detail-chart-header-left" class="flex items-center">${buildChartHeaderLeft()}</div>
           ${renderDetailSegments("data-dhours", [[1, "1h"], [6, "6h"], [24, "24h"]], state.detailHours, isZh ? "时间范围" : "Time range")}
         </div>
         <div id="detail-legend-slot" class="sg-detail-legend-slot">${legendHtml}</div>
@@ -5197,14 +5317,17 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
   if (!modal.open) {
     modal.setAttribute("data-open", "false");
     modal.showModal();
-    void dialog.offsetWidth;
+    syncMobileOverlayState();
     requestAnimationFrame(() => {
-      if (state.selectedNodeId && modal.open) {
-        modal.setAttribute("data-open", "true");
-      }
+      requestAnimationFrame(() => {
+        if (state.selectedNodeId && modal.open) {
+          modal.setAttribute("data-open", "true");
+        }
+      });
     });
   } else {
     modal.setAttribute("data-open", "true");
+    syncMobileOverlayState();
     if (prevScrollTop) dialog.scrollTop = prevScrollTop;
   }
 
@@ -5504,7 +5627,8 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
     const maxCardH = Math.ceil(Math.max(fromCardH, toCardH));
     const maxDialogH = Math.floor(window.innerHeight * 0.88);
     const toDialogH = Math.min(maxDialogH, Math.max(0, fromDialogScrollH + deltaCardH));
-    const syncDialogHeight = Math.abs(toDialogH - fromDialogH) >= 0.75;
+    // Mobile App mode uses a fixed 94dvh Bottom Sheet; mutating inline height would shrink it to 88vh and snap back up.
+    const syncDialogHeight = !state.mobileAppMode && Math.abs(toDialogH - fromDialogH) >= 0.75;
     const syncLegendHeight = Math.abs(toLegendH - fromLegendH) >= 0.5;
     const expandSvg = animateChevron ? document.querySelector("#btn-detail-ping-expand svg") : null;
     const legendInner = fadeLegend ? legendSlotEl.firstElementChild : null;
@@ -6027,6 +6151,10 @@ document.querySelectorAll("#theme-tabs [data-appearance]").forEach((tab) => {
   });
 });
 
+document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
+  applyAppearanceChange(state.theme === "dark" ? "light" : "dark");
+});
+
 if (mediaDark && mediaDark.addEventListener) {
   mediaDark.addEventListener("change", () => {
     if (state.appearance === "system") applyAppearanceChange("system", { persist: false });
@@ -6101,6 +6229,8 @@ managedDrawerEl.addEventListener("close", () => {
   state.drawerOpen = false;
   managedDrawerEl.setAttribute("data-open", "false");
   document.getElementById("btn-managed").setAttribute("aria-expanded", "false");
+  document.getElementById("dock-btn-managed")?.setAttribute("data-active", "false");
+  syncMobileOverlayState();
 });
 let drawerPressedOutside = false;
 managedDrawerEl.addEventListener("pointerdown", (e) => {
@@ -6166,24 +6296,31 @@ function openAuthModal() {
   if (!authModalEl.open) {
     authModalEl.setAttribute("data-open", "false");
     authModalEl.showModal();
+    syncMobileOverlayState();
     void authDialogEl.offsetWidth;
     requestAnimationFrame(() => {
       if (authModalEl.open) authModalEl.setAttribute("data-open", "true");
     });
   } else {
     authModalEl.setAttribute("data-open", "true");
+    syncMobileOverlayState();
   }
 }
 
 function closeAuthModal() {
-  if (!authModalEl.open) return;
+  if (!authModalEl.open) {
+    syncMobileOverlayState();
+    return;
+  }
   authModalEl.setAttribute("data-open", "false");
+  syncMobileOverlayState();
   clearTimeout(authCloseTimer);
   authCloseTimer = setTimeout(() => {
     if (authModalEl.getAttribute("data-open") === "false" && authModalEl.open) {
       authModalEl.close();
+      syncMobileOverlayState();
     }
-  }, 170);
+  }, state.mobileAppMode ? 250 : 170);
 }
 
 document.getElementById("btn-auth").addEventListener("click", openAuthModal);
@@ -6229,7 +6366,8 @@ authModalEl.addEventListener("close", () => {
   authOtp.disabled = true;
   authOtpField.hidden = true;
   authError.textContent = "";
-  if (state.loggedIn) document.getElementById("btn-admin").focus();
+  syncMobileOverlayState();
+  if (state.loggedIn && !state.mobileAppMode) document.getElementById("btn-admin").focus();
 });
 let authPressedOutside = false;
 authModalEl.addEventListener("pointerdown", (e) => {
@@ -6264,17 +6402,20 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("click", (e) => {
   const probeRoot = document.getElementById("probe-status-root");
-  if (state.probeMenuOpen && probeRoot && !probeRoot.contains(e.target)) {
+  const probeMenu = document.getElementById("probe-status-menu");
+  if (state.probeMenuOpen && probeRoot && !probeRoot.contains(e.target) && (!probeMenu || !probeMenu.contains(e.target))) {
     state.probeMenuOpen = false;
     renderProbeStatus();
   }
   const sortRoot = document.getElementById("sort-select-root");
-  if (state.sortMenuOpen && sortRoot && !sortRoot.contains(e.target)) {
+  const sortMenu = document.getElementById("sort-select-menu");
+  if (state.sortMenuOpen && sortRoot && !sortRoot.contains(e.target) && (!sortMenu || !sortMenu.contains(e.target))) {
     state.sortMenuOpen = false;
     renderSortSelect();
   }
   const viewRoot = document.getElementById("view-tabs-root");
-  if (state.viewOptionsOpen && viewRoot && !viewRoot.contains(e.target)) {
+  const viewMenu = document.getElementById("view-options-menu");
+  if (state.viewOptionsOpen && viewRoot && !viewRoot.contains(e.target) && (!viewMenu || !viewMenu.contains(e.target))) {
     state.viewOptionsOpen = false;
     renderViewOptionsMenu();
   }
@@ -6285,6 +6426,376 @@ document.addEventListener("click", (e) => {
     drawWorldMapCanvas();
   }
 });
+
+// ---- Progressive Single-Row Navbar Fitter (ResizeObserver, zero wrapping on desktop & mobile) ----
+let navbarFitRaf = 0;
+let navbarMeasureClearRaf = 0;
+
+function measureAndFitNavbar() {
+  const header = document.querySelector(".km-navbar");
+  const controls = header?.querySelector(".km-navbar-controls");
+  if (!header || !controls || header.clientWidth <= 0) return;
+
+  const probeRoot = document.getElementById("probe-status-root");
+  const levels = state.mobileAppMode ? [2, 3] : [0, 1, 2, 3];
+  const prevLevel = header.getAttribute("data-nav-compact") || "0";
+  const headerRect = header.getBoundingClientRect();
+  const headerStyle = getComputedStyle(header);
+  const padRight = parseFloat(headerStyle.paddingRight) || 0;
+  const innerRight = headerRect.right - padRight;
+
+  header.setAttribute("data-nav-measuring", "true");
+  let chosen = levels[levels.length - 1];
+  for (const level of levels) {
+    header.setAttribute("data-nav-compact", String(level));
+    const cr = controls.getBoundingClientRect();
+    const headerFits =
+      header.scrollWidth <= header.clientWidth + 1 &&
+      controls.scrollWidth <= controls.clientWidth + 1 &&
+      cr.right <= innerRight + 0.5;
+    let probeClear = true;
+    if (probeRoot && !probeRoot.classList.contains("hidden") && probeRoot.offsetWidth > 0) {
+      const pr = probeRoot.getBoundingClientRect();
+      probeClear = pr.right + 6 <= cr.left;
+    }
+    if (headerFits && probeClear) {
+      chosen = level;
+      break;
+    }
+  }
+  header.setAttribute("data-nav-compact", String(chosen));
+  cancelAnimationFrame(navbarMeasureClearRaf);
+  navbarMeasureClearRaf = requestAnimationFrame(() => {
+    header.removeAttribute("data-nav-measuring");
+  });
+  if (String(chosen) !== prevLevel && state.probeMenuOpen && !state.mobileAppMode) {
+    clampMenuInViewport(probeRoot, document.getElementById("probe-status-menu"), "bottom-start");
+  }
+}
+
+function scheduleNavbarFit() {
+  if (navbarFitRaf) return;
+  navbarFitRaf = requestAnimationFrame(() => {
+    navbarFitRaf = 0;
+    measureAndFitNavbar();
+  });
+}
+
+function initNavbarAdaptiveFit() {
+  const header = document.querySelector(".km-navbar");
+  if (!header || typeof ResizeObserver !== "function") {
+    scheduleNavbarFit();
+    return;
+  }
+  const ro = new ResizeObserver(() => scheduleNavbarFit());
+  ro.observe(header);
+  const controls = header.querySelector(".km-navbar-controls");
+  if (controls) ro.observe(controls);
+  const probeRoot = document.getElementById("probe-status-root");
+  if (probeRoot) ro.observe(probeRoot);
+  scheduleNavbarFit();
+}
+
+// ---- Strict Mobile Touch App Shell (Bottom Dock, View Tabs, Portaled Bottom Sheets & Swipe Dismiss) ----
+const MOBILE_APP_MQ = "(pointer: coarse) and (max-width: 767px)";
+const mobileAppMedia = window.matchMedia ? window.matchMedia(MOBILE_APP_MQ) : null;
+const MOBILE_PORTAL_MENUS = [
+  { menuId: "probe-status-menu", homeId: "probe-status-root" },
+  { menuId: "view-options-menu", homeId: "view-tabs-root" },
+  { menuId: "sort-select-menu", homeId: "sort-select-root" },
+];
+let dockHiddenByScroll = false;
+
+function hasAnyOpenOverlay() {
+  return Boolean(
+    state.probeMenuOpen ||
+    state.viewOptionsOpen ||
+    state.sortMenuOpen ||
+    state.drawerOpen ||
+    state.selectedNodeId ||
+    authModalEl?.open
+  );
+}
+
+function closeAllInlineSheets() {
+  let changed = false;
+  if (state.probeMenuOpen) { state.probeMenuOpen = false; renderProbeStatus(); changed = true; }
+  if (state.viewOptionsOpen) { state.viewOptionsOpen = false; renderViewOptionsMenu(); changed = true; }
+  if (state.sortMenuOpen) { state.sortMenuOpen = false; renderSortSelect(); changed = true; }
+  return changed;
+}
+
+function syncMobileDockVisibility() {
+  const dock = document.getElementById("mobile-dock");
+  if (!dock) return;
+  const shouldHide = dockHiddenByScroll || hasAnyOpenOverlay();
+  dock.setAttribute("data-dock-hidden", String(shouldHide));
+}
+
+function syncMobileOverlayState() {
+  const backdrop = document.getElementById("mobile-sheet-backdrop");
+  const inlineSheetOpen = Boolean(state.mobileAppMode && (state.probeMenuOpen || state.viewOptionsOpen || state.sortMenuOpen));
+  if (backdrop) {
+    backdrop.setAttribute("data-open", String(inlineSheetOpen));
+  }
+  syncMobileDockVisibility();
+}
+
+function portalMobileMenus(toMobileHost) {
+  const host = document.getElementById("mobile-sheet-host");
+  if (!host) return;
+  for (const { menuId, homeId } of MOBILE_PORTAL_MENUS) {
+    const menu = document.getElementById(menuId);
+    const home = document.getElementById(homeId);
+    if (!menu || !home) continue;
+    menu.style.left = "";
+    menu.style.top = "";
+    menu.style.right = "";
+    menu.style.transform = "";
+    menu.style.transition = "";
+    if (toMobileHost) {
+      if (menu.parentElement !== host) host.appendChild(menu);
+    } else if (menu.parentElement !== home) {
+      home.appendChild(menu);
+    }
+  }
+}
+
+function setMobileTab(nextTab) {
+  const resolved = nextTab === "overview" && state.hasHero ? "overview" : "nodes";
+  const changed = state.mobileTab !== resolved;
+  state.mobileTab = resolved;
+  const stage = document.getElementById("sg-stage");
+  stage?.setAttribute("data-mobile-tab", resolved);
+
+  const dockNodes = document.getElementById("dock-tab-nodes");
+  const dockOverview = document.getElementById("dock-tab-overview");
+  if (dockNodes) {
+    if (resolved === "nodes") dockNodes.setAttribute("aria-current", "page");
+    else dockNodes.removeAttribute("aria-current");
+  }
+  if (dockOverview) {
+    if (resolved === "overview") dockOverview.setAttribute("aria-current", "page");
+    else dockOverview.removeAttribute("aria-current");
+  }
+  dockHiddenByScroll = false;
+  syncMobileDockVisibility();
+
+  if (changed) {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  if (resolved === "overview") {
+    requestAnimationFrame(() => {
+      drawWorldMapCanvas();
+      drawNetSlatsChartCanvas();
+    });
+  }
+}
+
+function syncMobileAppMode() {
+  const isMobile = Boolean(mobileAppMedia && mobileAppMedia.matches);
+  const changed = state.mobileAppMode !== isMobile;
+  state.mobileAppMode = isMobile;
+  const stage = document.getElementById("sg-stage");
+  stage?.setAttribute("data-mobile-app", String(isMobile));
+  stage?.setAttribute("data-mobile-tab", state.mobileTab);
+
+  portalMobileMenus(isMobile);
+  const wordmarkWrap = document.getElementById("hero-wordmark-wrap");
+  if (wordmarkWrap) {
+    wordmarkWrap.dataset.overlap = String(isMobile ? true : state.hasHero);
+  }
+  if (changed && !isMobile) {
+    dockHiddenByScroll = false;
+    requestAnimationFrame(() => {
+      drawWorldMapCanvas();
+      drawNetSlatsChartCanvas();
+    });
+  }
+  if (state.probeMenuOpen) clampMenuInViewport(document.getElementById("probe-status-root"), document.getElementById("probe-status-menu"), "bottom-start");
+  if (state.viewOptionsOpen) clampMenuInViewport(document.getElementById("view-tabs-root"), document.getElementById("view-options-menu"));
+  if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
+  syncMobileOverlayState();
+  scheduleNavbarFit();
+}
+
+function attachSheetSwipeDismiss(panelEl, { getScrollEl, onClose }) {
+  if (!panelEl) return;
+  let activePointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let lastY = 0;
+  let lastTime = 0;
+  let velocityY = 0;
+  let dragging = false;
+  let currentDy = 0;
+
+  const isInteractiveTarget = (target) =>
+    Boolean(target?.closest?.("button, a, input, select, textarea, [role='switch'], [role='slider']"));
+
+  const resetTransform = () => {
+    panelEl.style.transition = "";
+    panelEl.style.transform = "";
+  };
+
+  panelEl.addEventListener("pointerdown", (e) => {
+    if (!state.mobileAppMode) return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const onHandle = Boolean(e.target?.closest?.(".sg-sheet-handle-bar"));
+    const onDragHead = Boolean(e.target?.closest?.(".sg-sheet-drag-head")) && !isInteractiveTarget(e.target);
+    const scrollEl = getScrollEl ? getScrollEl() : panelEl;
+    const atTop = !scrollEl || scrollEl.scrollTop <= 1;
+    if (!onHandle && !onDragHead && (!atTop || isInteractiveTarget(e.target))) return;
+
+    activePointerId = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
+    lastY = e.clientY;
+    lastTime = performance.now();
+    velocityY = 0;
+    dragging = onHandle;
+    currentDy = 0;
+    if (onHandle) {
+      panelEl.style.transition = "none";
+    }
+  });
+
+  panelEl.addEventListener("pointermove", (e) => {
+    if (activePointerId !== e.pointerId || !state.mobileAppMode) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (!dragging) {
+      if (dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+        const scrollEl = getScrollEl ? getScrollEl() : panelEl;
+        if (scrollEl && scrollEl.scrollTop > 1) {
+          activePointerId = null;
+          return;
+        }
+        dragging = true;
+        panelEl.style.transition = "none";
+      } else if (Math.abs(dx) > 12 || dy < -10) {
+        activePointerId = null;
+        return;
+      } else {
+        return;
+      }
+    }
+    const now = performance.now();
+    const dt = Math.max(1, now - lastTime);
+    velocityY = (e.clientY - lastY) / dt;
+    lastY = e.clientY;
+    lastTime = now;
+    currentDy = Math.max(0, dy);
+    panelEl.style.transform = `translate3d(0, ${currentDy}px, 0)`;
+  });
+
+  const finishDrag = (e) => {
+    if (activePointerId !== e.pointerId) return;
+    activePointerId = null;
+    if (!dragging) return;
+    dragging = false;
+    const shouldDismiss = currentDy > 88 || (currentDy > 28 && velocityY > 0.55);
+    resetTransform();
+    if (shouldDismiss) onClose();
+  };
+
+  panelEl.addEventListener("pointerup", finishDrag);
+  panelEl.addEventListener("pointercancel", finishDrag);
+}
+
+function initMobileAppShell() {
+  syncMobileAppMode();
+  if (mobileAppMedia?.addEventListener) {
+    mobileAppMedia.addEventListener("change", syncMobileAppMode);
+  }
+
+  document.getElementById("mobile-sheet-backdrop")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAllInlineSheets();
+  });
+
+  document.getElementById("dock-tab-nodes")?.addEventListener("click", () => {
+    closeAllInlineSheets();
+    setMobileTab("nodes");
+  });
+  document.getElementById("dock-tab-overview")?.addEventListener("click", () => {
+    closeAllInlineSheets();
+    setMobileTab("overview");
+  });
+  document.getElementById("dock-btn-managed")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAllInlineSheets();
+    setDrawerOpen(!state.drawerOpen);
+  });
+  document.getElementById("dock-btn-auth")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAllInlineSheets();
+    openAuthModal();
+  });
+
+  // Smart scroll hide/show for Mobile Floating App Dock (harmonizes with iOS Safari collapsing address pill)
+  let lastScrollY = window.scrollY || 0;
+  let scrollAccum = 0;
+  let scrollRaf = 0;
+  window.addEventListener("scroll", () => {
+    if (!state.mobileAppMode || scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      const y = Math.max(0, window.scrollY || 0);
+      const delta = y - lastScrollY;
+      lastScrollY = y;
+      const nearTop = y <= 32;
+      const nearBottom = y + window.innerHeight >= document.documentElement.scrollHeight - 64;
+      if (nearTop || nearBottom) {
+        scrollAccum = 0;
+        if (dockHiddenByScroll) {
+          dockHiddenByScroll = false;
+          syncMobileDockVisibility();
+        }
+        return;
+      }
+      if ((delta > 0 && scrollAccum < 0) || (delta < 0 && scrollAccum > 0)) {
+        scrollAccum = 0;
+      }
+      scrollAccum += delta;
+      if (scrollAccum > 16 && y > 56 && !dockHiddenByScroll) {
+        dockHiddenByScroll = true;
+        scrollAccum = 0;
+        syncMobileDockVisibility();
+      } else if (scrollAccum < -12 && dockHiddenByScroll) {
+        dockHiddenByScroll = false;
+        scrollAccum = 0;
+        syncMobileDockVisibility();
+      }
+    });
+  }, { passive: true });
+
+  // Swipe-down dismiss for all 6 mobile Bottom Sheets
+  attachSheetSwipeDismiss(document.getElementById("probe-status-menu"), {
+    onClose: () => { state.probeMenuOpen = false; renderProbeStatus(); },
+  });
+  attachSheetSwipeDismiss(document.getElementById("view-options-menu"), {
+    onClose: () => { state.viewOptionsOpen = false; renderViewOptionsMenu(); },
+  });
+  attachSheetSwipeDismiss(document.getElementById("sort-select-menu"), {
+    onClose: () => { state.sortMenuOpen = false; renderSortSelect(); },
+  });
+  attachSheetSwipeDismiss(managedDrawerPanelEl, {
+    getScrollEl: () => managedDrawerPanelEl?.querySelector(".sg-scroll-thin"),
+    onClose: () => setDrawerOpen(false),
+  });
+  attachSheetSwipeDismiss(detailCardEl, {
+    getScrollEl: () => detailCardEl,
+    onClose: () => dismissDetailModal(),
+  });
+  attachSheetSwipeDismiss(authDialogEl, {
+    getScrollEl: () => authDialogEl,
+    onClose: () => closeAuthModal(),
+  });
+}
+
+initMobileAppShell();
+initNavbarAdaptiveFit();
 
 // rAF-throttled resize to avoid redundant canvas re-rasterization
 let resizeRaf = 0;

@@ -37,12 +37,18 @@ function measureCadence(points, hours, configured = 0) {
   }
   intervals.sort((a, b) => a - b);
   const typical = intervals.length >= 2 ? intervals[Math.floor((intervals.length - 1) / 2)] : 0;
+  const lowerQuartile = intervals.length >= 4 ? intervals[Math.floor((intervals.length - 1) / 4)] : typical;
   // The legacy endpoints use one-minute rollups in the 1h window, even for
-  // faster Ping tasks. Recognize the rollup grid rather than the probe rate.
+  // faster Ping tasks. Recognize regular server-side rollup grids (including
+  // multi-minute rollups in 6h/24h windows) rather than clamping to probe rate.
   const rollup = hours === 1 && points.length && points.every(({ time }) => time % MINUTE_MS === 0)
     ? MINUTE_MS : 0;
   const expected = Math.max(configured, rollup);
-  return expected ? Math.min(typical || expected, expected) : typical;
+  if (!expected) return typical;
+  if (typical > expected && lowerQuartile >= expected && typical <= lowerQuartile * 1.15) {
+    return typical;
+  }
+  return Math.min(typical || expected, expected);
 }
 
 function bucketLayout(start, end, cols, points, cadence) {
@@ -56,16 +62,17 @@ function bucketLayout(start, end, cols, points, cadence) {
   }
 
   // Komari rollup timestamps mark the start of the observation bucket.
-  // Keep one value per bucket. Slats are pixels sampling the interval, not observations.
+  // Keep one value per bucket and absorb minor probe jitter (<=15%) without bridging missed intervals.
+  const bucketSpan = Math.round(cadence * 1.15);
   const starts = [];
   const ends = [];
   const byTime = new Map();
   for (const { time } of points) {
-    if (byTime.has(time) || time >= end || time + cadence <= start) continue;
+    if (byTime.has(time) || time >= end || time + bucketSpan <= start) continue;
     if (ends.length && ends[ends.length - 1] > time) ends[ends.length - 1] = time;
     byTime.set(time, starts.length);
     starts.push(Math.max(start, time));
-    ends.push(Math.min(end, time + cadence));
+    ends.push(Math.min(end, time + bucketSpan));
   }
   const columns = new Int32Array(cols).fill(-1);
   for (let i = 0, bucket = 0; i < cols && bucket < starts.length; i++) {
