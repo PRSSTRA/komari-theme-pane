@@ -1,7 +1,21 @@
 import { computePosition, flip, offset, shift } from '@floating-ui/dom';
 
-export async function positionMenu(anchor, menu, placement = 'bottom-end') {
+export async function positionMenu(anchor, menu, placement = 'bottom-end', { fixed = false } = {}) {
   if (!anchor || !menu) return;
+  if (fixed) {
+    const { x, y, placement: resolved } = await computePosition(anchor, menu, {
+      placement,
+      strategy: 'fixed',
+      middleware: [offset(8), flip({ padding: 12 }), shift({ padding: 12 })],
+    });
+    menu.style.left = `${Math.round(x)}px`;
+    menu.style.top = `${Math.round(y)}px`;
+    menu.style.right = 'auto';
+    menu.style.bottom = 'auto';
+    menu.dataset.side = resolved.startsWith('top') ? 'top' : 'bottom';
+    menu.dataset.align = resolved.endsWith('start') ? 'start' : resolved.endsWith('end') ? 'end' : 'center';
+    return;
+  }
   const { x } = await computePosition(anchor, menu, {
     placement, middleware: [shift({ padding: 12 })],
   });

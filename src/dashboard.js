@@ -2299,13 +2299,9 @@ function renderSummary({ draw = true } = {}) {
 
 function clampMenuInViewport(rootEl, menuEl, placement = 'bottom-end') {
   if (!menuEl) return;
-  if (state.mobileAppMode) {
-    menuEl.style.left = '';
-    menuEl.style.top = '';
-    menuEl.style.right = '';
-    return;
+  if (menuEl.dataset.open === 'true') {
+    void positionMenu(rootEl, menuEl, placement, { fixed: state.mobileAppMode });
   }
-  if (menuEl.dataset.open === 'true') void positionMenu(rootEl, menuEl, placement);
 }
 
 let probeRefreshSpinTimer = 0;
@@ -2439,14 +2435,12 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
 
   const dotEl = document.getElementById("probe-status-dot");
   const summaryEl = document.getElementById("probe-status-summary");
-  const sepEl = document.getElementById("probe-status-sep");
   const rateEl = document.getElementById("probe-status-rate");
   if (dotEl) {
     dotEl.style.background = dotColor;
     dotEl.dataset.pulse = String(pulse);
   }
   if (summaryEl && summaryEl.innerHTML !== summaryHtml) summaryEl.innerHTML = summaryHtml;
-  if (sepEl) sepEl.hidden = !showRate;
   if (rateEl) {
     rateEl.hidden = !showRate;
     if (rateEl.textContent !== rateText) rateEl.textContent = rateText;
@@ -2462,8 +2456,7 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
   if (menu.dataset.langSig !== state.lang) {
     menu.dataset.langSig = state.lang;
     menu.innerHTML = `
-      <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle"></span></div>
-      <div class="sg-sheet-drag-head flex items-center justify-between gap-2 pb-2.5">
+      <div class="flex items-center justify-between gap-2 pb-2.5">
         <div class="flex min-w-0 items-center gap-2">
           <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
             <span id="probe-menu-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
@@ -2625,8 +2618,6 @@ function renderSortSelect() {
   if (lastSortMenuSig !== sig) {
     lastSortMenuSig = sig;
     menu.innerHTML = `
-      <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle"></span></div>
-      <div class="sg-mobile-only-sheet-title sg-sheet-drag-head pb-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">${state.lang === "zh-CN" ? "排序方式" : "Sort by"}</div>
       ${SORT_OPTIONS.map((opt) => `
       <button type="button" role="option" data-slot="select-item" data-sort-val="${opt.value}" class="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) rounded-sm hover:bg-accent focus-visible:bg-accent flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left" style="color: var(--foreground);">
         <span class="inline-flex items-center gap-2">
@@ -2712,8 +2703,7 @@ function renderViewOptionsMenu() {
       : (en ? "Table Columns" : "列表显示项");
 
     menu.innerHTML = `
-      <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle"></span></div>
-      <div class="sg-sheet-drag-head mb-2.5 flex items-center">
+      <div class="mb-2.5 flex items-center">
         <span class="text-[11px] font-semibold tracking-tight" style="color: var(--foreground);">${headerTitle}</span>
       </div>
       <div class="space-y-1">
@@ -5237,7 +5227,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
           <div id="detail-subtitle" class="mt-1 truncate text-xs" style="color: var(--muted-foreground);">${escapeHtml(subtitleParts.join(" · "))}</div>
           ${node.public_remark ? `<div class="mt-0.5 truncate text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.public_remark)}</div>` : ""}
         </div>
-        <div class="flex shrink-0 items-center gap-1">
+        <div class="sg-detail-head-actions flex shrink-0 items-center gap-1">
           <button id="btn-copy-detail" type="button" data-slot="button" data-variant="ghost" class="sg-copy-btn inline-flex h-7 min-w-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${bilingual("复制链接", "Copy link")}" title="${bilingual("复制链接", "Copy link")}">
             <span class="sg-copy-icon-stack" aria-hidden="true">
               <svg class="sg-copy-icon-link h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l2-2"/></svg>
@@ -6592,12 +6582,15 @@ const MOBILE_PORTAL_MENUS = [
   { menuId: "sort-select-menu", homeId: "sort-select-root" },
 ];
 let dockHiddenByScroll = false;
+let inlinePopoverWasOpen = false;
+let inlinePopoverOpenScrollY = 0;
 
-function hasAnyOpenOverlay() {
+function hasOpenInlinePopover() {
+  return Boolean(state.probeMenuOpen || state.viewOptionsOpen || state.sortMenuOpen);
+}
+
+function hasOpenBottomSheet() {
   return Boolean(
-    state.probeMenuOpen ||
-    state.viewOptionsOpen ||
-    state.sortMenuOpen ||
     state.drawerOpen ||
     state.selectedNodeId ||
     authModalEl?.open
@@ -6615,15 +6608,19 @@ function closeAllInlineSheets() {
 function syncMobileDockVisibility() {
   const dock = document.getElementById("mobile-dock");
   if (!dock) return;
-  const shouldHide = dockHiddenByScroll || hasAnyOpenOverlay();
+  const shouldHide = dockHiddenByScroll || hasOpenBottomSheet();
   dock.setAttribute("data-dock-hidden", String(shouldHide));
 }
 
 function syncMobileOverlayState() {
   const backdrop = document.getElementById("mobile-sheet-backdrop");
-  const inlineSheetOpen = Boolean(state.mobileAppMode && (state.probeMenuOpen || state.viewOptionsOpen || state.sortMenuOpen));
+  const inlinePopoverOpen = Boolean(state.mobileAppMode && hasOpenInlinePopover());
+  if (inlinePopoverOpen && !inlinePopoverWasOpen) {
+    inlinePopoverOpenScrollY = window.scrollY || 0;
+  }
+  inlinePopoverWasOpen = inlinePopoverOpen;
   if (backdrop) {
-    backdrop.setAttribute("data-open", String(inlineSheetOpen));
+    backdrop.setAttribute("data-open", String(inlinePopoverOpen));
   }
   syncMobileDockVisibility();
 }
@@ -6638,8 +6635,11 @@ function portalMobileMenus(toMobileHost) {
     menu.style.left = "";
     menu.style.top = "";
     menu.style.right = "";
+    menu.style.bottom = "";
     menu.style.transform = "";
     menu.style.transition = "";
+    delete menu.dataset.side;
+    delete menu.dataset.align;
     if (toMobileHost) {
       if (menu.parentElement !== host) host.appendChild(menu);
     } else if (menu.parentElement !== home) {
@@ -7091,10 +7091,48 @@ function initMobileAppShell() {
     mobileAppMedia.addEventListener("change", syncMobileAppMode);
   }
 
-  document.getElementById("mobile-sheet-backdrop")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    closeAllInlineSheets();
-  });
+  const backdropEl = document.getElementById("mobile-sheet-backdrop");
+  if (backdropEl) {
+    let bdTouchId = null;
+    let bdStartX = 0;
+    let bdStartY = 0;
+    let bdSwiped = false;
+    backdropEl.addEventListener("touchstart", (e) => {
+      if (e.touches.length !== 1) return;
+      bdTouchId = e.touches[0].identifier;
+      bdStartX = e.touches[0].clientX;
+      bdStartY = e.touches[0].clientY;
+      bdSwiped = false;
+    }, { passive: true });
+    backdropEl.addEventListener("touchmove", (e) => {
+      if (bdTouchId === null || bdSwiped) return;
+      for (let i = 0; i < e.touches.length; i++) {
+        if (e.touches[i].identifier === bdTouchId) {
+          const dx = e.touches[i].clientX - bdStartX;
+          const dy = e.touches[i].clientY - bdStartY;
+          if (Math.hypot(dx, dy) > 8) {
+            bdSwiped = true;
+            closeAllInlineSheets();
+          }
+          break;
+        }
+      }
+    }, { passive: true });
+    const resetBdTouch = () => { bdTouchId = null; };
+    backdropEl.addEventListener("touchend", resetBdTouch, { passive: true });
+    backdropEl.addEventListener("touchcancel", resetBdTouch, { passive: true });
+    backdropEl.addEventListener("wheel", () => {
+      if (hasOpenInlinePopover()) closeAllInlineSheets();
+    }, { passive: true });
+    backdropEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (bdSwiped) {
+        bdSwiped = false;
+        return;
+      }
+      closeAllInlineSheets();
+    });
+  }
 
   document.getElementById("dock-tab-nodes")?.addEventListener("click", () => {
     closeAllInlineSheets();
@@ -7120,7 +7158,15 @@ function initMobileAppShell() {
   let scrollAccum = 0;
   let scrollRaf = 0;
   window.addEventListener("scroll", () => {
-    if (!state.mobileAppMode || scrollRaf) return;
+    if (!state.mobileAppMode) return;
+    if (hasOpenInlinePopover()) {
+      const active = document.activeElement;
+      const focusedInsideProbe = active instanceof Element && Boolean(document.getElementById("probe-status-menu")?.contains(active));
+      if (!focusedInsideProbe && Math.abs((window.scrollY || 0) - inlinePopoverOpenScrollY) > 6) {
+        closeAllInlineSheets();
+      }
+    }
+    if (scrollRaf) return;
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = 0;
       const y = Math.max(0, window.scrollY || 0);
@@ -7152,20 +7198,8 @@ function initMobileAppShell() {
     });
   }, { passive: true });
 
-  // Swipe-down dismiss for all 6 mobile Bottom Sheets (iOS UISheetPresentationController physics)
-  const mobileBackdropEl = document.getElementById("mobile-sheet-backdrop");
-  attachSheetSwipeDismiss(document.getElementById("probe-status-menu"), {
-    backdropEl: mobileBackdropEl,
-    onClose: () => { state.probeMenuOpen = false; renderProbeStatus(); },
-  });
-  attachSheetSwipeDismiss(document.getElementById("view-options-menu"), {
-    backdropEl: mobileBackdropEl,
-    onClose: () => { state.viewOptionsOpen = false; renderViewOptionsMenu(); },
-  });
-  attachSheetSwipeDismiss(document.getElementById("sort-select-menu"), {
-    backdropEl: mobileBackdropEl,
-    onClose: () => { state.sortMenuOpen = false; renderSortSelect(); },
-  });
+  // Swipe-down dismiss for the 3 mobile Bottom Sheets (bottom-dock & full-content sheets).
+  // Non-bottom controls (#probe-status-menu, #view-options-menu, #sort-select-menu) stay anchored in-place as iOS popovers.
   attachSheetSwipeDismiss(managedDrawerPanelEl, {
     modalEl: managedDrawerEl,
     getScrollEl: () => managedDrawerPanelEl?.querySelector(".sg-scroll-thin"),
@@ -7181,6 +7215,15 @@ function initMobileAppShell() {
     getScrollEl: () => authDialogEl,
     onClose: () => closeAuthModal(),
   });
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", () => {
+      if (!state.mobileAppMode) return;
+      if (state.probeMenuOpen) clampMenuInViewport(document.getElementById("probe-status-root"), document.getElementById("probe-status-menu"), "bottom-start");
+      if (state.viewOptionsOpen) clampMenuInViewport(document.getElementById("view-tabs-root"), document.getElementById("view-options-menu"));
+      if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
+    });
+  }
 }
 
 initMobileAppShell();

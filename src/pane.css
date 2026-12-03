@@ -1048,6 +1048,9 @@ html:not(.dark) .sg-flag {
 .sg-detail-sheet-body {
   display: contents;
 }
+.sg-detail-head-actions {
+  margin-top: -1px;
+}
 .sg-copy-btn {
   position: relative;
 }
@@ -1329,7 +1332,19 @@ html:not(.dark) .sg-flag {
   #sg-stage[data-mobile-app="true"] #input-pinned-search {
     font-size: 16px;
   }
-  /* Keep input font-size at 16px to prevent iOS Safari focus-zoom, while matching placeholder text to 12px UI controls. */
+  /* Keep input font-size at 16px to prevent iOS Safari focus-zoom, while matching placeholder text to 12px UI controls.
+     Compensate the (16px - 12px) / 2 = 2px baseline sag when empty so placeholder text aligns optically with leading icons. */
+  #sg-stage[data-mobile-app="true"] :is(
+    #search-input,
+    #probe-custom-seconds,
+    #auth-user,
+    #auth-pass,
+    #auth-otp,
+    #input-hero-title,
+    #input-pinned-search
+  ):placeholder-shown {
+    transform: translateY(-2px);
+  }
   #sg-stage[data-mobile-app="true"] :is(
     #search-input,
     #probe-custom-seconds,
@@ -1423,83 +1438,95 @@ html:not(.dark) .sg-flag {
     display: block;
   }
 
-  /* Mobile Backdrop Scrim for Non-Dialog Bottom Sheets */
+  /* Transparent Outside-Tap & Swipe Catcher for Anchored Mobile Popovers (no full-screen dim scrim, matching iOS menus) */
   #sg-stage[data-mobile-app="true"] .sg-mobile-sheet-backdrop {
     position: fixed;
     inset: 0;
     z-index: 45;
     display: block;
-    background: oklch(0 0 0 / 48%);
-    opacity: 0;
+    background: transparent;
     visibility: hidden;
     pointer-events: none;
-    overscroll-behavior: contain;
-    transition:
-      opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      visibility 0ms linear 220ms;
+    touch-action: pan-y;
   }
   #sg-stage[data-mobile-app="true"] .sg-mobile-sheet-backdrop[data-open="true"] {
-    opacity: 1;
     visibility: visible;
     pointer-events: auto;
-    transition:
-      opacity 240ms cubic-bezier(0.16, 1, 0.3, 1),
-      visibility 0ms linear 0ms;
   }
 
-  /* Portaled Inline Popovers -> Native-Feel Bottom Sheets */
+  /* Non-Bottom Controls -> In-Place iOS-Style Anchored Popovers (portaled to fixed z-50 above navbar/dock) */
   #sg-stage[data-mobile-app="true"] #probe-status-menu,
   #sg-stage[data-mobile-app="true"] #view-options-menu,
   #sg-stage[data-mobile-app="true"] #sort-select-menu {
     position: fixed;
-    inset-inline: 0;
-    top: auto;
-    bottom: 0;
-    left: 0;
-    right: 0;
     z-index: 50;
-    width: 100%;
-    max-width: none;
-    max-height: 82dvh;
+    max-width: calc(100vw - 24px);
+    max-height: min(70dvh, calc(100dvh - 24px));
     overflow-y: auto;
-    overscroll-behavior-y: none;
+    overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
-    border-radius: var(--radius) var(--radius) 0 0;
-    padding: 0 1rem max(1.125rem, env(safe-area-inset-bottom, 0px));
-    transform-origin: bottom center;
-    transform: translate3d(0, 100%, 0);
+    border-radius: var(--radius);
+    transform-origin: top right;
+    transform: translate3d(0, -6px, 0) scale(0.92);
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
     transition:
-      transform 260ms cubic-bezier(0.32, 0.72, 0, 1),
-      opacity 200ms ease,
-      visibility 0ms linear 260ms;
+      transform 160ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 140ms ease,
+      visibility 0ms linear 160ms;
+  }
+  #sg-stage[data-mobile-app="true"] :is(#probe-status-menu, #view-options-menu, #sort-select-menu)[data-side="top"] {
+    transform: translate3d(0, 6px, 0) scale(0.92);
+  }
+  #sg-stage[data-mobile-app="true"] :is(#probe-status-menu, #view-options-menu, #sort-select-menu)[data-side="bottom"][data-align="start"] {
+    transform-origin: top left;
+  }
+  #sg-stage[data-mobile-app="true"] :is(#probe-status-menu, #view-options-menu, #sort-select-menu)[data-side="bottom"][data-align="end"] {
+    transform-origin: top right;
+  }
+  #sg-stage[data-mobile-app="true"] :is(#probe-status-menu, #view-options-menu, #sort-select-menu)[data-side="top"][data-align="start"] {
+    transform-origin: bottom left;
+  }
+  #sg-stage[data-mobile-app="true"] :is(#probe-status-menu, #view-options-menu, #sort-select-menu)[data-side="top"][data-align="end"] {
+    transform-origin: bottom right;
   }
   #sg-stage[data-mobile-app="true"] #probe-status-menu[data-open="true"],
   #sg-stage[data-mobile-app="true"] #view-options-menu[data-open="true"],
   #sg-stage[data-mobile-app="true"] #sort-select-menu[data-open="true"] {
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale(1);
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
     transition:
-      transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 200ms ease,
+      transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 160ms ease,
       visibility 0ms linear 0ms;
   }
+  #sg-stage[data-mobile-app="true"] #probe-status-menu {
+    width: min(19rem, calc(100vw - 24px));
+    padding: 0.75rem;
+  }
+  #sg-stage[data-mobile-app="true"] #view-options-menu {
+    width: min(16.5rem, calc(100vw - 24px));
+    padding: 0.75rem;
+  }
+  #sg-stage[data-mobile-app="true"] #sort-select-menu {
+    min-width: 11rem;
+    padding: 0.375rem;
+  }
   #sg-stage[data-mobile-app="true"] #sort-select-menu [data-slot="select-item"] {
-    min-height: 44px;
-    padding-inline: 0.75rem;
-    font-size: 0.875rem;
+    min-height: 40px;
+    padding-inline: 0.625rem;
+    font-size: 0.8125rem;
   }
   #sg-stage[data-mobile-app="true"] #view-options-menu .sg-vo-row {
-    min-height: 44px;
+    min-height: 40px;
   }
   #sg-stage[data-mobile-app="true"] #probe-status-menu [data-slot="tabs-list"],
   #sg-stage[data-mobile-app="true"] #probe-status-menu [data-slot="input-group"],
   #sg-stage[data-mobile-app="true"] #probe-status-menu #probe-custom-apply {
-    height: 42px;
+    height: 38px;
   }
 
   /* Native <dialog> Theme Settings Drawer -> Bottom Sheet */
@@ -1587,6 +1614,9 @@ html:not(.dark) .sg-flag {
   #sg-stage[data-mobile-app="true"] .sg-detail-sheet-head {
     flex-shrink: 0;
     padding: 0 1rem 0.75rem;
+  }
+  #sg-stage[data-mobile-app="true"] .sg-detail-head-actions {
+    margin-top: -9px;
   }
   #sg-stage[data-mobile-app="true"] .sg-detail-sheet-body {
     display: block;
