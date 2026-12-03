@@ -1319,12 +1319,28 @@ html:not(.dark) .sg-flag {
     padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
   }
 
-  /* Floating Solid Glass Bottom App Dock */
+  /* Floating Solid Glass Bottom App Dock (0x0 fixed anchor keeps WebKit Liquid Glass scroll pocket translucent so content flows behind Safari's pill bar) */
   #sg-stage[data-mobile-app="true"]:not([data-private-locked="true"]) .sg-mobile-dock {
     position: fixed;
     left: 50%;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     z-index: 35;
+    display: block;
+    width: 0;
+    height: 0;
+    padding: 0;
+    overflow: visible;
+    background: transparent;
+    pointer-events: none;
+  }
+  /* iOS Safari's fixed viewport bottom already sits above its floating Liquid Glass bar; keep 1px clearance so the outer rim stays unclipped. */
+  #sg-stage[data-mobile-app="true"][data-ios-safari="true"]:not([data-private-locked="true"]) .sg-mobile-dock {
+    bottom: max(1px, env(safe-area-inset-bottom, 0px));
+  }
+  #sg-stage[data-mobile-app="true"]:not([data-private-locked="true"]) .sg-mobile-dock-surface {
+    position: absolute;
+    left: 0;
+    bottom: 0;
     display: flex;
     align-items: center;
     justify-content: space-around;
@@ -1344,22 +1360,23 @@ html:not(.dark) .sg-flag {
     visibility: visible;
     transform: translate3d(-50%, 0, 0);
     opacity: 1;
+    pointer-events: auto;
     contain: layout style;
     transition:
       transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
       opacity 240ms cubic-bezier(0.4, 0, 0.2, 1);
   }
-  #sg-stage[data-mobile-app="true"][data-glass="opaque"] .sg-mobile-dock {
+  #sg-stage[data-mobile-app="true"][data-glass="opaque"] .sg-mobile-dock-surface {
     background-color: var(--pane-solid-popover);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  #sg-stage[data-mobile-app="true"] .sg-mobile-dock[data-dock-edge="true"]:not([data-dock-hidden="true"]) {
+  #sg-stage[data-mobile-app="true"] .sg-mobile-dock[data-dock-edge="true"]:not([data-dock-hidden="true"]) .sg-mobile-dock-surface {
     transition:
       transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
       opacity 190ms cubic-bezier(0.4, 0, 0.2, 1);
   }
-  #sg-stage[data-mobile-app="true"] .sg-mobile-dock[data-dock-hidden="true"] {
+  #sg-stage[data-mobile-app="true"] .sg-mobile-dock[data-dock-hidden="true"] .sg-mobile-dock-surface {
     transform: translate3d(-50%, 24px, 0);
     opacity: 0;
     pointer-events: none;
@@ -1367,7 +1384,7 @@ html:not(.dark) .sg-flag {
       transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
       opacity 240ms cubic-bezier(0.4, 0, 0.2, 1);
   }
-  #sg-stage[data-mobile-app="true"] .sg-mobile-dock[data-dock-hidden="true"][data-dock-settled-hidden="true"] {
+  #sg-stage[data-mobile-app="true"] .sg-mobile-dock[data-dock-hidden="true"][data-dock-settled-hidden="true"] .sg-mobile-dock-surface {
     visibility: hidden;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -1840,6 +1857,53 @@ html:not(.dark) .sg-flag {
       opacity: 0;
     }
   }
+
+  /* iOS Safari Liquid Glass Full-Bleed Bottom Sheets:
+     Top-layer/fixed dialogs are hard-clipped by WebKit at 100dvh, causing an opaque black mask behind Safari's floating pill bar.
+     Opening the native <dialog> via .show() with absolute document coordinates extends the sheet smoothly behind Safari's pill bar. */
+  #sg-stage[data-mobile-app="true"][data-ios-safari="true"] :is(#managed-drawer, #detail-modal, #auth-modal)[open] {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: var(--sg-ios-sheet-top, 0px);
+    bottom: auto;
+    width: 100%;
+    height: calc(var(--sg-ios-sheet-vh, 100dvh) + var(--sg-ios-sheet-bleed, 100px));
+    z-index: 80;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0;
+    overflow: clip;
+    background-color: oklch(0 0 0 / 0%);
+    transition: background-color 400ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  #sg-stage[data-mobile-app="true"][data-ios-safari="true"] :is(#managed-drawer, #detail-modal, #auth-modal)[open][data-open="true"] {
+    background-color: oklch(0 0 0 / 48%);
+    transition-duration: 450ms;
+  }
+  #sg-stage[data-mobile-app="true"][data-ios-safari="true"] :is(#managed-drawer, #detail-modal, #auth-modal)[open][data-dragging="true"] {
+    background-color: oklch(0 0 0 / calc(48% * var(--sg-sheet-backdrop, 1)));
+    transition: none;
+  }
+  #sg-stage[data-mobile-app="true"][data-ios-safari="true"] #managed-drawer-panel {
+    max-height: calc(var(--sg-ios-sheet-vh, 100dvh) * 0.88 + var(--sg-ios-sheet-bleed, 100px));
+    padding-bottom: 0;
+  }
+  #sg-stage[data-mobile-app="true"][data-ios-safari="true"] #managed-drawer-panel .sg-scroll-thin {
+    padding-bottom: calc(var(--sg-ios-sheet-bleed, 100px) + 1.25rem);
+  }
+  #sg-stage[data-mobile-app="true"][data-ios-safari="true"] #detail-dialog {
+    height: calc(var(--sg-ios-sheet-vh, 100dvh) * 0.94 + var(--sg-ios-sheet-bleed, 100px));
+    max-height: none;
+  }
+  #sg-stage[data-mobile-app="true"][data-ios-safari="true"] .sg-detail-sheet-body {
+    padding-bottom: calc(var(--sg-ios-sheet-bleed, 100px) + 1.25rem);
+  }
+  #sg-stage[data-mobile-app="true"][data-ios-safari="true"] #auth-dialog {
+    max-height: calc(var(--sg-ios-sheet-vh, 100dvh) * 0.90 + var(--sg-ios-sheet-bleed, 100px));
+    padding-bottom: calc(var(--sg-ios-sheet-bleed, 100px) + 1.25rem);
+  }
   #sg-stage[data-mobile-app="true"] #auth-dialog input {
     height: 44px;
   }
@@ -1850,7 +1914,7 @@ html:not(.dark) .sg-flag {
   }
 
   @media (prefers-reduced-motion: reduce) {
-    #sg-stage[data-mobile-app="true"] .sg-mobile-dock,
+    #sg-stage[data-mobile-app="true"] .sg-mobile-dock-surface,
     #sg-stage[data-mobile-app="true"] .sg-mobile-sheet-backdrop,
     #sg-stage[data-mobile-app="true"] #probe-status-menu,
     #sg-stage[data-mobile-app="true"] #view-options-menu,
@@ -1935,11 +1999,11 @@ html:not(.dark) .sg-flag {
   }
 }
 
-#sg-stage[data-mobile-app="true"][data-reveal-mode="standard"]:not([data-loader-active="true"]) #mobile-dock:not([data-dock-revealed="true"]):not([data-dock-hidden="true"]) {
+#sg-stage[data-mobile-app="true"][data-reveal-mode="standard"]:not([data-loader-active="true"]) #mobile-dock:not([data-dock-revealed="true"]):not([data-dock-hidden="true"]) .sg-mobile-dock-surface {
   animation: sg-dock-reveal-in 820ms cubic-bezier(0.16, 1, 0.3, 1) 520ms backwards;
 }
 
-#sg-stage[data-mobile-app="true"][data-reveal-mode="fast"]:not([data-loader-active="true"]) #mobile-dock:not([data-dock-revealed="true"]):not([data-dock-hidden="true"]) {
+#sg-stage[data-mobile-app="true"][data-reveal-mode="fast"]:not([data-loader-active="true"]) #mobile-dock:not([data-dock-revealed="true"]):not([data-dock-hidden="true"]) .sg-mobile-dock-surface {
   animation: sg-dock-reveal-in 660ms cubic-bezier(0.16, 1, 0.3, 1) 360ms backwards;
 }
 
@@ -1968,7 +2032,7 @@ html:not(.dark) .sg-flag {
 #sg-stage[data-loader-active="true"] > .km-footer {
   transform: translateY(16px) scale(0.994);
 }
-#sg-stage[data-loader-active="true"] #mobile-dock {
+#sg-stage[data-loader-active="true"] #mobile-dock .sg-mobile-dock-surface {
   opacity: 0;
   transform: translate3d(-50%, 24px, 0);
   pointer-events: none;
@@ -2176,7 +2240,7 @@ html:not(.dark) .sg-flag {
     transform: none;
     transition: opacity 100ms ease-out;
   }
-  #sg-stage[data-mobile-app="true"]:is([data-loader-active], [data-reveal-mode]) #mobile-dock {
+  #sg-stage[data-mobile-app="true"]:is([data-loader-active], [data-reveal-mode]) #mobile-dock .sg-mobile-dock-surface {
     animation: none;
     transform: translate3d(-50%, 0, 0);
     transition: opacity 100ms ease-out;

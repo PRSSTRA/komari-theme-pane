@@ -3145,7 +3145,7 @@ async function setDrawerOpen(open) {
   if (open) {
     if (!drawer.open) {
       drawer.setAttribute("data-open", "false");
-      drawer.showModal();
+      openNativeSheetDialog(drawer);
       requestAnimationFrame(() => {
         loaderPreviewController?.redrawAll();
         requestAnimationFrame(() => {
@@ -5776,7 +5776,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
     dialog.style.transition = "";
     dialog.style.transform = "";
     modal.setAttribute("data-open", "false");
-    modal.showModal();
+    openNativeSheetDialog(modal);
     syncMobileOverlayState();
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -6777,8 +6777,14 @@ function openAuthModal() {
   }
   clearTimeout(authCloseTimer);
   if (!authModalEl.open) {
+    const authUserEl = document.getElementById("auth-user");
+    if (state.mobileAppMode) {
+      authUserEl?.removeAttribute("autofocus");
+    } else {
+      authUserEl?.setAttribute("autofocus", "");
+    }
     authModalEl.setAttribute("data-open", "false");
-    authModalEl.showModal();
+    openNativeSheetDialog(authModalEl);
     syncMobileOverlayState();
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -6878,6 +6884,11 @@ authModalEl.addEventListener("pointerup", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    if (state.mobileAppMode && isIOSSafariBrowser) {
+      if (authModalEl?.open) { closeAuthModal(); return; }
+      if (detailModalEl?.open) { dismissDetailModal(); return; }
+      if (managedDrawerEl?.open) { setDrawerOpen(false); return; }
+    }
     if (state.probeMenuOpen) {
       const menu = document.getElementById("probe-status-menu");
       const restoreFocus = menu && menu.contains(document.activeElement);
@@ -7040,6 +7051,60 @@ function readIOSSafariBarState() {
   return { collapsible: true, collapsed: currentH > svh + threshold };
 }
 
+function computeIOSSheetBleed() {
+  const probes = ensureIOSViewportProbes();
+  const svh = probes ? probes.svh.getBoundingClientRect().height : (window.innerHeight || 0);
+  const lvh = probes ? probes.lvh.getBoundingClientRect().height : (window.innerHeight || 0);
+  const ih = window.innerHeight || svh;
+  const barDelta = Math.max(0, lvh - ih);
+  const extra = Math.max(0, (window.screen?.height || 0) - ih - 44);
+  return Math.round(Math.min(130, Math.max(barDelta + 44, Math.min(extra, 112))));
+}
+
+function syncIOSSheetGeometry(dialogEl) {
+  if (!dialogEl || !state.mobileAppMode || !isIOSSafariBrowser) return;
+  const ih = Math.round(window.innerHeight || 0);
+  const vv = window.visualViewport;
+  const vvH = vv ? Math.round(vv.height) : ih;
+  const keyboardOpen = Boolean(vv && ih - vvH > 100);
+  const top = keyboardOpen
+    ? Math.max(0, Math.round(vv.pageTop || 0))
+    : Math.max(0, Math.round(window.scrollY || 0));
+  const vh = keyboardOpen ? vvH : ih;
+  const bleed = keyboardOpen ? 0 : computeIOSSheetBleed();
+  dialogEl.style.setProperty("--sg-ios-sheet-top", `${top}px`);
+  dialogEl.style.setProperty("--sg-ios-sheet-vh", `${vh}px`);
+  dialogEl.style.setProperty("--sg-ios-sheet-bleed", `${bleed}px`);
+}
+
+function hasOpenIOSSheet() {
+  return Boolean(
+    state.mobileAppMode && isIOSSafariBrowser && (
+      managedDrawerEl?.open || detailModalEl?.open || authModalEl?.open
+    ),
+  );
+}
+
+function syncIOSSheetBackgroundInert() {
+  const stage = document.getElementById("sg-stage");
+  if (!stage || stage.getAttribute("data-loader-active") === "true") return;
+  const anyIOSSheetOpen = hasOpenIOSSheet();
+  for (const region of stage.querySelectorAll(":scope > :is(header, main, footer, nav)")) {
+    region.inert = anyIOSSheetOpen;
+  }
+}
+
+function openNativeSheetDialog(dialogEl) {
+  if (!dialogEl) return;
+  if (state.mobileAppMode && isIOSSafariBrowser) {
+    syncIOSSheetGeometry(dialogEl);
+    dialogEl.show();
+    syncIOSSheetBackgroundInert();
+    return;
+  }
+  dialogEl.showModal();
+}
+
 function hasOpenInlinePopover() {
   return Boolean(state.probeMenuOpen || state.viewOptionsOpen || state.sortMenuOpen);
 }
@@ -7068,16 +7133,17 @@ function syncMobileDockVisibility({ fast = false, instant = false } = {}) {
     return;
   }
 
+  const surface = dock.querySelector(".sg-mobile-dock-surface") || dock;
   if (!dockHiddenByScroll && dock.hasAttribute("data-dock-settled-hidden")) {
     // Restore visibility & backdrop-filter and commit the hidden start frame before fading in.
     dock.removeAttribute("data-dock-settled-hidden");
-    void dock.offsetWidth;
+    void surface.offsetWidth;
   }
   if (hiddenChanged && dock.getAttribute("data-dock-revealed") !== "true") {
     // Detach any still-running initial reveal animation and commit base styles before toggling
     // data-dock-hidden, otherwise WebKit skips the CSS transition and snaps directly to the end state.
     dock.setAttribute("data-dock-revealed", "true");
-    void dock.offsetWidth;
+    void surface.offsetWidth;
   }
   if (dock.getAttribute("data-dock-edge") !== nextEdge) {
     dock.setAttribute("data-dock-edge", nextEdge);
@@ -7106,6 +7172,7 @@ function syncMobileOverlayState() {
     backdrop.setAttribute("data-open", String(inlinePopoverOpen));
   }
   syncMobileDockVisibility();
+  syncIOSSheetBackgroundInert();
 }
 
 function portalMobileMenus(toMobileHost) {
@@ -7168,6 +7235,8 @@ function syncMobileAppMode() {
   state.mobileAppMode = isMobile;
   const stage = document.getElementById("sg-stage");
   stage?.setAttribute("data-mobile-app", String(isMobile));
+  if (isIOSSafariBrowser) stage?.setAttribute("data-ios-safari", "true");
+  else stage?.removeAttribute("data-ios-safari");
   stage?.setAttribute("data-mobile-tab", state.mobileTab);
   stage?.setAttribute("data-mobile-overview", state.settings.mobile_overview_inline ? "inline" : "tab");
 
@@ -7663,13 +7732,14 @@ function initMobileAppShell() {
 
   // Mark initial reveal animation done cleanly so CSS keyframes never contend with scroll transitions on iOS Safari.
   const mobileDockEl = document.getElementById("mobile-dock");
+  const mobileDockSurfaceEl = mobileDockEl?.querySelector(".sg-mobile-dock-surface") || mobileDockEl;
   mobileDockEl?.addEventListener("animationend", (e) => {
     if (e.animationName === "sg-dock-reveal-in") {
       mobileDockEl.setAttribute("data-dock-revealed", "true");
     }
   });
   mobileDockEl?.addEventListener("transitionend", (e) => {
-    if (e.target !== mobileDockEl) return;
+    if (e.target !== mobileDockSurfaceEl) return;
     if (e.propertyName === "transform" && mobileDockEl.getAttribute("data-dock-edge") === "true") {
       mobileDockEl.setAttribute("data-dock-edge", "false");
     }
@@ -7721,14 +7791,45 @@ function initMobileAppShell() {
 
   if (isIOSSafariBrowser) {
     const probes = ensureIOSViewportProbes();
+    const syncOpenIOSSheets = () => {
+      for (const dlg of [managedDrawerEl, detailModalEl, authModalEl]) {
+        if (dlg?.open) syncIOSSheetGeometry(dlg);
+      }
+    };
+    for (const dlg of [managedDrawerEl, detailModalEl, authModalEl]) {
+      dlg?.addEventListener("touchmove", (e) => {
+        if (state.mobileAppMode && e.target === dlg && e.cancelable) {
+          e.preventDefault();
+        }
+      }, { passive: false });
+      dlg?.addEventListener("close", () => {
+        dlg.style.removeProperty("--sg-ios-sheet-top");
+        dlg.style.removeProperty("--sg-ios-sheet-vh");
+        dlg.style.removeProperty("--sg-ios-sheet-bleed");
+        syncIOSSheetBackgroundInert();
+      });
+    }
     if (probes && typeof ResizeObserver === "function") {
       const barRo = new ResizeObserver(() => {
         syncIOSSafariBarDock();
+        syncOpenIOSSheets();
       });
       barRo.observe(probes.dvh);
     }
-    window.addEventListener("resize", () => syncIOSSafariBarDock(), { passive: true });
-    window.visualViewport?.addEventListener("resize", () => syncIOSSafariBarDock(), { passive: true });
+    window.addEventListener("resize", () => {
+      syncIOSSafariBarDock();
+      syncOpenIOSSheets();
+    }, { passive: true });
+    window.visualViewport?.addEventListener("resize", () => {
+      syncIOSSafariBarDock();
+      syncOpenIOSSheets();
+    }, { passive: true });
+    window.visualViewport?.addEventListener("scroll", () => {
+      syncOpenIOSSheets();
+    }, { passive: true });
+    window.addEventListener("scroll", () => {
+      if (hasOpenIOSSheet()) syncOpenIOSSheets();
+    }, { passive: true });
     // If Safari is already in collapsed state on initial load, keep dock hidden immediately without flashing.
     syncIOSSafariBarDock({ instant: true });
   }
@@ -7780,7 +7881,7 @@ function initMobileAppShell() {
   let scrollRaf = 0;
   let lastDockShowAt = 0;
   window.addEventListener("scroll", () => {
-    if (!state.mobileAppMode) return;
+    if (!state.mobileAppMode || hasOpenIOSSheet()) return;
     if (hasOpenInlinePopover()) {
       const active = document.activeElement;
       const focusedInsideProbe = active instanceof Element && Boolean(document.getElementById("probe-status-menu")?.contains(active));
