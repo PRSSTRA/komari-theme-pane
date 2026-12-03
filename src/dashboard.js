@@ -1542,9 +1542,7 @@ function renderOverviewLayout() {
   if (showClock) renderMapClock(Date.now());
 
   // Keep wordmark tucked behind the top panels when hero is visible; cleanly spaced if all hero panels are hidden
-  wordmarkWrap.className = hasHero
-    ? "pointer-events-none relative z-0 -mb-3 select-none text-center sm:-mb-5"
-    : "pointer-events-none relative z-0 mb-1 select-none text-center";
+  wordmarkWrap.dataset.overlap = String(hasHero);
 
   // Reset base panel classes cleanly (applying hidden AFTER base classes so toggles always work reliably)
   if (!hasHero) {

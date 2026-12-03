@@ -743,9 +743,19 @@ html:not(.dark) .sg-flag {
 }
 
 /* ---- Centered Backdrop Wordmark behind top overview panels (clean ink + wide tracking + Shuffle entrance/morph) ---- */
+#hero-wordmark-wrap {
+  --sg-wordmark-size: clamp(1.3rem, 5.8vw, 4.15rem);
+}
+#hero-wordmark-wrap[data-overlap="true"] {
+  /* Scale card overlap proportionally with the wordmark font size so narrow and mobile screens match widescreen reveal height. */
+  margin-bottom: calc(var(--sg-wordmark-size) * -0.3);
+}
+#hero-wordmark-wrap[data-overlap="false"] {
+  margin-bottom: 0.25rem;
+}
 .sg-hero-wordmark {
   position: relative;
-  font-size: clamp(1.3rem, 5.8vw, 4.15rem);
+  font-size: var(--sg-wordmark-size, clamp(1.3rem, 5.8vw, 4.15rem));
   line-height: 1.08;
   height: 1.08em;
   width: 100%;
