@@ -2,6 +2,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 const MIB = 1024 * 1024;
 const LOAD_FIELDS = ['cpu', 'ram', 'up', 'down'];
+const PING_METRIC = 'ping.latency_ms';
 
 async function getData(path, signal) {
   const response = await fetch(path, { signal });
@@ -29,7 +30,7 @@ function recordTime(record, uuid) {
   return Date.parse(record.time);
 }
 
-function measureCadence(points, hours, configured = 0) {
+function measureLoadCadence(points, hours) {
   const intervals = [];
   for (let i = 1; i < points.length; i++) {
     const interval = points[i].time - points[i - 1].time;
@@ -38,20 +39,14 @@ function measureCadence(points, hours, configured = 0) {
   intervals.sort((a, b) => a - b);
   const typical = intervals.length >= 2 ? intervals[Math.floor((intervals.length - 1) / 2)] : 0;
   const lowerQuartile = intervals.length >= 4 ? intervals[Math.floor((intervals.length - 1) / 4)] : typical;
-  // The legacy endpoints use one-minute rollups in the 1h window, even for
-  // faster Ping tasks. Recognize regular server-side rollup grids (including
-  // multi-minute rollups in 6h/24h windows) rather than clamping to probe rate.
+  // The legacy load endpoint uses one-minute rollups in the 1h window.
   const rollup = hours === 1 && points.length && points.every(({ time }) => time % MINUTE_MS === 0)
     ? MINUTE_MS : 0;
-  const expected = Math.max(configured, rollup);
-  if (!expected) return typical;
-  if (typical > expected && lowerQuartile >= expected && typical <= lowerQuartile * 1.15) {
-    return typical;
-  }
-  return Math.min(typical || expected, expected);
+  if (!rollup || (typical > rollup && lowerQuartile >= rollup && typical <= lowerQuartile * 1.15)) return typical;
+  return Math.min(typical || rollup, rollup);
 }
 
-function bucketLayout(start, end, cols, points, cadence) {
+function bucketLayout(start, end, cols, points, cadence, bucketSpan = Math.round(cadence * 1.15)) {
   const step = (end - start) / cols;
   // A server rollup can start just before the requested window.
   const index = (time) => time < start - (cadence || step) || time >= end
@@ -62,8 +57,6 @@ function bucketLayout(start, end, cols, points, cadence) {
   }
 
   // Komari rollup timestamps mark the start of the observation bucket.
-  // Keep one value per bucket and absorb minor probe jitter (<=15%) without bridging missed intervals.
-  const bucketSpan = Math.round(cadence * 1.15);
   const starts = [];
   const ends = [];
   const byTime = new Map();
@@ -120,7 +113,7 @@ function loadHistory(data, uuid, hours, endTime) {
   }
 
   points.sort((a, b) => a.time - b.time);
-  const cadence = measureCadence(points, hours);
+  const cadence = measureLoadCadence(points, hours);
   return { empty: points.length === 0, ...timeline(hours, endTime, (start, end, cols, currentRamBytes) => {
     const { index: bucketIndex, count, ...buckets } = bucketLayout(start, end, cols, points, cadence);
     const sums = LOAD_FIELDS.map(() => Array(count).fill(0));
@@ -167,6 +160,65 @@ function taskName(name) {
   return typeof name === 'string' && name.trim() ? name : '';
 }
 
+async function queryPingMetrics(uuid, hours, endTime, signal) {
+  // Komari 1.6.2's public:queryMetrics returns the actual interval alongside
+  // its observations. It need not choose the same tier as the legacy reader.
+  try {
+    const response = await fetch('/api/rpc2', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 1, method: 'public:queryMetrics',
+        params: {
+          entity_id: uuid, metric_key: PING_METRIC, hours, end: new Date(endTime).toISOString(),
+          aggregation: 'last', max_points: 4000, fill_empty: false,
+        },
+      }),
+    });
+    if (!response.ok) return [];
+    const { result } = await response.json();
+    return Array.isArray(result?.series) ? result.series : [];
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    // Older servers may not implement the public metric method.
+    return [];
+  }
+}
+
+function pingObservation(time, value) {
+  return { time, value: value < 0 ? null : value, loss: value < 0 ? 100 : 0 };
+}
+
+function pingMetricProjection(series, uuid, tasks) {
+  const metrics = new Map();
+  for (const metric of series) {
+    const id = Number(metric?.tags?.task_id);
+    if (metric?.entity_id !== uuid || metric.metric_key !== PING_METRIC || !tasks.has(id)
+      || !Array.isArray(metric.points)) continue;
+    const raw = metric.downsampled === false;
+    const span = metric.interval_seconds * 1000;
+    if (!raw && (metric.downsampled !== true || !Number.isFinite(span) || span <= 0)) continue;
+    const points = [];
+    for (const point of metric.points) {
+      const time = recordTime(point, uuid);
+      if (Number.isFinite(time) && Number.isFinite(point.value)) points.push(pingObservation(time, point.value));
+    }
+    if (points.length) metrics.set(id, { points, span: raw ? 0 : span });
+  }
+  return metrics;
+}
+
+function pingBuckets(start, end, cols, points, span) {
+  if (span !== null) return bucketLayout(start, end, cols, points, span, span);
+  // A legacy record supplies a timestamp, not the duration of the bucket.
+  const step = (end - start) / cols;
+  return {
+    count: cols, starts: Array(cols), ends: Array(cols), columns: null,
+    index: time => time < start || time >= end ? -1 : Math.floor((time - start) / step),
+  };
+}
+
 async function pingHistory(data, uuid, hours, endTime, signal, featuredOrder) {
   const tasks = new Map();
   for (const task of data.tasks ?? []) {
@@ -177,8 +229,7 @@ async function pingHistory(data, uuid, hours, endTime, signal, featuredOrder) {
     if (!Number.isFinite(time) || !validTaskId(record.task_id) || !Number.isFinite(record.value)) continue;
     const id = record.task_id;
     if (!tasks.has(id)) tasks.set(id, { api: { id }, points: [] });
-    const failed = record.value < 0;
-    tasks.get(id).points.push({ time, value: failed ? null : record.value, loss: failed ? 100 : 0 });
+    tasks.get(id).points.push(pingObservation(time, record.value));
   }
 
   const groups = [...tasks.values()];
@@ -187,23 +238,31 @@ async function pingHistory(data, uuid, hours, endTime, signal, featuredOrder) {
     groups.sort((a, b) => (featuredOrder.get(a.api.id) ?? featuredOrder.size)
       - (featuredOrder.get(b.api.id) ?? featuredOrder.size));
   }
-  const cadences = groups.map(({ api, points }) => {
-    points.sort((a, b) => a.time - b.time);
-    return measureCadence(points, hours, api.interval > 0 ? api.interval * 1000 : 0);
+  const [metrics, catalog] = await Promise.all([
+    groups.some(({ points }) => points.length) ? queryPingMetrics(uuid, hours, endTime, signal) : [],
+    groups.some(({ api }) => !taskName(api.name) || !(api.interval > 0))
+      ? getData('/api/task/ping', signal).catch(error => {
+        if (signal?.aborted) throw error;
+        // Missing task metadata must not discard otherwise valid history.
+        return [];
+      })
+      : [],
+  ]);
+  const publicTasks = new Map(Array.isArray(catalog) ? catalog.map(task => [task.id, task]) : []);
+  const projections = pingMetricProjection(metrics, uuid, tasks);
+  const plot = groups.map(({ api, points }) => {
+    const metric = projections.get(api.id);
+    const observations = metric?.points ?? points;
+    observations.sort((a, b) => a.time - b.time);
+    const probeSeconds = Number(api.interval > 0 ? api.interval : publicTasks.get(api.id)?.interval);
+    // A reported rollup span is independent of the task's configured period.
+    // Only a confirmed raw series may use the probe cadence.
+    const probeSpan = Number.isFinite(probeSeconds) && probeSeconds > 0 ? probeSeconds * 1000 : null;
+    return { points: observations, span: metric ? metric.span || probeSpan : null };
   });
-  const publicNames = new Map();
-  if (groups.some(({ api }) => !taskName(api.name))) {
-    // The node response normally has names. Resolve older or unassigned tasks from the public catalog.
-    try {
-      const catalog = await getData('/api/task/ping', signal);
-      for (const task of catalog) publicNames.set(task.id, taskName(task.name));
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      // A missing name must not discard otherwise valid history. The task ID remains displayable.
-    }
-  }
 
-  const series = groups.map(({ api, points }) => {
+  const series = groups.map(({ api }, i) => {
+    const { points, span } = plot[i];
     let latest = null;
     let maxLatency = null;
     let failures = 0;
@@ -215,8 +274,9 @@ async function pingHistory(data, uuid, hours, endTime, signal, featuredOrder) {
     const serverLoss = api.total > 0 && nonnegative(api.loss) && api.loss <= 100 ? api.loss : null;
     return {
       id: api.id,
-      name: taskName(api.name) || publicNames.get(api.id) || `#${api.id}`,
+      name: taskName(api.name) || taskName(publicTasks.get(api.id)?.name) || `#${api.id}`,
       latest,
+      recordTimesOnly: span === null && points.length > 0,
       avgLoss: serverLoss ?? (points.length ? 100 * failures / points.length : null),
       maxLatency,
     };
@@ -224,14 +284,18 @@ async function pingHistory(data, uuid, hours, endTime, signal, featuredOrder) {
 
   return {
     ...timeline(hours, endTime, (start, end, cols) => ({
-      series: groups.map(({ points }, i) => {
-        const { index: bucketIndex, count, ...buckets } = bucketLayout(start, end, cols, points, cadences[i]);
+      series: plot.map(({ points, span }, i) => {
+        const { index: bucketIndex, count, ...buckets } = pingBuckets(start, end, cols, points, span);
         const values = Array(count).fill(0);
         const losses = Array(count).fill(0);
         const successes = new Uint32Array(count);
         for (const point of points) {
           const index = bucketIndex(point.time);
           if (index < 0) continue;
+          if (span === null) {
+            buckets.starts[index] ??= point.time;
+            buckets.ends[index] = point.time;
+          }
           if (point.value === null) losses[index]++;
           else {
             values[index] += point.value;

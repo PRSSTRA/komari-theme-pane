@@ -67,6 +67,13 @@ const defaultPreferences = {
 
 const displayChoices = { view: ["card", "table"], card_density: ["compact", "comfortable", "roomy"] };
 
+// Snapshot keys written before displayOverrides; never include newer preferences here.
+const legacySnapshotKeys = [
+  "card_density", "show_summary_bar", "show_event_feed", "show_world_map",
+  "show_map_clock", "show_solar_terminator", "show_offline_first", "show_total_traffic",
+  "show_tags", "show_pricing", "show_traffic_bar", "show_load_temp", "reduce_transparency",
+];
+
 function pickDisplayPreferences(settings) {
   const result = {};
   for (const key of Object.keys(defaultPreferences)) {
@@ -89,9 +96,8 @@ function readDisplayOverrides({ displayOverrides, settings }) {
   const legacy = pickDisplayPreferences(settings);
   // The old full snapshot mixed inherited defaults with edits. Keep deviations;
   // default-valued entries have no record of whether the visitor chose them.
-  const keys = Object.keys(defaultPreferences).filter(key => key !== "view" && key !== "refresh_interval");
-  if (keys.every(key => Object.hasOwn(legacy, key))) {
-    for (const key of keys) {
+  if (legacySnapshotKeys.every(key => Object.hasOwn(legacy, key))) {
+    for (const key of legacySnapshotKeys) {
       if (legacy[key] === defaultPreferences[key]) delete legacy[key];
     }
   }
@@ -251,6 +257,7 @@ const state = {
 const globalLoader = createGlobalLoader(document.getElementById('global-loader'), {
   effect: normalizeEffect(state.settings.loading_effect),
   statusEl: document.getElementById('global-loader-status'),
+  onStageLoaderChange: syncStageBackgroundInert,
 });
 let loaderPreviewController = null;
 
@@ -2169,7 +2176,7 @@ function renderEventFeed() {
     listEl.innerHTML = nextListHtml;
     listEl.querySelectorAll("[data-event-node]").forEach((row) => {
       row.addEventListener("click", () => {
-        openDetailRoute(row.getAttribute("data-event-node"));
+        openDetailRoute(row.getAttribute("data-event-node"), row);
       });
     });
   }
@@ -2818,7 +2825,9 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
     : `Probe status: ${menuTitle}, ${online}/${total} online, refresh ${rateText}`;
   trigger.setAttribute("aria-label", triggerLabel);
   trigger.setAttribute("aria-expanded", String(state.probeMenuOpen));
+  const restoreFocus = !state.probeMenuOpen && menu.contains(document.activeElement);
   menu.setAttribute("data-open", String(state.probeMenuOpen));
+  menu.inert = !state.probeMenuOpen;
 
   if (menu.dataset.langSig !== state.lang) {
     menu.dataset.langSig = state.lang;
@@ -2963,6 +2972,8 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
 
   if (state.probeMenuOpen) {
     clampMenuInViewport(root, menu, "bottom-start");
+  } else if (restoreFocus) {
+    trigger.focus({ preventScroll: true });
   }
   syncMobileOverlayState();
   if (pillLayoutChanged) scheduleNavbarFit();
@@ -3133,7 +3144,7 @@ function renderViewOptionsMenu() {
   syncMobileOverlayState();
 }
 
-async function setDrawerOpen(open) {
+async function setDrawerOpen(open, invoker) {
   if (state.drawerOpen === open) return;
   state.drawerOpen = open;
   const drawer = managedDrawerEl;
@@ -3145,7 +3156,7 @@ async function setDrawerOpen(open) {
   if (open) {
     if (!drawer.open) {
       drawer.setAttribute("data-open", "false");
-      openNativeSheetDialog(drawer);
+      openNativeSheetDialog(drawer, invoker);
       requestAnimationFrame(() => {
         loaderPreviewController?.redrawAll();
         requestAnimationFrame(() => {
@@ -3475,8 +3486,8 @@ function renderHeader() {
 
   // Render Panel-Grouped Managed Settings Cards once per language, then patch switches & tabs in-place for smooth animations
   const swContainer = document.getElementById("managed-switches");
-  const swHtml = (key) => `
-    <button type="button" role="switch" data-slot="switch" data-sw="${key}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+  const swHtml = (key, labelId) => `
+    <button type="button" role="switch" data-slot="switch" data-sw="${key}"${labelId ? ` aria-labelledby="${labelId}"` : ""} class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
       <span data-slot="switch-thumb"></span>
     </button>
   `;
@@ -3491,7 +3502,7 @@ function renderHeader() {
             <svg class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>
             <span id="drawer-overview-merge-label"></span>
           </span>
-          ${swHtml("mobile_overview_inline")}
+          ${swHtml("mobile_overview_inline", "drawer-overview-merge-label")}
         </div>
       </div>
 
@@ -4070,7 +4081,7 @@ function activateNode(event) {
     return;
   }
   const node = event.target.closest('[data-node]');
-  if (node) openDetailRoute(node.dataset.node);
+  if (node) openDetailRoute(node.dataset.node, node);
 }
 
 nodesContainer.addEventListener('click', activateNode);
@@ -4157,23 +4168,23 @@ function triggerTactileHaptic(hostEl, pattern = "tap") {
 
 let lastCopyAnnouncedMessage = "";
 
-function selectDetailNode(nodeId) {
+function selectDetailNode(nodeId, invoker) {
   if (state.selectedNodeId === nodeId) return;
   state.selectedNodeId = nodeId;
   state.detailTab = "load";
   state.detailPingFocus = -1;
   state.detailPingExpanded = false;
-  renderDetailModal();
+  renderDetailModal({ invoker });
 }
 
-function openDetailRoute(nodeId) {
+function openDetailRoute(nodeId, invoker) {
   detailRouteStatus.textContent = "";
   if (!detailRoutePattern.test(location.pathname)) {
     history.pushState({ ...history.state, paneDetail: true }, "", detailPath(nodeId));
   } else if (state.selectedNodeId !== nodeId) {
     history.replaceState(history.state, "", detailPath(nodeId));
   }
-  selectDetailNode(nodeId);
+  selectDetailNode(nodeId, invoker);
 }
 
 function dismissDetailModal() {
@@ -4538,7 +4549,10 @@ function bucketForColumn(buckets, column) {
 }
 
 function formatBucketTime(buckets, index) {
-  return index < 0 ? "" : `${fmtClock(buckets.starts[index])}–${fmtClock(buckets.ends[index])}`;
+  if (index < 0) return "";
+  const start = buckets.starts[index];
+  const end = buckets.ends[index];
+  return start === end ? fmtClock(start) : `${fmtClock(start)}–${fmtClock(end)}`;
 }
 
 function drawDetailSlatsChartCanvas() {
@@ -5397,7 +5411,7 @@ function getDetailScrollEl() {
   return dialog;
 }
 
-function renderDetailModal({ readoutsOnly = false } = {}) {
+function renderDetailModal({ readoutsOnly = false, invoker } = {}) {
   const modal = document.getElementById("detail-modal");
   const dialog = document.getElementById("detail-dialog");
   const node = state.nodes.find((n) => n.uuid === state.selectedNodeId);
@@ -5472,6 +5486,11 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
             </button>
           `;
         }).join("")}
+        ${pingPreview.some(sp => sp.recordTimesOnly)
+          ? `<p class="basis-full px-2 text-muted-foreground">${bilingual(
+            "未提供统计区间的序列仅显示记录时间；空白不代表探测缺失。",
+            "Series without a reported interval show record times only. Blank columns do not indicate missed probes.",
+          )}</p>` : ""}
       </div>
     `;
   };
@@ -5776,7 +5795,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
     dialog.style.transition = "";
     dialog.style.transform = "";
     modal.setAttribute("data-open", "false");
-    openNativeSheetDialog(modal);
+    openNativeSheetDialog(modal, invoker ?? document.getElementById("search-input"));
     syncMobileOverlayState();
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -5788,6 +5807,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
   } else {
     modal.setAttribute("data-open", "true");
     syncMobileOverlayState();
+    if (modal.hasAttribute("aria-modal")) syncStageBackgroundInert();
     const nextScrollEl = getDetailScrollEl();
     if (prevScrollTop && nextScrollEl) nextScrollEl.scrollTop = prevScrollTop;
   }
@@ -6674,6 +6694,9 @@ document.getElementById("probe-status-trigger").addEventListener("click", (e) =>
     if (state.viewOptionsOpen) { state.viewOptionsOpen = false; renderViewOptionsMenu(); }
   }
   renderProbeStatus({ syncCustomInput: state.probeMenuOpen });
+  if (state.mobileAppMode && state.probeMenuOpen && e.detail === 0) {
+    document.getElementById("probe-refresh-now").focus({ preventScroll: true });
+  }
 });
 document.getElementById("btn-view-options").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -6699,7 +6722,7 @@ const managedDrawerEl = document.getElementById("managed-drawer");
 const managedDrawerPanelEl = document.getElementById("managed-drawer-panel");
 document.getElementById("btn-managed").addEventListener("click", (e) => {
   e.stopPropagation();
-  setDrawerOpen(!state.drawerOpen);
+  setDrawerOpen(!state.drawerOpen, e.currentTarget);
 });
 document.getElementById("btn-drawer-close").addEventListener("click", () => setDrawerOpen(false));
 managedDrawerEl.addEventListener("cancel", (e) => {
@@ -6770,21 +6793,17 @@ if (!secureLogin) {
 }
 let authCloseTimer = 0;
 
-function openAuthModal() {
+function openAuthModal(invoker) {
   if (authSubmit.disabled && secureLogin) return;
   if (!secureLogin) {
     authError.textContent = bilingual("请使用 HTTPS 打开站点后再登录。", "Open this site over HTTPS to sign in.");
   }
   clearTimeout(authCloseTimer);
   if (!authModalEl.open) {
-    const authUserEl = document.getElementById("auth-user");
-    if (state.mobileAppMode) {
-      authUserEl?.removeAttribute("autofocus");
-    } else {
-      authUserEl?.setAttribute("autofocus", "");
-    }
+    document.getElementById("auth-user").toggleAttribute("autofocus", !state.mobileAppMode);
+    document.getElementById("btn-auth-close").toggleAttribute("autofocus", state.mobileAppMode);
     authModalEl.setAttribute("data-open", "false");
-    openNativeSheetDialog(authModalEl);
+    openNativeSheetDialog(authModalEl, invoker);
     syncMobileOverlayState();
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -6825,7 +6844,7 @@ function closeAuthModal() {
   authCloseTimer = setTimeout(finishClose, state.mobileAppMode ? 420 : 170);
 }
 
-document.getElementById("btn-auth").addEventListener("click", openAuthModal);
+document.getElementById("btn-auth").addEventListener("click", (e) => openAuthModal(e.currentTarget));
 document.getElementById("btn-auth-close").addEventListener("click", () => closeAuthModal());
 document.getElementById("btn-auth-cancel").addEventListener("click", () => closeAuthModal());
 authDialogEl.addEventListener("submit", async (event) => {
@@ -6869,7 +6888,8 @@ authModalEl.addEventListener("close", () => {
   authOtpField.hidden = true;
   authError.textContent = "";
   syncMobileOverlayState();
-  if (state.loggedIn && !state.mobileAppMode) document.getElementById("btn-admin").focus();
+  if (state.loggedIn && !state.mobileAppMode && !authModalEl.hasAttribute("aria-modal")
+    && !hasNativeSheet() && !openIOSSheet()) document.getElementById("btn-admin").focus();
 });
 let authPressedOutside = false;
 authModalEl.addEventListener("pointerdown", (e) => {
@@ -6883,18 +6903,19 @@ authModalEl.addEventListener("pointerup", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    if (state.mobileAppMode && isIOSSafariBrowser) {
-      if (authModalEl?.open) { closeAuthModal(); return; }
-      if (detailModalEl?.open) { dismissDetailModal(); return; }
-      if (managedDrawerEl?.open) { setDrawerOpen(false); return; }
+  // Native dialogs own the top layer and handle Escape through their cancel event.
+  if (e.key === "Escape" && !e.defaultPrevented && !hasNativeSheet()) {
+    const sheet = openIOSSheet();
+    if (sheet) {
+      e.preventDefault();
+      if (sheet === authModalEl) closeAuthModal();
+      else if (sheet === detailModalEl) dismissDetailModal();
+      else setDrawerOpen(false);
+      return;
     }
     if (state.probeMenuOpen) {
-      const menu = document.getElementById("probe-status-menu");
-      const restoreFocus = menu && menu.contains(document.activeElement);
       state.probeMenuOpen = false;
       renderProbeStatus();
-      if (restoreFocus) document.getElementById("probe-status-trigger")?.focus();
     }
     if (state.sortMenuOpen) {
       state.sortMenuOpen = false;
@@ -7077,32 +7098,62 @@ function syncIOSSheetGeometry(dialogEl) {
   dialogEl.style.setProperty("--sg-ios-sheet-bleed", `${bleed}px`);
 }
 
-function hasOpenIOSSheet() {
-  return Boolean(
-    state.mobileAppMode && isIOSSafariBrowser && (
-      managedDrawerEl?.open || detailModalEl?.open || authModalEl?.open
-    ),
-  );
+const sheetDialogs = [managedDrawerEl, detailModalEl, authModalEl];
+const iosSheetInvokers = new WeakMap();
+const iosSheetFocus = new WeakMap();
+let pendingSheetFocus = null;
+
+function openIOSSheet() {
+  // These absolute-positioned siblings stack in DOM order, with login above detail.
+  return sheetDialogs.findLast(dialog => dialog.open && dialog.hasAttribute("aria-modal"));
 }
 
-function syncIOSSheetBackgroundInert() {
+function hasNativeSheet() {
+  return sheetDialogs.some(dialog => dialog.matches(":modal"));
+}
+
+function syncStageBackgroundInert() {
   const stage = document.getElementById("sg-stage");
-  if (!stage || stage.getAttribute("data-loader-active") === "true") return;
-  const anyIOSSheetOpen = hasOpenIOSSheet();
-  for (const region of stage.querySelectorAll(":scope > :is(header, main, footer, nav)")) {
-    region.inert = anyIOSSheetOpen;
+  const sheet = openIOSSheet();
+  const native = hasNativeSheet();
+  const loading = stage.dataset.loaderActive === "true";
+  for (const region of stage.querySelectorAll(":scope > :is(header, main, footer, nav, #mobile-sheet-host)")) {
+    region.inert = loading || Boolean(sheet);
+  }
+  for (const dialog of sheetDialogs) {
+    dialog.inert = dialog.open && dialog.hasAttribute("aria-modal") && (native || dialog !== sheet);
+  }
+  if (native) return;
+  if (sheet) {
+    if (!sheet.contains(document.activeElement)) {
+      iosSheetFocus.get(sheet)?.focus({ preventScroll: true });
+      if (!sheet.contains(document.activeElement)) {
+        sheet.querySelector("[autofocus]").focus({ preventScroll: true });
+      }
+    }
+  } else if (!loading && pendingSheetFocus) {
+    const target = pendingSheetFocus;
+    pendingSheetFocus = null;
+    target.focus({ preventScroll: true });
   }
 }
 
-function openNativeSheetDialog(dialogEl) {
-  if (!dialogEl) return;
+function openNativeSheetDialog(dialogEl, invoker = document.activeElement) {
+  closeAllInlineSheets();
+  const currentSheet = openIOSSheet();
+  if (currentSheet?.contains(document.activeElement)) {
+    iosSheetFocus.set(currentSheet, document.activeElement);
+  }
   if (state.mobileAppMode && isIOSSafariBrowser) {
     syncIOSSheetGeometry(dialogEl);
+    iosSheetInvokers.set(dialogEl, invoker);
+    dialogEl.setAttribute("aria-modal", "true");
     dialogEl.show();
-    syncIOSSheetBackgroundInert();
+    syncStageBackgroundInert();
     return;
   }
   dialogEl.showModal();
+  syncStageBackgroundInert();
 }
 
 function hasOpenInlinePopover() {
@@ -7172,7 +7223,6 @@ function syncMobileOverlayState() {
     backdrop.setAttribute("data-open", String(inlinePopoverOpen));
   }
   syncMobileDockVisibility();
-  syncIOSSheetBackgroundInert();
 }
 
 function portalMobileMenus(toMobileHost) {
@@ -7266,7 +7316,7 @@ function syncMobileAppMode() {
   scheduleNavbarFit();
 }
 
-function attachSheetSwipeDismiss(panelEl, { getScrollEl, modalEl = null, backdropEl = null, onClose }) {
+function attachSheetSwipeDismiss(panelEl, { getScrollEl, modalEl, onClose }) {
   if (!panelEl) return;
 
   // iOS UISheetPresentationController-inspired state machine:
@@ -7329,23 +7379,13 @@ function attachSheetSwipeDismiss(panelEl, { getScrollEl, modalEl = null, backdro
     const sheetH = Math.max(200, panelEl.offsetHeight || 500);
     const progress = Math.max(0, Math.min(1, dy / (sheetH * 0.9)));
     const opacity = (1 - progress).toFixed(3);
-    if (modalEl) {
-      modalEl.setAttribute("data-dragging", "true");
-      modalEl.style.setProperty("--sg-sheet-backdrop", opacity);
-    } else if (backdropEl) {
-      backdropEl.style.transition = "none";
-      backdropEl.style.opacity = opacity;
-    }
+    modalEl.setAttribute("data-dragging", "true");
+    modalEl.style.setProperty("--sg-sheet-backdrop", opacity);
   };
 
   const clearBackdropDrag = () => {
-    if (modalEl) {
-      modalEl.removeAttribute("data-dragging");
-      modalEl.style.removeProperty("--sg-sheet-backdrop");
-    } else if (backdropEl) {
-      backdropEl.style.transition = "";
-      backdropEl.style.opacity = "";
-    }
+    modalEl.removeAttribute("data-dragging");
+    modalEl.style.removeProperty("--sg-sheet-backdrop");
   };
 
   const clearSettleTimer = () => {
@@ -7722,12 +7762,12 @@ function initMobileAppShell() {
   document.getElementById("dock-btn-managed")?.addEventListener("click", (e) => {
     e.stopPropagation();
     closeAllInlineSheets();
-    setDrawerOpen(!state.drawerOpen);
+    setDrawerOpen(!state.drawerOpen, e.currentTarget);
   });
   document.getElementById("dock-btn-auth")?.addEventListener("click", (e) => {
     e.stopPropagation();
     closeAllInlineSheets();
-    openAuthModal();
+    openAuthModal(e.currentTarget);
   });
 
   // Mark initial reveal animation done cleanly so CSS keyframes never contend with scroll transitions on iOS Safari.
@@ -7792,21 +7832,39 @@ function initMobileAppShell() {
   if (isIOSSafariBrowser) {
     const probes = ensureIOSViewportProbes();
     const syncOpenIOSSheets = () => {
-      for (const dlg of [managedDrawerEl, detailModalEl, authModalEl]) {
+      for (const dlg of sheetDialogs) {
         if (dlg?.open) syncIOSSheetGeometry(dlg);
       }
     };
-    for (const dlg of [managedDrawerEl, detailModalEl, authModalEl]) {
+    for (const dlg of sheetDialogs) {
       dlg?.addEventListener("touchmove", (e) => {
         if (state.mobileAppMode && e.target === dlg && e.cancelable) {
           e.preventDefault();
         }
       }, { passive: false });
       dlg?.addEventListener("close", () => {
+        if (dlg.open) return;
+        if (!dlg.hasAttribute("aria-modal")) {
+          syncStageBackgroundInert();
+          return;
+        }
+        dlg.removeAttribute("aria-modal");
         dlg.style.removeProperty("--sg-ios-sheet-top");
         dlg.style.removeProperty("--sg-ios-sheet-vh");
         dlg.style.removeProperty("--sg-ios-sheet-bleed");
-        syncIOSSheetBackgroundInert();
+        const invoker = iosSheetInvokers.get(dlg);
+        iosSheetInvokers.delete(dlg);
+        iosSheetFocus.delete(dlg);
+        if (!openIOSSheet()) {
+          if (invoker?.isConnected && invoker.getClientRects().length) {
+            pendingSheetFocus = invoker;
+          } else if (dlg === authModalEl && state.loggedIn) {
+            pendingSheetFocus = document.getElementById(state.mobileAppMode ? "dock-btn-admin" : "btn-admin");
+          } else {
+            pendingSheetFocus = document.getElementById("search-input");
+          }
+        }
+        syncStageBackgroundInert();
       });
     }
     if (probes && typeof ResizeObserver === "function") {
@@ -7828,7 +7886,7 @@ function initMobileAppShell() {
       syncOpenIOSSheets();
     }, { passive: true });
     window.addEventListener("scroll", () => {
-      if (hasOpenIOSSheet()) syncOpenIOSSheets();
+      if (openIOSSheet()) syncOpenIOSSheets();
     }, { passive: true });
     // If Safari is already in collapsed state on initial load, keep dock hidden immediately without flashing.
     syncIOSSafariBarDock({ instant: true });
@@ -7881,7 +7939,7 @@ function initMobileAppShell() {
   let scrollRaf = 0;
   let lastDockShowAt = 0;
   window.addEventListener("scroll", () => {
-    if (!state.mobileAppMode || hasOpenIOSSheet()) return;
+    if (!state.mobileAppMode || openIOSSheet()) return;
     if (hasOpenInlinePopover()) {
       const active = document.activeElement;
       const focusedInsideProbe = active instanceof Element && Boolean(document.getElementById("probe-status-menu")?.contains(active));

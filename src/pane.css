@@ -1284,6 +1284,14 @@ html:not(.dark) .sg-flag {
   #sg-stage[data-mobile-app="true"] .km-navbar .sg-desktop-only-nav {
     display: none;
   }
+  #sg-stage[data-mobile-app="true"][data-private-locked="true"] .km-navbar #btn-auth:not([hidden]) {
+    display: inline-flex;
+    min-width: 44px;
+    height: 44px;
+  }
+  #sg-stage[data-mobile-app="true"][data-private-locked="true"] .km-navbar #btn-auth-label {
+    display: inline;
+  }
   #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle {
     display: inline-flex;
   }

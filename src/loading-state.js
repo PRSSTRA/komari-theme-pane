@@ -443,7 +443,7 @@ function renderSlatEffectFrame(ctx, layout, {
   }
 }
 
-export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', statusEl } = {}) {
+export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', statusEl, onStageLoaderChange } = {}) {
   let currentEffect = normalizeEffect(effect);
   let currentLabel = label;
   let startedAt = 0;
@@ -470,9 +470,6 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
   function setStageLoaderActive(active, revealMode = null) {
     const stage = document.getElementById('sg-stage');
     if (!stage) return;
-    for (const region of stage.querySelectorAll(':scope > :is(header, main, footer, nav)')) {
-      region.inert = active;
-    }
     if (revealMode) stage.dataset.revealMode = revealMode;
     else stage.removeAttribute('data-reveal-mode');
     if (active) {
@@ -484,6 +481,7 @@ export function createGlobalLoader(overlayEl, { effect = 'drive', label = '', st
     } else {
       stage.removeAttribute('data-loader-active');
     }
+    onStageLoaderChange?.();
   }
 
   function ensureMarkup() {
