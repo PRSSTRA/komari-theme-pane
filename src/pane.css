@@ -367,6 +367,22 @@ html[data-theme-switching="true"] *::after {
   --field-rim: var(--glass-control-rim);
 }
 
+@media (pointer: coarse) {
+  /* Match the native placeholder's leading without overriding each field's type scale. */
+  #sg-stage input:is([data-slot="input"], [data-slot="input-group-control"]):is(:not([type]), [type="text"], [type="search"], [type="password"]) {
+    line-height: normal;
+  }
+
+  #probe-custom-seconds {
+    font-size: 11px;
+  }
+
+  /* Keep the grouped input's hit area independent of the height of its text line. */
+  #sg-stage input[data-slot="input-group-control"] {
+    align-self: stretch;
+  }
+}
+
 /* Interactive Pin / Unpin Button (Detail Modal) & Unpin Badge (Server List) */
 .sg-pin-btn .sg-pin-icon {
   transform: rotate(45deg);
@@ -1557,39 +1573,6 @@ button:disabled + .sg-tactile-label {
     width: 100%;
     height: 44px;
     padding-inline: 0.75rem;
-  }
-  #sg-stage[data-mobile-app="true"] #search-input,
-  #sg-stage[data-mobile-app="true"] #probe-custom-seconds,
-  #sg-stage[data-mobile-app="true"] #auth-user,
-  #sg-stage[data-mobile-app="true"] #auth-pass,
-  #sg-stage[data-mobile-app="true"] #auth-otp,
-  #sg-stage[data-mobile-app="true"] #input-hero-title,
-  #sg-stage[data-mobile-app="true"] #input-pinned-search {
-    font-size: 16px;
-  }
-  /* Keep input font-size at 16px to prevent iOS Safari focus-zoom, while matching placeholder text to 12px UI controls.
-     Compensate the (16px - 12px) / 2 = 2px baseline sag when empty so placeholder text aligns optically with leading icons. */
-  #sg-stage[data-mobile-app="true"] :is(
-    #search-input,
-    #probe-custom-seconds,
-    #auth-user,
-    #auth-pass,
-    #auth-otp,
-    #input-hero-title,
-    #input-pinned-search
-  ):placeholder-shown {
-    transform: translateY(-2px);
-  }
-  #sg-stage[data-mobile-app="true"] :is(
-    #search-input,
-    #probe-custom-seconds,
-    #auth-user,
-    #auth-pass,
-    #auth-otp,
-    #input-hero-title,
-    #input-pinned-search
-  )::placeholder {
-    font-size: 0.75rem;
   }
   #sg-stage[data-mobile-app="true"] :is(#btn-online-only, .sg-tactile-control:has(> #btn-online-only)) {
     grid-column: 2;
