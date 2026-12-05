@@ -2,6 +2,10 @@ import escapeHtml from 'escape-html';
 import morphdom from 'morphdom';
 import { bindTooltips, positionMenu } from './floating.js';
 import {
+  bindNativeTactileControl, bindTactileControls, createNativeTactileLabel, nativeTactileLabel,
+  renderTactileControl, showTactileError, tactileActivation, vibrateTap,
+} from './tactile.js';
+import {
   loadDashboard,
   normalizeNodes,
   watchTelemetry,
@@ -578,7 +582,7 @@ function renderTag(text) {
 function renderNodeBadge(content, { classes = "", tone = "text-muted-foreground", buttonAttrs } = {}) {
   const attrs = `data-slot="tag" class="${NODE_BADGE_CLASS}${tone ? ` ${tone}` : ""}${classes ? ` ${classes}` : ""}"`;
   return buttonAttrs
-    ? `<button type="button" ${attrs} ${buttonAttrs}>${content}</button>`
+    ? renderTactileControl(`<button type="button" data-tactile="tap" ${attrs} ${buttonAttrs}>${content}</button>`)
     : `<span ${attrs}>${content}</span>`;
 }
 
@@ -1425,22 +1429,13 @@ function openMapDetail(uuid) {
 function initWorldMapInteractions() {
   const canvas = mapCanvas;
   const tooltip = mapTooltip;
-  const canVibrate = typeof navigator.vibrate === "function";
-  let surface = canvas;
-  let hapticSwitch;
-  if (!canVibrate && navigator.maxTouchPoints > 0 && "switch" in HTMLInputElement.prototype) {
-    // A real tap on the label can activate its native switch; script .click() cannot.
-    const label = document.createElement("label");
+  const label = createNativeTactileLabel();
+  const surface = label ?? canvas;
+  const hapticSwitch = label?.firstElementChild;
+  if (label) {
     label.className = "absolute inset-0 block";
-    hapticSwitch = document.createElement("input");
-    hapticSwitch.type = "checkbox";
-    hapticSwitch.setAttribute("switch", "");
-    hapticSwitch.className = "absolute invisible pointer-events-none";
-    hapticSwitch.setAttribute("aria-hidden", "true");
-    hapticSwitch.tabIndex = -1;
     canvas.before(label);
-    label.append(canvas, hapticSwitch);
-    surface = label;
+    label.prepend(canvas);
   }
   let pointerDown = null;
 
@@ -1541,7 +1536,10 @@ function initWorldMapInteractions() {
   }, { capture: true });
 
   canvas.addEventListener("pointerdown", (e) => {
-    pointerDown = { id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY };
+    if (e.isTrusted) pointerDown = { id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (e.isTrusted && pointerDown?.id === e.pointerId) pointerDown.released = true;
   });
   canvas.addEventListener("pointercancel", (e) => {
     if (pointerDown?.id === e.pointerId) pointerDown = null;
@@ -1609,7 +1607,8 @@ function initWorldMapInteractions() {
     const localX = e.clientX - rect.left;
     const localY = e.clientY - rect.top;
     const hit = touchMode ? hitTestMapTouch(localX, localY) : hitTestMapCluster(localX, localY);
-    const tactileTap = hit && touchMode && e.isTrusted && down?.type === "touch" && !down.dragged;
+    const tactileTap = hit && e.isTrusted && down?.type === "touch" && down.released && !down.dragged
+      && (e.pointerType === "touch" ? e.pointerId === down.id : e.detail > 0);
     if (hapticSwitch && !tactileTap) e.preventDefault();
 
     if (!hit) {
@@ -1618,7 +1617,7 @@ function initWorldMapInteractions() {
     }
     e.stopPropagation();
 
-    if (canVibrate && tactileTap) triggerTactileHaptic(canvas, "tap", 5);
+    if (tactileTap) vibrateTap(10);
     if (!touchMode && hit.nodes.length === 1) {
       openMapDetail(hit.nodes[0].uuid);
       return;
@@ -2942,6 +2941,9 @@ function formatRefreshBadge(seconds, isZh) {
   return `${seconds}s`;
 }
 
+const ACTION_FEEDBACK_MS = 1800;
+const actionCheckIcon = `<svg class="sg-action-icon-check h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
+
 function setProbeCustomError(msg = "") {
   const input = document.getElementById("probe-custom-seconds");
   const errEl = document.getElementById("probe-custom-error");
@@ -2952,25 +2954,28 @@ function setProbeCustomError(msg = "") {
   }
 }
 
-function validateAndApplyCustomSeconds({ focusOnError = false } = {}) {
+function parseCustomRefreshSeconds(raw) {
+  const seconds = Number(raw);
+  return /^\d+$/.test(raw) && Number.isInteger(seconds) && seconds >= MIN_REFRESH_SECONDS && seconds <= MAX_REFRESH_SECONDS
+    ? seconds : null;
+}
+
+function validateAndApplyCustomSeconds({ focusOnError = false, touch } = {}) {
   const input = document.getElementById("probe-custom-seconds");
   if (!input) return false;
   const raw = input.value.trim();
   const isZh = state.lang === "zh-CN";
-  if (!raw) {
-    setProbeCustomError(isZh ? `请输入 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 之间的整数秒数` : `Enter a whole number between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS}`);
+  const n = parseCustomRefreshSeconds(raw);
+  if (n === null) {
+    setProbeCustomError(!raw
+      ? (isZh ? `请输入 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 之间的整数秒数` : `Enter a whole number between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS}`)
+      : (isZh ? `仅支持 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 秒的整数` : `Use an integer between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS} seconds`));
     if (focusOnError) input.focus();
-    return false;
-  }
-  const n = Number(raw);
-  if (!/^\d+$/.test(raw) || !Number.isInteger(n) || n < MIN_REFRESH_SECONDS || n > MAX_REFRESH_SECONDS) {
-    setProbeCustomError(isZh ? `仅支持 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 秒的整数` : `Use an integer between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS} seconds`);
-    if (focusOnError) input.focus();
+    showTactileError(input.closest('[data-slot="input-group"]'), touch);
     return false;
   }
   setProbeCustomError("");
-  setRefreshInterval(n);
-  return true;
+  return setRefreshInterval(n);
 }
 
 function renderProbeStatus({ syncCustomInput = false } = {}) {
@@ -3092,10 +3097,10 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
           </h2>
           <span id="probe-last-sync" class="mono-num shrink-0 text-[11px]" style="color: var(--muted-foreground);">—</span>
         </div>
-        <button id="probe-refresh-now" type="button" data-slot="button" data-variant="ghost" class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 items-center gap-1 px-1.5 text-[11px] font-medium">
+        ${renderTactileControl(`<button id="probe-refresh-now" type="button" data-tactile="tap" data-slot="button" data-variant="ghost" class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 items-center gap-1 px-1.5 text-[11px] font-medium">
           <svg id="probe-refresh-icon" aria-hidden="true" class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
           <span>${isZh ? "立即刷新" : "Refresh"}</span>
-        </button>
+        </button>`)}
       </div>
 
       <div class="sg-probe-summary-well flex items-center justify-between gap-2 px-2.5 py-2 text-[11px]">
@@ -3141,12 +3146,28 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
             <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 flex-1 items-center gap-1.5 px-2.5">
               <input id="probe-custom-seconds" name="seconds" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="probe-custom-error" placeholder="1–60" data-slot="input-group-control" class="mono-num w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" />
             </div>
-            <button id="probe-custom-apply" type="submit" data-slot="button" data-variant="outline" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-8 shrink-0 items-center justify-center px-2.5 text-[11px] font-medium">${isZh ? "应用" : "Apply"}</button>
+            ${renderTactileControl(`<button id="probe-custom-apply" type="submit" data-tactile="error" data-slot="button" data-variant="outline" class="sg-probe-apply rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-grid h-8 shrink-0 place-items-center px-2.5 text-[11px] font-medium">
+              <span class="sg-probe-apply-label">${isZh ? "应用" : "Apply"}</span>
+              <span class="sg-action-icon-stack" aria-hidden="true">${actionCheckIcon}</span>
+            </button>`)}
           </div>
           <p id="probe-custom-error" role="status" aria-live="polite" class="empty:hidden text-[11px]" style="color: var(--sg-danger);"></p>
+          <p id="probe-custom-success" role="status" class="sr-only"></p>
         </form>
       </div>
     `;
+
+    const customForm = menu.querySelector("#probe-custom-refresh-form");
+    const customInput = menu.querySelector("#probe-custom-seconds");
+    const customApply = menu.querySelector("#probe-custom-apply");
+    const customStatus = menu.querySelector("#probe-custom-success");
+    let customFeedbackTimer;
+    let lastAppliedMessage = "";
+    const resetCustomFeedback = () => {
+      clearTimeout(customFeedbackTimer);
+      customApply.removeAttribute("data-applied");
+      customStatus.textContent = "";
+    };
 
     menu.querySelector("#probe-refresh-now")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -3156,32 +3177,47 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         const sec = Number(btn.getAttribute("data-probe-interval"));
+        resetCustomFeedback();
         setProbeCustomError("");
         setRefreshInterval(sec);
         const input = document.getElementById("probe-custom-seconds");
         if (input && REFRESH_PRESET_SECONDS.includes(sec)) input.value = "";
       });
     });
-    const customForm = menu.querySelector("#probe-custom-refresh-form");
-    const customInput = menu.querySelector("#probe-custom-seconds");
-    customInput?.addEventListener("input", () => setProbeCustomError(""));
-    customInput?.addEventListener("blur", () => {
+    // Only a valid tap can activate the native switch. Submission handles
+    // validation and focus after that click, or with no switch on failure.
+    bindNativeTactileControl(customApply, () =>
+      parseCustomRefreshSeconds(customInput.value.trim()) !== null);
+    customInput.addEventListener("input", () => {
+      resetCustomFeedback();
+      setProbeCustomError("");
+    });
+    customInput.addEventListener("blur", () => {
       const val = customInput.value.trim();
       if (!val) {
         setProbeCustomError("");
         return;
       }
-      const n = Number(val);
-      if (!/^\d+$/.test(val) || !Number.isInteger(n) || n < MIN_REFRESH_SECONDS || n > MAX_REFRESH_SECONDS) {
+      if (parseCustomRefreshSeconds(val) === null) {
         setProbeCustomError(state.lang === "zh-CN"
           ? `仅支持 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 秒的整数`
           : `Use an integer between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS} seconds`);
       }
     });
-    customForm?.addEventListener("submit", (e) => {
+    customForm.addEventListener("submit", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      validateAndApplyCustomSeconds({ focusOnError: true });
+      const wasApplied = customApply.hasAttribute("data-applied");
+      resetCustomFeedback();
+      const touch = tactileActivation(e.submitter);
+      if (!validateAndApplyCustomSeconds({ focusOnError: true, touch })) return;
+      if (touch) vibrateTap();
+      if (wasApplied) void customApply.offsetWidth;
+      customApply.setAttribute("data-applied", "");
+      let message = isZh ? "刷新频率已应用" : "Refresh interval applied";
+      if (message === lastAppliedMessage) message += "\u00A0";
+      customStatus.textContent = lastAppliedMessage = message;
+      customFeedbackTimer = setTimeout(resetCustomFeedback, ACTION_FEEDBACK_MS);
     });
   }
 
@@ -3349,9 +3385,9 @@ function renderViewOptionsMenu() {
                   ${f.sub ? `<div class="mono-num truncate text-[10px]" style="color: var(--sg-subtle-fg);">${f.sub}</div>` : ""}
                 </div>
               </div>
-              <button type="button" role="switch" data-slot="switch" data-vo-sw="${f.key}" aria-labelledby="vo-label-${f.key}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+              ${renderTactileControl(`<button type="button" role="switch" data-tactile="tap" data-slot="switch" data-vo-sw="${f.key}" aria-labelledby="vo-label-${f.key}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
                 <span data-slot="switch-thumb"></span>
-              </button>
+              </button>`)}
             </div>
           `;
         }).join("")}
@@ -3470,19 +3506,21 @@ function renderPinnedNodesDrawer() {
   if (listEl.dataset.sig !== nodeSig) {
     listEl.dataset.sig = nodeSig;
     listEl.innerHTML = state.nodes.map((n) => `
-      <div data-pin-row="${escapeHtml(n.uuid)}" class="sg-event-row flex cursor-pointer items-center justify-between gap-2.5 rounded-sm px-2 py-1.5">
+      <div data-pin-row="${escapeHtml(n.uuid)}" data-tactile-row class="sg-event-row flex cursor-pointer items-center justify-between gap-2.5 rounded-sm px-2 py-1.5">
         <span class="flex min-w-0 flex-1 items-center gap-2">
           ${renderFlagBadge(n.region, "sm")}
           <span class="truncate text-xs" style="color: var(--foreground);">${escapeHtml(n.name)}</span>
         </span>
-        <button type="button" role="switch" data-slot="switch" data-pin-sw="${escapeHtml(n.uuid)}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${escapeHtml(n.name)}">
+        <button type="button" role="switch" data-tactile="tap" data-slot="switch" data-pin-sw="${escapeHtml(n.uuid)}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${escapeHtml(n.name)}">
           <span data-slot="switch-thumb"></span>
         </button>
+        ${nativeTactileLabel}
       </div>
     `).join("");
 
     listEl.querySelectorAll("[data-pin-row]").forEach((row) => {
       row.addEventListener("click", () => {
+        if (row.querySelector("[data-pin-sw]").disabled) return;
         togglePinnedNode(row.getAttribute("data-pin-row"));
       });
     });
@@ -3738,11 +3776,11 @@ function renderHeader() {
 
   // Render Panel-Grouped Managed Settings Cards once per language, then patch switches & tabs in-place for smooth animations
   const swContainer = document.getElementById("managed-switches");
-  const swHtml = (key, labelId) => `
-    <button type="button" role="switch" data-slot="switch" data-sw="${key}"${labelId ? ` aria-labelledby="${labelId}"` : ""} class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+  const swHtml = (key, labelId) => renderTactileControl(`
+    <button type="button" role="switch" data-tactile="tap" data-slot="switch" data-sw="${key}"${labelId ? ` aria-labelledby="${labelId}"` : ""} class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
       <span data-slot="switch-thumb"></span>
     </button>
-  `;
+  `);
 
   if (swContainer.dataset.langSig !== state.lang) {
     swContainer.dataset.langSig = state.lang;
@@ -4372,51 +4410,18 @@ function legacyCopyText(text, hostEl) {
   }
 }
 
-async function copyDetailUrl(nodeId, dialog) {
+async function copyDetailUrl(nodeId, dialog, isCurrent) {
   const url = detailRoutePattern.test(location.pathname) ? location.href : new URL(detailPath(nodeId), location.origin).href;
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(url);
-      return;
+      return true;
     } catch {
-      if (legacyCopyText(url, dialog)) return;
-      throw new Error("Clipboard unavailable");
+      // A superseded rejection must not write to the clipboard or move focus via the fallback.
+      if (!isCurrent()) return false;
     }
   }
-  if (!legacyCopyText(url, dialog)) throw new Error("Clipboard unavailable");
-}
-
-function triggerTactileHaptic(hostEl, pattern = "tap", tapDurationMs = 10) {
-  try {
-    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      navigator.vibrate(pattern === "error" ? [12, 40, 12] : tapDurationMs);
-      return;
-    }
-    if (!state.mobileAppMode) return;
-    // Legacy copy-button fallback; newer WebKit rejects haptics from script
-    // clicks, even immediately after a user gesture.
-    const scope = hostEl || document.body;
-    let label = scope.querySelector(":scope > .sg-haptic-switch");
-    if (!label) {
-      label = document.createElement("label");
-      label.className = "sg-haptic-switch";
-      label.setAttribute("aria-hidden", "true");
-      label.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;";
-      const input = document.createElement("input");
-      input.type = "checkbox";
-      input.setAttribute("switch", "");
-      input.tabIndex = -1;
-      input.setAttribute("aria-hidden", "true");
-      label.appendChild(input);
-      label.addEventListener("click", (ev) => ev.stopPropagation());
-      scope.appendChild(label);
-    }
-    const prevFocus = document.activeElement;
-    label.click();
-    if (prevFocus instanceof HTMLElement && document.activeElement !== prevFocus) {
-      prevFocus.focus({ preventScroll: true });
-    }
-  } catch {}
+  return legacyCopyText(url, dialog);
 }
 
 let lastCopyAnnouncedMessage = "";
@@ -5903,10 +5908,10 @@ function renderDetailModal({ readoutsOnly = false, invoker } = {}) {
           ${node.public_remark ? `<div class="mt-0.5 truncate text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.public_remark)}</div>` : ""}
         </div>
         <div class="sg-detail-head-actions flex shrink-0 items-center gap-1">
-          <button id="btn-copy-detail" type="button" data-slot="button" data-variant="ghost" class="sg-copy-btn inline-flex h-7 min-w-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${bilingual("复制链接", "Copy link")}" title="${bilingual("复制链接", "Copy link")}">
-            <span class="sg-copy-icon-stack" aria-hidden="true">
+          <button id="btn-copy-detail" type="button" data-tactile="result" data-slot="button" data-variant="ghost" class="sg-copy-btn inline-flex h-7 min-w-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${bilingual("复制链接", "Copy link")}" title="${bilingual("复制链接", "Copy link")}">
+            <span class="sg-action-icon-stack" aria-hidden="true">
               <svg class="sg-copy-icon-link h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l2-2"/></svg>
-              <svg class="sg-copy-icon-check h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+              ${actionCheckIcon}
               <svg class="sg-copy-icon-fail h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
             </span>
             <span class="sg-copy-label">${bilingual("复制链接", "Copy link")}</span>
@@ -6749,38 +6754,46 @@ function renderDetailModal({ readoutsOnly = false, invoker } = {}) {
   const copyStatus = document.getElementById("detail-copy-status");
   const copyLabelDefault = copyLabel.textContent;
   let copyFeedbackTimer;
-  copyButton.addEventListener("click", async () => {
-    // Request feedback before the asynchronous clipboard operation.
-    triggerTactileHaptic(dialog, "tap");
-    let ok = false;
-    try {
-      await copyDetailUrl(node.uuid, dialog);
-      ok = true;
-    } catch {
-      triggerTactileHaptic(dialog, "error");
-    }
-    const message = ok ? bilingual("已复制", "Copied") : bilingual("复制失败", "Copy failed");
-    const compactMessage = ok ? bilingual("已复制", "Copied") : bilingual("失败", "Failed");
-    clearTimeout(copyFeedbackTimer);
+  let copyAttempt = 0;
+  const resetCopyFeedback = () => {
     copyButton.removeAttribute("data-copied");
     copyButton.removeAttribute("data-failed");
+    copyLabel.textContent = copyLabelDefault;
     copyStatus.textContent = "";
+  };
+  copyButton.addEventListener("click", async () => {
+    const touch = tactileActivation(copyButton);
+    const attempt = ++copyAttempt;
+    const isCurrent = () => attempt === copyAttempt && copyButton.isConnected
+      && modal.open && state.selectedNodeId === node.uuid;
+    clearTimeout(copyFeedbackTimer);
+    resetCopyFeedback();
+    let ok;
+    try {
+      ok = await copyDetailUrl(node.uuid, dialog, isCurrent);
+    } catch {
+      ok = false;
+    }
+    if (!isCurrent()) return;
+    const message = ok ? bilingual("已复制", "Copied") : bilingual("复制失败", "Copy failed");
+    const compactMessage = ok ? bilingual("已复制", "Copied") : bilingual("失败", "Failed");
     void copyButton.offsetWidth;
     copyLabel.textContent = message;
     if (copyFeedback) copyFeedback.textContent = compactMessage;
     copyButton.setAttribute(ok ? "data-copied" : "data-failed", "");
-    let announced = message;
-    if (announced === lastCopyAnnouncedMessage) announced += "\u00A0";
-    lastCopyAnnouncedMessage = announced;
+    if (touch && modal.dataset.open === "true") {
+      if (ok) vibrateTap(10);
+      else showTactileError(copyButton, touch);
+    }
     requestAnimationFrame(() => {
+      if (!isCurrent()) return;
+      const announced = message === lastCopyAnnouncedMessage ? `${message}\u00A0` : message;
+      lastCopyAnnouncedMessage = announced;
       copyStatus.textContent = announced;
     });
     copyFeedbackTimer = setTimeout(() => {
-      copyButton.removeAttribute("data-copied");
-      copyButton.removeAttribute("data-failed");
-      copyLabel.textContent = copyLabelDefault;
-      copyStatus.textContent = "";
-    }, 1800);
+      if (isCurrent()) resetCopyFeedback();
+    }, ACTION_FEEDBACK_MS);
   });
   const detailPinBtn = document.getElementById("btn-detail-pin");
   if (detailPinBtn) {
@@ -6865,6 +6878,8 @@ function renderAll({ syncCharts = false } = {}) {
 }
 
 // ---- Event Listeners ----
+bindTactileControls();
+
 let themeTransitionSeq = 0;
 
 function applyAppearanceChange(nextAppearance, { persist = true } = {}) {
@@ -7038,30 +7053,81 @@ const authModalEl = document.getElementById("auth-modal");
 const authDialogEl = document.getElementById("auth-dialog");
 const authSubmit = document.getElementById("btn-auth-submit");
 const authError = document.getElementById("auth-error");
+const authStatus = document.getElementById("auth-status");
+const authFields = document.getElementById("auth-fields");
+const authUser = document.getElementById("auth-user");
+const authPass = document.getElementById("auth-pass");
 const authOtp = document.getElementById("auth-otp");
 const authOtpField = document.getElementById("auth-otp-field");
+const authInputs = [authUser, authPass, authOtp];
 const secureLogin = window.isSecureContext;
 if (!secureLogin) {
   authSubmit.disabled = true;
   for (const input of authDialogEl.querySelectorAll("input")) input.disabled = true;
 }
 let authCloseTimer = 0;
+let authView = null;
+
+function describeAuthError(input, errorId) {
+  input.setAttribute("aria-invalid", String(Boolean(errorId)));
+  if (errorId) input.setAttribute("aria-describedby", errorId);
+  else input.removeAttribute("aria-describedby");
+}
+
+function setAuthFieldError(input, message = "") {
+  const error = document.getElementById(`${input.id}-error`);
+  error.textContent = message;
+  describeAuthError(input, message && error.id);
+}
+
+function clearAuthFormError(editedInput) {
+  if (!authError.textContent) return;
+  const sharesError = input => input.getAttribute("aria-describedby") === authError.id;
+  // Editing clears a field/group error only if that input helped cause it.
+  // Form-level errors have no field associations and still clear on any edit.
+  if (editedInput && !sharesError(editedInput) && authInputs.some(sharesError)) return;
+  authError.textContent = "";
+  for (const input of authInputs) {
+    if (sharesError(input)) describeAuthError(input);
+  }
+}
+
+function resetAuthForm() {
+  authDialogEl.reset();
+  authOtp.disabled = true;
+  authOtpField.hidden = true;
+  clearAuthFormError();
+  for (const input of authInputs) setAuthFieldError(input);
+}
+
+function missingAuthFieldMessage(input) {
+  if (input.disabled || !input.validity.valueMissing) return "";
+  if (input === authUser) return bilingual("请输入用户名。", "Enter your username.");
+  if (input === authPass) return bilingual("请输入密码。", "Enter your password.");
+  return bilingual("请输入两步验证码。", "Enter your two-factor code.");
+}
 
 function openAuthModal(invoker) {
-  if (authSubmit.disabled && secureLogin) return;
+  if (!authView || authView.closing || !authModalEl.open) {
+    // A new presentation can start before the previous close event.
+    if (authView) resetAuthForm();
+    authView = { revision: 0, attempted: false, closing: false };
+  }
+  const view = authView;
   if (!secureLogin) {
     authError.textContent = bilingual("请使用 HTTPS 打开站点后再登录。", "Open this site over HTTPS to sign in.");
   }
   clearTimeout(authCloseTimer);
+  authCloseTimer = 0;
   if (!authModalEl.open) {
-    document.getElementById("auth-user").toggleAttribute("autofocus", !state.mobileAppMode);
+    authUser.toggleAttribute("autofocus", !state.mobileAppMode);
     document.getElementById("btn-auth-close").toggleAttribute("autofocus", state.mobileAppMode);
     authModalEl.setAttribute("data-open", "false");
     openNativeSheetDialog(authModalEl, invoker);
     syncMobileOverlayState();
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        if (authModalEl.open) authModalEl.setAttribute("data-open", "true");
+        if (authView === view && !view.closing && authModalEl.open) authModalEl.setAttribute("data-open", "true");
       });
     });
   } else {
@@ -7071,60 +7137,111 @@ function openAuthModal(invoker) {
 }
 
 function closeAuthModal() {
-  if (!authModalEl.open) {
+  const view = authView;
+  if (!view || view.closing || !authModalEl.open) {
     syncMobileOverlayState();
     return;
   }
+  view.closing = true;
   authModalEl.setAttribute("data-open", "false");
   syncMobileOverlayState();
   clearTimeout(authCloseTimer);
   const finishClose = () => {
+    if (authView !== view || !authModalEl.open) return;
     clearTimeout(authCloseTimer);
-    if (authModalEl.getAttribute("data-open") === "false" && authModalEl.open) {
-      authModalEl.close();
-      syncMobileOverlayState();
-    }
+    authModalEl.close();
+    syncMobileOverlayState();
   };
-  if (state.mobileAppMode) {
-    const transitions = authModalEl.getAnimations({ subtree: true }).filter(({ effect }) =>
-      effect?.target === authDialogEl || effect?.target === authModalEl
-    );
-    if (transitions.length) {
-      Promise.allSettled(transitions.map((tr) => tr.finished)).then(finishClose);
-      authCloseTimer = setTimeout(finishClose, 480);
-      return;
-    }
-  }
-  authCloseTimer = setTimeout(finishClose, state.mobileAppMode ? 420 : 170);
+  const transitions = state.mobileAppMode ? authModalEl.getAnimations({ subtree: true }).filter(({ effect }) =>
+    effect?.target === authDialogEl || effect?.target === authModalEl
+  ) : [];
+  authCloseTimer = setTimeout(finishClose, transitions.length ? 480 : state.mobileAppMode ? 420 : 170);
+  if (transitions.length) Promise.allSettled(transitions.map((tr) => tr.finished)).then(finishClose);
 }
 
 document.getElementById("btn-auth").addEventListener("click", (e) => openAuthModal(e.currentTarget));
 document.getElementById("btn-auth-close").addEventListener("click", () => closeAuthModal());
 document.getElementById("btn-auth-cancel").addEventListener("click", () => closeAuthModal());
+authFields.addEventListener("input", (event) => {
+  if (!authView || authView.closing) return;
+  authView.revision++;
+  clearAuthFormError(event.target);
+  if (authView.attempted) setAuthFieldError(event.target, missingAuthFieldMessage(event.target));
+});
+authDialogEl.addEventListener("invalid", (event) => {
+  if (!authView || authView.closing || authSubmit.disabled || !event.target.validity.valueMissing) return;
+  authView.attempted = true;
+  // Let native validation focus the first missing field; present every field's
+  // own error, but clear the old server result and give tactile feedback once.
+  if (event.target === authDialogEl.querySelector("input:invalid")) {
+    clearAuthFormError();
+    showTactileError(authFields, tactileActivation(authSubmit));
+  }
+  setAuthFieldError(event.target, missingAuthFieldMessage(event.target));
+}, true);
 authDialogEl.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!secureLogin || authSubmit.disabled) return;
+  if (!secureLogin || authSubmit.disabled || !authView || authView.closing) return;
+  const view = authView;
+  const revision = view.revision;
+  view.attempted = true;
+  const touch = tactileActivation(event.submitter);
   const credentials = Object.fromEntries(new FormData(authDialogEl));
-  authError.textContent = "";
+  clearAuthFormError();
+  for (const input of authInputs) setAuthFieldError(input);
   authSubmit.disabled = true;
+  authStatus.textContent = bilingual("正在登录…", "Signing in…");
   try {
     const { status } = await login(credentials);
     if (status === 'success') {
-      authDialogEl.reset();
-      await refreshDashboard().catch(() => {});
-      closeAuthModal();
-    } else {
-      if (!authModalEl.open || authModalEl.getAttribute("data-open") !== "true") return;
-      authOtpField.hidden = false;
-      authOtp.disabled = false;
-      if (status === '2fa_invalid') authError.textContent = bilingual("验证码无效", "Invalid two-factor code");
-      authOtp.focus();
+      if (authView === view && !view.closing && authModalEl.open) {
+        if (touch && authModalEl.dataset.open === "true") vibrateTap();
+        authDialogEl.reset();
+      }
+      const loggedIn = await refreshDashboard().catch(() => false);
+      if (authView === view || loggedIn) closeAuthModal();
+      return;
     }
-  } catch {
-    if (authModalEl.open && authModalEl.getAttribute("data-open") === "true") {
-      authError.textContent = bilingual("登录失败，请确认账号和密码后重试。", "Sign-in failed. Check your credentials and try again.");
+    // Input events also invalidate edit-and-revert; comparing values covers
+    // autofill changes that did not emit input. Neither check gates the session cookie.
+    if (authView !== view || view.closing || !authModalEl.open || view.revision !== revision
+      || authInputs.some(input => !input.disabled && input.value !== credentials[input.name])) return;
+
+    switch (status) {
+      case "2fa_required":
+      case "2fa_invalid":
+        authOtpField.hidden = false;
+        authOtp.disabled = false;
+        if (status === "2fa_invalid") {
+          authError.textContent = bilingual("验证码无效。", "Invalid two-factor code.");
+          describeAuthError(authOtp, authError.id);
+          showTactileError(authFields, touch);
+        }
+        authOtp.focus();
+        break;
+      case "invalid_credentials":
+        authError.textContent = bilingual("用户名或密码不正确。", "The username or password is incorrect.");
+        describeAuthError(authUser, authError.id);
+        describeAuthError(authPass, authError.id);
+        showTactileError(authFields, touch);
+        break;
+      case "network_error":
+        authError.textContent = bilingual("无法连接服务器，请检查网络后重试。", "Could not reach the server. Check your connection and try again.");
+        break;
+      case "timeout":
+        authError.textContent = bilingual("登录请求超时，请重试。", "The sign-in request timed out. Try again.");
+        break;
+      case "rate_limited":
+        authError.textContent = bilingual("登录请求过多，请稍后重试。", "Too many sign-in requests. Try again later.");
+        break;
+      case "password_disabled":
+        authError.textContent = bilingual("此站点已禁用密码登录。", "This site has disabled password sign-in.");
+        break;
+      default:
+        authError.textContent = bilingual("服务器暂时无法处理登录，请稍后重试。", "The server could not complete sign-in. Try again later.");
     }
   } finally {
+    authStatus.textContent = "";
     authSubmit.disabled = false;
   }
 });
@@ -7135,12 +7252,11 @@ authModalEl.addEventListener("cancel", (e) => {
   }
 });
 authModalEl.addEventListener("close", () => {
+  if (authModalEl.open) return;
+  authView = null;
   authModalEl.setAttribute("data-open", "false");
   authModalEl.returnValue = "";
-  authDialogEl.reset();
-  authOtp.disabled = true;
-  authOtpField.hidden = true;
-  authError.textContent = "";
+  resetAuthForm();
   syncMobileOverlayState();
   if (state.loggedIn && !state.mobileAppMode && !authModalEl.hasAttribute("aria-modal")
     && !hasNativeSheet() && !openIOSSheet()) document.getElementById("btn-admin").focus();
@@ -7594,7 +7710,7 @@ function attachSheetSwipeDismiss(panelEl, { getScrollEl, modalEl, onClose }) {
   let settleTimer = 0;
 
   const isHeadInteractive = (target) =>
-    Boolean(target?.closest?.("button, a, input, select, textarea, [role='switch'], [role='slider']"));
+    Boolean(target?.closest?.("button, a, input, select, textarea, [role='switch'], [role='slider'], .sg-tactile-label"));
   const isNativeRangeOrInput = (target) =>
     Boolean(target?.closest?.("input[type='range'], select, textarea, [role='slider']"));
 
@@ -9005,7 +9121,7 @@ async function refreshDashboard() {
     detailNodesReady = true;
   }
   renderAll();
-  if (state.privateSite) return;
+  if (state.privateSite) return loggedIn;
   syncDetailRoute();
   void loadPingNodeIds().then(ids => {
     if (version !== dashboardVersion) return;
@@ -9063,6 +9179,7 @@ async function refreshDashboard() {
     intervalMs: normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) * 1000,
     pauseWhenHidden: true,
   });
+  return loggedIn;
 }
 
 bindTooltips(document.getElementById('sg-tooltip'));

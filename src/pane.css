@@ -376,14 +376,12 @@ html[data-theme-switching="true"] *::after {
 .sg-pin-btn[data-pinned="true"] {
   color: var(--sg-danger);
 }
-@media (hover: hover) {
-  .sg-pin-btn:not([data-pinned="true"]):hover {
-    background-color: var(--hover);
-    color: var(--foreground);
-  }
-  .sg-pin-btn[data-pinned="true"]:hover {
-    background-color: color-mix(in oklch, var(--sg-danger) 16%, transparent);
-  }
+:where([data-pointer-hover]) .sg-pin-btn:not([data-pinned="true"]):is(:hover, :has(+ .sg-tactile-label:hover)) {
+  background-color: var(--hover);
+  color: var(--foreground);
+}
+:where([data-pointer-hover]) .sg-pin-btn[data-pinned="true"]:is(:hover, :has(+ .sg-tactile-label:hover)) {
+  background-color: color-mix(in oklch, var(--sg-danger) 16%, transparent);
 }
 .sg-pin-btn[data-pinned="true"] .sg-pin-icon {
   transform: rotate(0deg);
@@ -397,14 +395,12 @@ html[data-theme-switching="true"] *::after {
 .sg-pin-badge-btn:focus-visible {
   box-shadow: 0 0 0 1px var(--background), 0 0 0 3px var(--focus-line);
 }
-@media (hover: hover) {
-  .sg-pin-badge-btn:hover {
-    background-color: color-mix(in oklch, var(--sg-danger) 15%, transparent);
-    color: var(--sg-danger);
-    box-shadow:
-      inset 0 1px 0 var(--glass-state-rim),
-      0 0 0 1px color-mix(in oklch, var(--sg-danger) 42%, transparent);
-  }
+:where([data-pointer-hover]) .sg-pin-badge-btn:is(:hover, :has(+ .sg-tactile-label:hover)) {
+  background-color: color-mix(in oklch, var(--sg-danger) 15%, transparent);
+  color: var(--sg-danger);
+  box-shadow:
+    inset 0 1px 0 var(--glass-state-rim),
+    0 0 0 1px color-mix(in oklch, var(--sg-danger) 42%, transparent);
 }
 
 /* Remove the light rims without changing the Solid Glass shading or focus rings. */
@@ -1016,11 +1012,72 @@ html:not(.dark) .sg-flag {
     0 0 0 1px var(--sg-subpane-edge),
     0 1px 2px var(--glass-contact);
 }
-#probe-custom-seconds[aria-invalid="true"] {
+#probe-custom-seconds[aria-invalid="true"],
+#auth-fields [data-slot="input"][aria-invalid="true"] {
   color: var(--sg-danger);
 }
-[data-slot="input-group"]:has(#probe-custom-seconds[aria-invalid="true"]) {
+[data-slot="input-group"]:has(#probe-custom-seconds[aria-invalid="true"]),
+#auth-fields [data-slot="input"][aria-invalid="true"] {
   border-color: var(--sg-danger);
+}
+#auth-fields [data-slot="input"][aria-invalid="true"] {
+  -webkit-text-fill-color: var(--sg-danger);
+}
+
+/* Native touch hit areas overlay (rather than contain) the semantic buttons. */
+.sg-tactile-control {
+  display: inline-flex;
+  flex: none;
+}
+.sg-tactile-control,
+[data-tactile-row]:has(> .sg-tactile-label) {
+  position: relative;
+}
+.sg-tactile-control:has(> #btn-theme-toggle) {
+  display: none;
+}
+.sg-tactile-label {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.sg-tactile-hit {
+  position: absolute;
+  inset: 0;
+}
+button:disabled + .sg-tactile-label {
+  pointer-events: none;
+}
+/* Restore the adjacent button's hover on touch-switch devices with a mouse or trackpad. */
+:where([data-pointer-hover]) [data-slot="button"][data-variant="outline"]:enabled:has(+ .sg-tactile-label:hover) {
+  background-color: color-mix(in oklch, var(--foreground) 12%, transparent);
+}
+:where([data-pointer-hover]) :is([data-slot="button"][data-variant="ghost"], [data-slot="toggle"]):enabled:has(+ .sg-tactile-label:hover) {
+  color: var(--foreground);
+}
+:where([data-pointer-hover]) [data-slot="button"][data-variant="ghost"]:enabled:has(+ .sg-tactile-label:hover) {
+  background-color: var(--accent);
+}
+.sg-tactile-switch {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sg-tactile-error,
+  .sg-copy-btn[data-failed].sg-tactile-error {
+    animation: sg-tactile-error 260ms ease-out;
+  }
+}
+@keyframes sg-tactile-error {
+  from, to { transform: translateX(0); }
+  15% { transform: translateX(-4px); }
+  32% { transform: translateX(4px); }
+  49% { transform: translateX(-3px); }
+  65% { transform: translateX(2px); }
+  80% { transform: translateX(-1px); }
 }
 .sg-probe-compact {
   display: none;
@@ -1041,8 +1098,8 @@ html:not(.dark) .sg-flag {
 .km-navbar[data-nav-compact="3"] #theme-tabs {
   display: none;
 }
-.km-navbar[data-nav-compact="2"] #btn-theme-toggle,
-.km-navbar[data-nav-compact="3"] #btn-theme-toggle {
+.km-navbar:is([data-nav-compact="2"], [data-nav-compact="3"])
+  :is(#btn-theme-toggle, .sg-tactile-control:has(> #btn-theme-toggle)) {
   display: inline-flex;
 }
 .km-navbar[data-nav-compact="3"] .sg-probe-verbose {
@@ -1062,7 +1119,7 @@ html:not(.dark) .sg-flag {
 .sg-copy-btn {
   position: relative;
 }
-.sg-copy-icon-stack {
+.sg-action-icon-stack {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -1074,9 +1131,12 @@ html:not(.dark) .sg-flag {
     opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.sg-copy-icon-stack svg {
+.sg-action-icon-stack svg {
   position: absolute;
   inset: 0;
+}
+.sg-action-icon-stack svg,
+.sg-probe-apply-label {
   transition:
     opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -1085,19 +1145,22 @@ html:not(.dark) .sg-flag {
   opacity: 1;
   transform: scale(1) rotate(0deg);
 }
-.sg-copy-icon-check,
+.sg-action-icon-check,
 .sg-copy-icon-fail {
   opacity: 0;
   transform: scale(0.55) rotate(-14deg);
 }
-.sg-copy-btn[data-copied] {
+.sg-copy-btn[data-copied],
+.sg-probe-apply[data-applied] {
   color: var(--sg-success);
 }
-.sg-copy-btn[data-copied] .sg-copy-icon-link {
+.sg-copy-btn[data-copied] .sg-copy-icon-link,
+.sg-probe-apply[data-applied] .sg-probe-apply-label {
   opacity: 0;
   transform: scale(0.55) rotate(14deg);
 }
-.sg-copy-btn[data-copied] .sg-copy-icon-check {
+.sg-copy-btn[data-copied] .sg-action-icon-check,
+.sg-probe-apply[data-applied] .sg-action-icon-check {
   opacity: 1;
   transform: scale(1) rotate(0deg);
 }
@@ -1112,26 +1175,30 @@ html:not(.dark) .sg-flag {
   opacity: 1;
   transform: scale(1) rotate(0deg);
 }
+.sg-probe-apply > span {
+  grid-area: 1 / 1;
+}
 .sg-copy-feedback {
   display: none;
 }
-@keyframes sg-copy-pop {
+@keyframes sg-action-pop {
   0% { transform: scale(0.92); }
   55% { transform: scale(1.04); }
   100% { transform: scale(1); }
 }
-.sg-copy-btn:is([data-copied], [data-failed]) {
-  animation: sg-copy-pop 260ms cubic-bezier(0.22, 1, 0.36, 1);
+@media (prefers-reduced-motion: no-preference) {
+  .sg-copy-btn:is([data-copied], [data-failed]),
+  .sg-probe-apply[data-applied] {
+    animation: sg-action-pop 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sg-copy-icon-stack,
-  .sg-copy-icon-stack svg,
+  .sg-action-icon-stack,
+  .sg-action-icon-stack svg,
+  .sg-probe-apply-label,
   .sg-copy-feedback {
     transition-duration: 100ms;
     transform: none !important;
-  }
-  .sg-copy-btn:is([data-copied], [data-failed]) {
-    animation: none;
   }
 }
 .sg-sheet-handle-bar,
@@ -1292,7 +1359,8 @@ html:not(.dark) .sg-flag {
   #sg-stage[data-mobile-app="true"][data-private-locked="true"] .km-navbar #btn-auth-label {
     display: inline;
   }
-  #sg-stage[data-mobile-app="true"] .km-navbar #btn-theme-toggle {
+  #sg-stage[data-mobile-app="true"] .km-navbar
+    :is(#btn-theme-toggle, .sg-tactile-control:has(> #btn-theme-toggle)) {
     display: inline-flex;
   }
   #sg-stage[data-mobile-app="true"] .km-navbar #probe-status-trigger,
@@ -1523,9 +1591,11 @@ html:not(.dark) .sg-flag {
   )::placeholder {
     font-size: 0.75rem;
   }
-  #sg-stage[data-mobile-app="true"] #btn-online-only {
+  #sg-stage[data-mobile-app="true"] :is(#btn-online-only, .sg-tactile-control:has(> #btn-online-only)) {
     grid-column: 2;
     grid-row: 1;
+  }
+  #sg-stage[data-mobile-app="true"] #btn-online-only {
     width: 100%;
     height: 44px;
     padding-inline: 0.75rem;
@@ -1828,7 +1898,7 @@ html:not(.dark) .sg-flag {
       opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
       transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  #sg-stage[data-mobile-app="true"] #btn-copy-detail:is([data-copied], [data-failed]) .sg-copy-icon-stack {
+  #sg-stage[data-mobile-app="true"] #btn-copy-detail:is([data-copied], [data-failed]) .sg-action-icon-stack {
     opacity: 0;
     transform: scale(0.55);
   }

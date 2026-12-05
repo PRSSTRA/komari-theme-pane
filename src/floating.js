@@ -23,6 +23,11 @@ export async function positionMenu(anchor, menu, placement = 'bottom-end', { fix
   menu.style.right = 'auto';
 }
 
+// The visible button and the native touch target are siblings.
+function hoverTarget(node) {
+  return node?.closest?.('.sg-tactile-label')?.previousElementSibling ?? node;
+}
+
 export function bindTooltips(tip) {
   let trigger;
   let timer;
@@ -35,9 +40,8 @@ export function bindTooltips(tip) {
     if (tip.matches(':popover-open')) tip.hidePopover();
   }
 
-  function enter(event) {
-    if (event.pointerType === 'touch') return;
-    const next = event.target.closest('[title], [data-tooltip]');
+  function enter(event, target = event.target) {
+    const next = target.closest('[title], [data-tooltip]');
     if (next === trigger) return;
     hide();
     if (!next || (event.type === 'focusin' && !next.matches(':focus-visible'))) return;
@@ -61,13 +65,20 @@ export function bindTooltips(tip) {
     }, event.type === 'focusin' ? 0 : 160);
   }
 
-  document.addEventListener('pointerover', enter);
+  document.addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
+    document.documentElement.toggleAttribute('data-pointer-hover', true);
+    enter(event, hoverTarget(event.target));
+  });
   document.addEventListener('focusin', enter);
   document.addEventListener('pointerout', event => {
-    if (trigger && !trigger.contains(event.relatedTarget)) hide();
+    if (event.pointerType !== 'touch' && trigger && !trigger.contains(hoverTarget(event.relatedTarget))) hide();
   });
   document.addEventListener('focusout', hide);
-  document.addEventListener('pointerdown', hide);
+  document.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'touch') document.documentElement.removeAttribute('data-pointer-hover');
+    hide();
+  });
   document.addEventListener('scroll', hide, true);
   document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
 }

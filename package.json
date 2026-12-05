@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "check": "node scripts/check-design.mjs",
-    "test": "node --test scripts/telemetry.test.mjs",
+    "test": "node --test scripts/telemetry.test.mjs scripts/login.test.mjs",
     "build": "vite build",
     "verify": "npm run check && npm test && npm run build && node scripts/check-design.mjs --dist",
     "package": "npm run verify && mkdir -p temp && zip -q -r -FS \"temp/komari-theme-pane-${npm_package_version}.zip\" komari-theme.json preview.png LICENSE dist"

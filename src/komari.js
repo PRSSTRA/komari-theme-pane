@@ -83,17 +83,42 @@ export async function loadDashboard() {
 }
 
 export async function login({ username, password, twoFactorCode }) {
-  const path = '/api/login';
-  const response = await fetchKomari(path, {
-    ...postJson({ username, password, '2fa_code': twoFactorCode }),
-    mode: 'same-origin',
-    redirect: 'error',
-  });
-  const body = await readJson(response, path);
-  if (response.ok && body?.status === 'success') return { status: 'success' };
-  if (response.status === 401 && body?.message === '2FA code is required') return { status: '2fa_required' };
-  if (response.status === 401 && body?.message === 'Invalid 2FA code') return { status: '2fa_invalid' };
-  throw responseError(response, path, body);
+  let response;
+  try {
+    response = await fetchKomari('/api/login', {
+      ...postJson({ username, password, '2fa_code': twoFactorCode }),
+      mode: 'same-origin',
+      redirect: 'manual',
+    });
+  } catch (error) {
+    return { status: error.name === 'TimeoutError' ? 'timeout' : 'network_error' };
+  }
+  if (response.status === 429) return { status: 'rate_limited' };
+  if (response.status === 408) return { status: 'timeout' };
+  if (response.status >= 500) return { status: 'server_error' };
+  if (response.type === 'opaqueredirect') return { status: 'protocol_error' };
+
+  let body;
+  try {
+    body = await response.json();
+  } catch (error) {
+    if (error.name === 'TimeoutError') return { status: 'timeout' };
+    return { status: error.name === 'SyntaxError' ? 'protocol_error' : 'network_error' };
+  }
+  if (response.status === 200 && body?.status === 'success') return { status: 'success' };
+  // Komari 1.6.2's REST login has no error code beyond HTTP status.
+  // These exact error-envelope messages distinguish its three 401 responses.
+  if (response.status === 401 && body?.status === 'error') {
+    switch (body.message) {
+      case 'Invalid credentials': return { status: 'invalid_credentials' };
+      case '2FA code is required': return { status: '2fa_required' };
+      case 'Invalid 2FA code': return { status: '2fa_invalid' };
+    }
+  }
+  if (response.status === 403 && body?.status === 'error' && body.message === 'Password login is disabled') {
+    return { status: 'password_disabled' };
+  }
+  return { status: 'protocol_error' };
 }
 
 export async function saveThemeSettings(changes) {
