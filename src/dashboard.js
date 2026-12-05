@@ -232,9 +232,6 @@ const state = {
   probeMenuOpen: false,
   drawerOpen: false,
   selectedNodeId: null,
-  hoveredClusterKey: null,
-  pinnedClusterKey: null,
-  pinnedTouchCluster: null,
   mapOverlapMode: preferences.mapOverlapMode === 'spread' ? 'spread' : 'cluster',
   eventFilter: "all", // "all" | "alert"
   detailTab: "load",
@@ -1004,7 +1001,17 @@ function ensurePatternWavesField(width, height, isLight, showTerminator) {
   return pwCache;
 }
 
-let lastClusters = [];
+const mapCanvas = document.getElementById("world-map-canvas");
+const mapViewport = document.getElementById("map-viewport");
+const mapTooltip = document.getElementById("map-tooltip");
+const mapTooltipMarkup = document.createElement("div");
+const mapTip = {
+  selection: null,
+  pointer: null,
+  hoverAnchor: null,
+  hoverTimer: 0,
+  pointerOverTip: false,
+};
 
 function buildMapClusters(filteredIds) {
   const projected = state.nodes
@@ -1085,14 +1092,14 @@ function buildMapClusters(filteredIds) {
   }));
 }
 
-function drawWorldMapCanvas() {
-  if (!state.settings.show_world_map) return;
-  const canvas = document.getElementById("world-map-canvas");
-  const viewport = document.getElementById("map-viewport");
-  if (!canvas || !viewport) return;
-
-  const rect = viewport.getBoundingClientRect();
-  if (rect.width < 10 || rect.height < 10) return;
+function renderMapMarkers() {
+  const canvas = mapCanvas;
+  const rect = state.settings.show_world_map && mapViewport.getBoundingClientRect();
+  if (!rect || rect.width < 10 || rect.height < 10) {
+    pwCache.serverHitList = [];
+    closeMapTooltip();
+    return;
+  }
 
   const isLight = state.theme === "light";
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1112,17 +1119,13 @@ function drawWorldMapCanvas() {
 
   // Refresh cluster assignments and map each server/cluster onto snapped Pattern Waves grid cells
   const filteredIds = new Set(getFilteredNodes().map((n) => n.uuid));
-  lastClusters = buildMapClusters(filteredIds);
+  const clusters = buildMapClusters(filteredIds);
 
   const serverCellMap = new Map();
   const occupied = new Set();
   const hitList = [];
-  const activeClusterKey = state.pinnedClusterKey || state.hoveredClusterKey;
-  const activeTouchMembers = state.pinnedTouchCluster && state.pinnedTouchCluster.key === activeClusterKey
-    ? state.pinnedTouchCluster.memberKeys
-    : null;
 
-  for (const cluster of lastClusters) {
+  for (const cluster of clusters) {
     const sortedNodes = sortNodesBySeverity(cluster.nodes);
     const baseCol = pwClamp(Math.round((((cluster.xPct / 100) * mapW + mapX) - originX) / pitch - 0.5), 1, cols - 2);
     const baseRow = pwClamp(Math.round((((cluster.yPct / 100) * mapH + mapY) - originY) / pitch - 0.5), 1, rows - 2);
@@ -1159,7 +1162,6 @@ function drawWorldMapCanvas() {
         cluster,
         rgb: nodeStatusRgb(nodeForCell, isLight),
         active: cluster.active,
-        highlighted: activeTouchMembers ? activeTouchMembers.has(cluster.key) : cluster.key === activeClusterKey,
       };
       serverCellMap.set(cellIdx, cellEntry);
       assignedCells.push(cellEntry);
@@ -1172,6 +1174,7 @@ function drawWorldMapCanvas() {
     hitList.push({ cluster, cells: assignedCells, cx: avgX, cy: avgY });
   }
   pwCache.serverHitList = hitList;
+  const selectedClusters = refreshMapSelection(clusters);
 
   // Base map square palette calibrated to the Zinc (hue 286) glass preset
   const dayBaseRgb = isLight ? [102, 102, 116] : [192, 192, 206];
@@ -1193,14 +1196,15 @@ function drawWorldMapCanvas() {
       const srv = serverCellMap.get(idx);
       if (srv) {
         const emph = emphasis[idx];
-        const boost = srv.highlighted ? 0.22 : 0.0;
+        const highlighted = selectedClusters?.includes(srv.cluster);
+        const boost = highlighted ? 0.22 : 0.0;
         // In light mode keep semantic green/amber/red pure even directly on the deep-ink terminator
         const mixT = Math.min(1, (isLight ? 0 : emph * 0.08) + boost);
         const target = isLight ? [24, 28, 34] : [255, 255, 255];
         const cr = Math.round(srv.rgb[0] + (target[0] - srv.rgb[0]) * mixT);
         const cg = Math.round(srv.rgb[1] + (target[1] - srv.rgb[1]) * mixT);
         const cb = Math.round(srv.rgb[2] + (target[2] - srv.rgb[2]) * mixT);
-        const extent = 0.5 * span * (srv.highlighted ? 1.05 : 1.0);
+        const extent = 0.5 * span * (highlighted ? 1.05 : 1.0);
         const alpha = srv.active ? 1.0 : 0.24;
 
         ctx.fillStyle = `rgba(${cr},${cg},${cb},${alpha.toFixed(3)})`;
@@ -1308,12 +1312,9 @@ function drawWorldMapCanvas() {
   }
 
   // Draw crisp grid-aligned square focus ring around hovered/pinned server or cluster
-  if (activeClusterKey) {
-    const hits = activeTouchMembers
-      ? hitList.filter((item) => activeTouchMembers.has(item.cluster.key))
-      : hitList.filter((item) => item.cluster.key === activeClusterKey);
-    for (const hit of hits) {
-      if (!hit.cells.length) continue;
+  if (selectedClusters) {
+    for (const hit of hitList) {
+      if (!selectedClusters.includes(hit.cluster)) continue;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       const half = 0.5 * span;
       for (const cell of hit.cells) {
@@ -1336,6 +1337,7 @@ function drawWorldMapCanvas() {
       ctx.restore();
     }
   }
+  if (mapTip.selection) positionMapTooltip(mapTip.selection);
 }
 
 const TOUCH_MAP_HIT_RADIUS = 24;
@@ -1369,80 +1371,78 @@ function hitTestMapTouch(localX, localY) {
       matched.push({ cluster: item.cluster, dist: minDist });
     }
   }
-  if (!matched.length) return null;
-  matched.sort((a, b) => a.dist - b.dist);
-  if (matched.length === 1) return matched[0].cluster;
-
-  const seen = new Set();
-  const nodes = [];
-  const memberKeys = new Set();
-  for (const { cluster } of matched) {
-    memberKeys.add(cluster.key);
-    for (const n of cluster.nodes) {
-      if (!seen.has(n.uuid)) {
-        seen.add(n.uuid);
-        nodes.push(n);
-      }
-    }
-  }
-  const primary = matched[0].cluster;
-  return {
-    key: `touch:${[...memberKeys].sort().join("|")}`,
-    xPct: primary.xPct,
-    yPct: primary.yPct,
-    _cxPct: primary._cxPct,
-    _cyPct: primary._cyPct,
-    nodes,
-    active: nodes.some((n) => n.online),
-    isTouchMerged: true,
-    memberKeys,
-  };
+  return matched.length ? matched.sort((a, b) => a.dist - b.dist).map(item => item.cluster) : null;
 }
 
-function renderMapMarkers() {
-  if (!state.settings.show_world_map) return;
-  drawWorldMapCanvas();
+function clearMapHoverTimer() {
+  if (!mapTip.hoverTimer) return;
+  clearTimeout(mapTip.hoverTimer);
+  mapTip.hoverTimer = 0;
+}
 
-  const tooltip = document.getElementById("map-tooltip");
-  const activeKey = state.pinnedClusterKey || state.hoveredClusterKey;
-  if (activeKey) {
-    if (state.pinnedTouchCluster && state.pinnedTouchCluster.key === activeKey) {
-      const byId = new Map(state.nodes.map((n) => [n.uuid, n]));
-      const refreshed = state.pinnedTouchCluster.nodes.map((n) => byId.get(n.uuid)).filter(Boolean);
-      if (refreshed.length) {
-        state.pinnedTouchCluster.nodes = refreshed;
-        positionMapTooltip(state.pinnedTouchCluster, true, { touchMode: true });
-      } else {
-        state.pinnedClusterKey = null;
-        state.pinnedTouchCluster = null;
-        if (tooltip) tooltip.classList.add("hidden");
-      }
-      return;
-    }
-    const found = lastClusters.find((c) => c.key === activeKey);
-    if (found) {
-      const touchMode = Boolean(state.pinnedClusterKey && (state.mobileAppMode || window.matchMedia?.("(pointer: coarse)")?.matches));
-      const interactive = Boolean(state.pinnedClusterKey || found.nodes.length > 1);
-      positionMapTooltip(found, interactive, { touchMode });
-    } else {
-      state.pinnedClusterKey = null;
-      state.pinnedTouchCluster = null;
-      state.hoveredClusterKey = null;
-      if (tooltip) tooltip.classList.add("hidden");
-    }
+function closeMapTooltip({ restoreFocus = false } = {}) {
+  if (!mapTip.selection) return false;
+  clearMapHoverTimer();
+  mapTip.selection = null;
+  mapTip.hoverAnchor = null;
+  mapTip.pointer = null;
+  mapTip.pointerOverTip = false;
+  if (restoreFocus || mapTooltip.contains(document.activeElement)) {
+    mapCanvas.focus({ preventScroll: true });
   }
+  mapTooltip.classList.add("hidden");
+  mapTooltip.replaceChildren();
+  return true;
+}
+
+function refreshMapSelection(clusters) {
+  const selection = mapTip.selection;
+  if (!selection) return null;
+  const current = [];
+  // Keep the closest matched mark first, falling back to the next surviving mark.
+  for (const previous of selection.clusters) {
+    const match = clusters.find(cluster => cluster.key === previous.key)
+      ?? clusters.find(cluster => cluster.nodes.some(node => previous.nodes.some(old => old.uuid === node.uuid)));
+    if (match && !current.includes(match)) current.push(match);
+  }
+  if (!current.length) {
+    closeMapTooltip();
+    return null;
+  }
+  selection.clusters = current;
+  // A live list shrinking to one server must still offer its surviving choice.
+  selection.interactive ||= current.length > 1 || current[0].nodes.length > 1;
+  return current;
+}
+
+function openMapDetail(uuid) {
+  // Native dialog remembers the active element; the iOS sheet uses the explicit invoker.
+  if (closeMapTooltip({ restoreFocus: true })) renderMapMarkers();
+  else mapCanvas.focus({ preventScroll: true });
+  openDetailRoute(uuid, mapCanvas);
 }
 
 function initWorldMapInteractions() {
-  const canvas = document.getElementById("world-map-canvas");
-  const tooltip = document.getElementById("map-tooltip");
-  if (!canvas || !tooltip) return;
-
-  let pointerDownPos = null;
-  let lastPointerType = "";
-  let isTooltipHovered = false;
-  let hoverCloseTimer = 0;
-  let hoverAnchor = null;
+  const canvas = mapCanvas;
+  const tooltip = mapTooltip;
+  const canVibrate = typeof navigator.vibrate === "function";
+  let surface = canvas;
+  let hapticSwitch;
+  if (!canVibrate && navigator.maxTouchPoints > 0 && "switch" in HTMLInputElement.prototype) {
+    // A real tap on the label can activate its native switch; script .click() cannot.
+    const label = document.createElement("label");
+    label.className = "absolute inset-0 block";
+    hapticSwitch = document.createElement("input");
+    hapticSwitch.type = "checkbox";
+    hapticSwitch.setAttribute("switch", "");
+    hapticSwitch.className = "absolute invisible pointer-events-none";
+    hapticSwitch.setAttribute("aria-hidden", "true");
+    hapticSwitch.tabIndex = -1;
+    canvas.before(label);
+    label.append(canvas, hapticSwitch);
+    surface = label;
+  }
+  let pointerDown = null;
 
   const pointInTri = (px, py, ax, ay, bx, by, cx, cy) => {
     const v0x = cx - ax, v0y = cy - ay;
@@ -1462,6 +1462,7 @@ function initWorldMapInteractions() {
   };
 
   const isInSafeCorridor = (px, py) => {
+    const hoverAnchor = mapTip.hoverAnchor;
     if (!hoverAnchor || tooltip.classList.contains("hidden")) return false;
     const r = tooltip.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return false;
@@ -1474,175 +1475,203 @@ function initWorldMapInteractions() {
     );
   };
 
-  const clearHoverCloseTimer = () => {
-    if (hoverCloseTimer) {
-      clearTimeout(hoverCloseTimer);
-      hoverCloseTimer = 0;
-    }
+  const hoverRetained = () => mapTip.pointerOverTip || tooltip.contains(document.activeElement);
+
+  const pointerHit = ({ x, y }) => {
+    const rect = canvas.getBoundingClientRect();
+    return hitTestMapCluster(x - rect.left, y - rect.top);
   };
 
-  const hideHoveredTooltip = () => {
-    clearHoverCloseTimer();
-    if (state.pinnedClusterKey || isTooltipHovered) return;
-    hoverAnchor = null;
-    if (state.hoveredClusterKey !== null) {
-      state.hoveredClusterKey = null;
-      drawWorldMapCanvas();
-    }
-    tooltip.classList.add("hidden");
+  const showHover = (hit, pointer) => {
+    closeMapTooltip();
+    mapTip.pointer = pointer;
+    mapTip.hoverAnchor = pointer;
+    mapTip.selection = { clusters: [hit], interactive: hit.nodes.length > 1, pinned: false, touchMode: false };
+    renderMapMarkers();
   };
 
-  const scheduleHoverClose = (delayMs = 260) => {
-    if (state.pinnedClusterKey || isTooltipHovered) return;
-    clearHoverCloseTimer();
-    hoverCloseTimer = setTimeout(() => {
-      hoverCloseTimer = 0;
-      hideHoveredTooltip();
-    }, delayMs);
+  const scheduleHoverEnd = (delay, candidateKey) => {
+    if (!mapTip.selection || mapTip.selection.pinned || mapTip.pointerOverTip) return;
+    clearMapHoverTimer();
+    mapTip.hoverTimer = setTimeout(() => {
+      mapTip.hoverTimer = 0;
+      if (hoverRetained()) return;
+      const pointer = mapTip.pointer;
+      const hit = pointer && document.elementFromPoint(pointer.x, pointer.y) === canvas
+        ? pointerHit(pointer)
+        : null;
+      if (hit && hit.key === mapTip.selection.clusters[0].key) return;
+      if (hit && hit.key === candidateKey) showHover(hit, pointer);
+      else if (closeMapTooltip()) renderMapMarkers();
+    }, delay);
   };
 
   tooltip.addEventListener("pointerenter", (e) => {
     if (e.pointerType === "touch") return;
-    isTooltipHovered = true;
-    clearHoverCloseTimer();
+    mapTip.pointerOverTip = true;
+    mapTip.pointer = null;
+    clearMapHoverTimer();
   });
 
   tooltip.addEventListener("pointerleave", (e) => {
     if (e.pointerType === "touch") return;
-    isTooltipHovered = false;
-    if (!state.pinnedClusterKey) scheduleHoverClose(140);
+    mapTip.pointerOverTip = false;
+    scheduleHoverEnd(140);
   });
 
+  tooltip.addEventListener("focusin", clearMapHoverTimer);
+  tooltip.addEventListener("focusout", (e) => {
+    if (!tooltip.contains(e.relatedTarget)) {
+      scheduleHoverEnd(140, mapTip.pointer ? pointerHit(mapTip.pointer)?.key : undefined);
+    }
+  });
+
+  tooltip.addEventListener("click", (e) => {
+    const button = e.target.closest("[data-pick-node]");
+    if (!button || !mapTip.selection?.interactive) return;
+    e.stopPropagation();
+    openMapDetail(button.dataset.pickNode);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (mapTip.selection?.pinned && !surface.contains(e.target) && !tooltip.contains(e.target)) {
+      closeMapTooltip();
+      renderMapMarkers();
+    }
+  }, { capture: true });
+
   canvas.addEventListener("pointerdown", (e) => {
-    lastPointerType = e.pointerType || "";
-    pointerDownPos = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    pointerDown = { id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener("pointercancel", (e) => {
+    if (pointerDown?.id === e.pointerId) pointerDown = null;
   });
 
   canvas.addEventListener("pointermove", (e) => {
-    if (e.pointerType === "touch") return;
-    const rect = canvas.getBoundingClientRect();
-    const hit = hitTestMapCluster(e.clientX - rect.left, e.clientY - rect.top);
+    if (e.pointerType === "touch") {
+      if (pointerDown?.id === e.pointerId && !pointerDown.dragged
+        && Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) > 8) {
+        pointerDown.dragged = true;
+      }
+      return;
+    }
+    const pointer = { x: e.clientX, y: e.clientY };
+    const hit = pointerHit(pointer);
     canvas.style.cursor = hit ? "pointer" : "default";
+    mapTip.pointer = pointer;
+    mapTip.pointerOverTip = false;
+    const current = mapTip.selection;
+    if (current?.pinned || hoverRetained()) return;
 
-    const currentMulti = state.hoveredClusterKey && !state.pinnedClusterKey
-      ? lastClusters.find((c) => c.key === state.hoveredClusterKey && c.nodes.length > 1)
-      : null;
-
-    if (hit) {
-      if (state.pinnedClusterKey && hit.key !== state.pinnedClusterKey) return;
-      if (hit.key === state.hoveredClusterKey) {
-        clearHoverCloseTimer();
-        if (hit.nodes.length > 1) hoverAnchor = { x: e.clientX, y: e.clientY };
-        return;
-      }
-      // Keep the current multi-node tooltip open while the cursor travels across other dots toward it.
-      if (currentMulti && isInSafeCorridor(e.clientX, e.clientY)) {
-        scheduleHoverClose(300);
-        return;
-      }
-      clearHoverCloseTimer();
-      state.hoveredClusterKey = hit.key;
-      hoverAnchor = hit.nodes.length > 1 ? { x: e.clientX, y: e.clientY } : null;
-      drawWorldMapCanvas();
-      positionMapTooltip(hit, hit.nodes.length > 1);
+    if (hit && hit.key === current?.clusters[0].key) {
+      clearMapHoverTimer();
+      mapTip.hoverAnchor = pointer;
       return;
     }
 
-    if (state.pinnedClusterKey || isTooltipHovered) return;
-    if (currentMulti) {
-      scheduleHoverClose(isInSafeCorridor(e.clientX, e.clientY) ? 300 : 180);
-    } else if (state.hoveredClusterKey !== null) {
-      hideHoveredTooltip();
+    // Give the cursor time to cross other dots on the way to the interactive tip.
+    if (current?.interactive && isInSafeCorridor(pointer.x, pointer.y)) {
+      scheduleHoverEnd(300, hit?.key);
+    } else if (hit) {
+      showHover(hit, pointer);
+    } else if (current?.interactive) {
+      scheduleHoverEnd(180);
+    } else if (closeMapTooltip()) {
+      renderMapMarkers();
     }
   });
 
   canvas.addEventListener("pointerleave", (e) => {
     if (e.pointerType === "touch") return;
     canvas.style.cursor = "default";
-    if (state.pinnedClusterKey || isTooltipHovered) return;
-    if (state.hoveredClusterKey !== null) {
-      const current = lastClusters.find((c) => c.key === state.hoveredClusterKey);
-      if (current && current.nodes.length > 1) {
-        scheduleHoverClose(260);
-      } else {
-        hideHoveredTooltip();
-      }
-    }
+    mapTip.pointer = null;
+    if (mapTip.selection?.pinned || hoverRetained()) return;
+    if (mapTip.selection?.interactive) scheduleHoverEnd(260);
+    else if (closeMapTooltip()) renderMapMarkers();
   });
 
-  canvas.addEventListener("click", (e) => {
-    clearHoverCloseTimer();
-    if (pointerDownPos && Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 8) {
-      pointerDownPos = null;
+  surface.addEventListener("click", (e) => {
+    if (!canvas.contains(e.target)) {
+      if (e.target === hapticSwitch) e.stopPropagation();
+      else e.preventDefault();
       return;
     }
-    pointerDownPos = null;
+    const down = pointerDown;
+    pointerDown = null;
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) {
+      if (hapticSwitch) e.preventDefault();
+      return;
+    }
 
-    const isTouchTap = lastPointerType === "touch" || (lastPointerType === "" && (state.mobileAppMode || Boolean(window.matchMedia?.("(pointer: coarse)")?.matches)));
+    const pointerType = down?.type || e.pointerType;
+    const touchMode = pointerType === "touch" || (!pointerType && (state.mobileAppMode || window.matchMedia?.("(pointer: coarse)")?.matches));
     const rect = canvas.getBoundingClientRect();
     const localX = e.clientX - rect.left;
     const localY = e.clientY - rect.top;
-    const hit = isTouchTap ? hitTestMapTouch(localX, localY) : hitTestMapCluster(localX, localY);
+    const hit = touchMode ? hitTestMapTouch(localX, localY) : hitTestMapCluster(localX, localY);
+    const tactileTap = hit && touchMode && e.isTrusted && down?.type === "touch" && !down.dragged;
+    if (hapticSwitch && !tactileTap) e.preventDefault();
 
     if (!hit) {
-      if (state.pinnedClusterKey || state.hoveredClusterKey) {
-        state.pinnedClusterKey = null;
-        state.pinnedTouchCluster = null;
-        state.hoveredClusterKey = null;
-        tooltip.classList.add("hidden");
-        drawWorldMapCanvas();
-      }
+      if (closeMapTooltip()) renderMapMarkers();
       return;
     }
     e.stopPropagation();
 
-    if (isTouchTap) {
-      triggerTactileHaptic(canvas, "tap");
-      state.hoveredClusterKey = null;
-      state.pinnedClusterKey = state.pinnedClusterKey === hit.key ? null : hit.key;
-      state.pinnedTouchCluster = state.pinnedClusterKey && hit.isTouchMerged ? hit : null;
-      drawWorldMapCanvas();
-      if (state.pinnedClusterKey) {
-        positionMapTooltip(hit, true, { touchMode: true });
-      } else {
-        tooltip.classList.add("hidden");
-      }
+    if (canVibrate && tactileTap) triggerTactileHaptic(canvas, "tap", 5);
+    if (!touchMode && hit.nodes.length === 1) {
+      openMapDetail(hit.nodes[0].uuid);
       return;
     }
 
-    state.pinnedTouchCluster = null;
-    if (hit.nodes.length === 1) {
-      state.pinnedClusterKey = null;
-      state.hoveredClusterKey = null;
-      tooltip.classList.add("hidden");
-      drawWorldMapCanvas();
-      openDetailRoute(hit.nodes[0].uuid);
+    const clusters = touchMode ? hit : [hit];
+    const previous = mapTip.selection;
+    const same = previous?.clusters.length === clusters.length
+      && clusters.every(cluster => previous.clusters.some(old => old.key === cluster.key));
+    clearMapHoverTimer();
+    if (same && previous.pinned) {
+      closeMapTooltip();
     } else {
-      state.pinnedClusterKey = state.pinnedClusterKey === hit.key ? null : hit.key;
-      drawWorldMapCanvas();
-      if (state.pinnedClusterKey) {
-        positionMapTooltip(hit, true);
-      } else {
-        tooltip.classList.add("hidden");
-      }
+      if (!same) closeMapTooltip();
+      mapTip.selection = { clusters, pinned: true, interactive: true, touchMode };
     }
+    renderMapMarkers();
   });
 }
 
-function positionMapTooltip(cluster, interactive, { touchMode = false } = {}) {
-  const tooltip = document.getElementById("map-tooltip");
-  if (!cluster || !tooltip) return;
+function preserveMapTooltipScroll(scroller, rows, focused) {
+  const scrollTop = scroller.scrollTop;
+  if (!scrollTop && (!focused || scroller.scrollHeight <= scroller.clientHeight)) return;
+  const { top, bottom } = scroller.getBoundingClientRect();
+  const visible = (row) => {
+    const rect = row.getBoundingClientRect();
+    return rect.bottom > top && rect.top < bottom;
+  };
+  const anchor = focused?.matches("[data-pick-node]") && visible(focused)
+    ? focused : Array.prototype.find.call(rows, visible);
+  const offset = anchor ? anchor.getBoundingClientRect().top - top : 0;
+  return () => {
+    scroller.scrollTop = anchor?.isConnected
+      ? scroller.scrollTop + anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset
+      : scrollTop;
+  };
+}
 
-  const xPct = cluster._cxPct !== undefined ? cluster._cxPct : cluster.xPct;
-  const yPct = cluster._cyPct !== undefined ? cluster._cyPct : cluster.yPct;
-  const { nodes } = cluster;
+function positionMapTooltip({ clusters, interactive, touchMode }) {
+  const tooltip = mapTooltip;
+  const anchor = clusters[0];
+  const { _cxPct: xPct, _cyPct: yPct } = anchor;
+  const nodes = clusters.length === 1 ? anchor.nodes : clusters.flatMap(cluster => cluster.nodes);
   const alignRight = xPct > 58;
   const placeBelow = yPct < 42;
 
   tooltip.classList.toggle("pointer-events-none", !interactive);
   tooltip.classList.toggle("pointer-events-auto", interactive);
 
-  if (nodes.length === 1) {
+  let heading = "";
+  let rows;
+  const multi = nodes.length > 1;
+  if (!multi) {
     const n = nodes[0];
     const color = nodeStatusColor(n);
     const inner = `
@@ -1658,20 +1687,9 @@ function positionMapTooltip(cluster, interactive, { touchMode = false } = {}) {
         <span>↑ ${n.online ? formatRate(n.netOut) : "0 B/s"}</span>
       </div>
     `;
-    if (interactive && touchMode) {
-      tooltip.innerHTML = `<button type="button" data-pick-node="${escapeHtml(n.uuid)}" class="block w-full cursor-pointer text-left">${inner}</button>`;
-      tooltip.querySelector("[data-pick-node]")?.addEventListener("click", (e) => {
-        e.stopPropagation();
-        state.pinnedClusterKey = null;
-        state.pinnedTouchCluster = null;
-        state.hoveredClusterKey = null;
-        tooltip.classList.add("hidden");
-        drawWorldMapCanvas();
-        openDetailRoute(n.uuid, tooltip);
-      });
-    } else {
-      tooltip.innerHTML = inner;
-    }
+    rows = interactive
+      ? `<button type="button" data-pick-node="${escapeHtml(n.uuid)}" class="block w-full cursor-pointer text-left">${inner}</button>`
+      : `<div>${inner}</div>`;
   } else {
     const sorted = sortNodesBySeverity(nodes);
     const regions = new Set(nodes.map((n) => String(n.region || "").trim().toUpperCase()).filter(Boolean));
@@ -1684,78 +1702,63 @@ function positionMapTooltip(cluster, interactive, { touchMode = false } = {}) {
       : `<svg class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
     const onlineCnt = nodes.filter((n) => n.online).length;
     const rowPadClass = touchMode || state.mobileAppMode ? "px-2 py-2" : "px-1.5 py-1";
-    tooltip.innerHTML = `
-      <div class="mb-1.5 flex items-center justify-between gap-2 pb-0.5">
-        <div class="flex items-center gap-1.5 font-medium">
-          ${headerIcon}
-          <span>${escapeHtml(cityLabel)}</span>
-        </div>
-        <span class="mono-num text-[10px]" style="color: var(--muted-foreground);">${onlineCnt}/${nodes.length} ${t("online")}</span>
+    heading = `
+      <div class="flex items-center gap-1.5 font-medium">
+        ${headerIcon}
+        <span>${escapeHtml(cityLabel)}</span>
       </div>
-      <div data-map-tip-list class="max-h-36 space-y-1 overflow-y-auto">
-        ${sorted.map((n) => {
-          const color = nodeStatusColor(n);
-          return `
-            <button type="button" data-pick-node="${escapeHtml(n.uuid)}" class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm ${rowPadClass} text-left transition-colors hover:bg-white/10">
-              <span class="flex min-w-0 items-center gap-1.5">
-                <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: ${color};"></span>
-                ${!sameRegion ? renderFlagBadge(n.region, "sm") : ""}
-                <span class="truncate">${escapeHtml(n.name)}</span>
-              </span>
-              <span class="mono-num shrink-0 text-[10px]" style="color: var(--muted-foreground);">${n.online ? n.cpu.toFixed(0) + "%" : t("offline")}</span>
-            </button>
-          `;
-        }).join("")}
-      </div>
-    `;
-
-    if (interactive) {
-      tooltip.querySelectorAll("[data-pick-node]").forEach((rowBtn) => {
-        rowBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          state.pinnedClusterKey = null;
-          state.pinnedTouchCluster = null;
-          state.hoveredClusterKey = null;
-          tooltip.classList.add("hidden");
-          drawWorldMapCanvas();
-          openDetailRoute(rowBtn.getAttribute("data-pick-node"));
-        });
-      });
-    }
+      <span class="mono-num text-[10px]" style="color: var(--muted-foreground);">${onlineCnt}/${nodes.length} ${t("online")}</span>`;
+    rows = sorted.map((n) => `
+      <button type="button" data-pick-node="${escapeHtml(n.uuid)}" class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm ${rowPadClass} text-left transition-colors hover:bg-white/10">
+        <span class="flex min-w-0 items-center gap-1.5">
+          <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: ${nodeStatusColor(n)};"></span>
+          ${!sameRegion ? renderFlagBadge(n.region, "sm") : ""}
+          <span class="truncate">${escapeHtml(n.name)}</span>
+        </span>
+        <span class="mono-num shrink-0 text-[10px]" style="color: var(--muted-foreground);">${n.online ? n.cpu.toFixed(0) + "%" : t("offline")}</span>
+      </button>`).join("");
   }
 
-  // Reveal first to measure actual rendered dimensions, then strictly clamp inside #map-viewport
-  tooltip.style.transform = "none";
+  const focused = tooltip.contains(document.activeElement) ? document.activeElement : null;
+  const list = tooltip.querySelector("[data-map-tip-list]");
+  const restoreList = list && preserveMapTooltipScroll(list, list.children, focused);
+  const restoreTip = list && preserveMapTooltipScroll(tooltip, list.children, focused);
+  mapTooltipMarkup.innerHTML = `
+    <div ${multi ? 'class="mb-1.5 flex items-center justify-between gap-2 pb-0.5"' : "hidden"}>${heading}</div>
+    <div data-map-tip-list ${multi ? 'class="max-h-36 space-y-1 overflow-y-auto"' : ""}>${rows}</div>
+  `;
+  morphdom(tooltip, mapTooltipMarkup, {
+    childrenOnly: true,
+    getNodeKey: element => element.dataset?.pickNode,
+    onBeforeElUpdated: (current, next) => !current.isEqualNode(next),
+  });
+
+  // Reveal first to measure actual rendered dimensions, then clamp inside the map.
   tooltip.classList.remove("hidden");
+  const vw = mapViewport.clientWidth;
+  const vh = mapViewport.clientHeight;
+  const tipW = tooltip.offsetWidth;
+  const tipH = tooltip.offsetHeight;
+  const pad = 8;
+  const gap = 12;
+  const anchorX = (xPct / 100) * vw;
+  const anchorY = (yPct / 100) * vh;
 
-  const viewport = document.getElementById("map-viewport");
-  if (viewport) {
-    const vw = viewport.clientWidth;
-    const vh = viewport.clientHeight;
-    const tipW = tooltip.offsetWidth || 200;
-    const tipH = tooltip.offsetHeight || 80;
-    const pad = 8;
-    const gap = 12;
-    const anchorX = (xPct / 100) * vw;
-    const anchorY = (yPct / 100) * vh;
+  let left = alignRight ? anchorX - tipW - gap : anchorX + gap;
+  if (left < pad) left = anchorX + gap;
+  left = Math.max(pad, Math.min(left, vw - tipW - pad));
 
-    let left = alignRight ? anchorX - tipW - gap : anchorX + gap;
-    if (left < pad) left = anchorX + gap;
-    if (left + tipW > vw - pad) left = vw - tipW - pad;
-    left = Math.max(pad, left);
+  let top = placeBelow ? anchorY + gap : anchorY - tipH - gap;
+  if (top < pad) top = anchorY + gap;
+  top = Math.max(pad, Math.min(top, vh - tipH - pad));
 
-    let top = placeBelow ? anchorY + gap : anchorY - tipH - gap;
-    if (top < pad) top = anchorY + gap;
-    if (top + tipH > vh - pad) top = vh - tipH - pad;
-    top = Math.max(pad, top);
-
-    tooltip.style.left = `${Math.round(left)}px`;
-    tooltip.style.top = `${Math.round(top)}px`;
-  } else {
-    tooltip.style.left = `${xPct.toFixed(2)}%`;
-    tooltip.style.top = `${yPct.toFixed(2)}%`;
-    tooltip.style.transform = `translate(${alignRight ? "calc(-100% - 12px)" : "12px"}, ${placeBelow ? "12px" : "calc(-100% - 12px)"})`;
+  tooltip.style.left = `${Math.round(left)}px`;
+  tooltip.style.top = `${Math.round(top)}px`;
+  if (focused && focused !== document.activeElement) {
+    (tooltip.contains(focused) ? focused : mapCanvas).focus({ preventScroll: true });
   }
+  restoreList?.();
+  restoreTip?.();
 }
 
 function renderOverviewLayout() {
@@ -1883,6 +1886,7 @@ const overviewCarousel = {
   activeIndex: 0,
   settledIndex: -1,
   pendingTargetIndex: null,
+  selectedSlideId: null,
   userInteracted: false,
   lastLayoutSig: "",
   lastMarkersSig: "",
@@ -1930,6 +1934,10 @@ function getOverviewCarouselPlan() {
   }
 
   return { slides, priorityIndex, hasEvents };
+}
+
+function getSelectedOverviewSlideIndex(slides = overviewCarousel.slides) {
+  return slides.findIndex(slide => slide.id === overviewCarousel.selectedSlideId);
 }
 
 function getOverviewSlideScrollLeft(hero, slideEl) {
@@ -1998,6 +2006,7 @@ function scrollOverviewCarouselTo(index, { instant = false, userInitiated = fals
 
   if (userInitiated) {
     overviewCarousel.userInteracted = true;
+    overviewCarousel.selectedSlideId = targetSlide.id;
     overviewCarousel.pendingTargetIndex = useInstant ? null : clamped;
     if (useInstant) {
       updateOverviewCarouselMarkers(clamped, clamped);
@@ -2019,6 +2028,8 @@ function scrollOverviewCarouselTo(index, { instant = false, userInitiated = fals
 }
 
 function handleOverviewCarouselSettle() {
+  // A resize can fire scrollend for the old snap before we re-center by slide ID.
+  if (resizeRaf && overviewCarousel.selectedSlideId) return;
   const hero = document.getElementById("overview-hero");
   const slides = overviewCarousel.slides;
   if (!hero || !slides.length) return;
@@ -2027,6 +2038,7 @@ function handleOverviewCarouselSettle() {
   updateOverviewCarouselMarkers(nearest, nearest);
   const prevSettled = overviewCarousel.settledIndex;
   overviewCarousel.settledIndex = nearest;
+  if (overviewCarousel.userInteracted) overviewCarousel.selectedSlideId = slides[nearest].id;
   if (overviewCarousel.userInteracted && prevSettled !== -1 && prevSettled !== nearest) {
     const statusEl = document.getElementById("overview-carousel-status");
     const slide = slides[nearest];
@@ -2047,6 +2059,7 @@ function initOverviewCarousel() {
   const markManualTouch = () => {
     if (!isOverviewCarouselActive()) return;
     overviewCarousel.userInteracted = true;
+    overviewCarousel.selectedSlideId ??= overviewCarousel.slides[overviewCarousel.activeIndex]?.id ?? null;
     overviewCarousel.pendingTargetIndex = null;
   };
   hero.addEventListener("touchstart", markManualTouch, { passive: true });
@@ -2120,6 +2133,15 @@ function syncOverviewCarousel({ active = Boolean(isOverviewCarouselViewport() &&
 
   if (!hero) return;
 
+  const plan = (active || overviewCarousel.selectedSlideId) ? getOverviewCarouselPlan() : null;
+  const selectedIndex = plan ? getSelectedOverviewSlideIndex(plan.slides) : -1;
+  if (selectedIndex < 0 && overviewCarousel.selectedSlideId) {
+    overviewCarousel.selectedSlideId = null;
+    overviewCarousel.userInteracted = false;
+    overviewCarousel.pendingTargetIndex = null;
+    if (statusEl) statusEl.textContent = "";
+  }
+
   if (!active) {
     hero.removeAttribute("aria-roledescription");
     hero.removeAttribute("aria-label");
@@ -2133,6 +2155,7 @@ function syncOverviewCarousel({ active = Boolean(isOverviewCarouselViewport() &&
     if (controls) controls.hidden = true;
     if (statusEl) statusEl.textContent = "";
     overviewCarousel.slides = [];
+    overviewCarousel.pendingTargetIndex = null;
     overviewCarousel.lastLayoutSig = "";
     overviewCarousel.lastMarkersSig = "";
     return;
@@ -2140,7 +2163,7 @@ function syncOverviewCarousel({ active = Boolean(isOverviewCarouselViewport() &&
 
   initOverviewCarousel();
   const isZh = state.lang === "zh-CN";
-  const { slides, priorityIndex, hasEvents } = getOverviewCarouselPlan();
+  const { slides, priorityIndex, hasEvents } = plan;
   overviewCarousel.slides = slides;
   if (slides.length <= 1) {
     if (controls) controls.hidden = true;
@@ -2190,15 +2213,18 @@ function syncOverviewCarousel({ active = Boolean(isOverviewCarouselViewport() &&
   const layoutChanged = overviewCarousel.lastLayoutSig !== layoutSig;
   overviewCarousel.lastLayoutSig = layoutSig;
 
-  if (!overviewCarousel.userInteracted && (layoutChanged || overviewCarousel.settledIndex === -1)) {
+  if (layoutChanged && selectedIndex >= 0) {
+    // Re-center the chosen card on the new track before the next paint.
+    scrollOverviewCarouselTo(selectedIndex, { instant: true });
+  } else if (!overviewCarousel.userInteracted && (layoutChanged || overviewCarousel.settledIndex === -1)) {
     requestAnimationFrame(() => {
-      if (!isOverviewCarouselActive() || overviewCarousel.userInteracted) return;
+      if (!isOverviewCarouselActive() || overviewCarousel.userInteracted || overviewCarousel.lastLayoutSig !== layoutSig) return;
       scrollOverviewCarouselTo(priorityIndex, { instant: true, userInitiated: false });
-      drawWorldMapCanvas();
+      renderMapMarkers();
       drawNetSlatsChartCanvas();
     });
   } else {
-    updateOverviewCarouselMarkers(Math.min(overviewCarousel.activeIndex, Math.max(0, slides.length - 1)));
+    updateOverviewCarouselMarkers(overviewCarousel.pendingTargetIndex ?? Math.min(overviewCarousel.activeIndex, slides.length - 1));
   }
 }
 
@@ -3891,13 +3917,14 @@ function renderHeader() {
         const nextVal = !state.settings[k];
         if (k === "mobile_overview_inline") {
           overviewCarousel.userInteracted = false;
+          overviewCarousel.selectedSlideId = null;
           overviewCarousel.settledIndex = -1;
           overviewCarousel.lastLayoutSig = "";
         }
         setDisplayPreferences({ [k]: nextVal });
         if (k === "mobile_overview_inline") {
           requestAnimationFrame(() => {
-            drawWorldMapCanvas();
+            renderMapMarkers();
             drawNetSlatsChartCanvas();
           });
         }
@@ -4359,15 +4386,15 @@ async function copyDetailUrl(nodeId, dialog) {
   if (!legacyCopyText(url, dialog)) throw new Error("Clipboard unavailable");
 }
 
-function triggerTactileHaptic(hostEl, pattern = "tap") {
+function triggerTactileHaptic(hostEl, pattern = "tap", tapDurationMs = 10) {
   try {
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      navigator.vibrate(pattern === "error" ? [12, 40, 12] : 10);
+      navigator.vibrate(pattern === "error" ? [12, 40, 12] : tapDurationMs);
       return;
     }
     if (!state.mobileAppMode) return;
-    // iOS Safari 17.4+ triggers native Taptic Engine feedback when a checkbox[switch]
-    // label is clicked synchronously inside a user gesture within the active top-layer scope.
+    // Legacy copy-button fallback; newer WebKit rejects haptics from script
+    // clicks, even immediately after a user gesture.
     const scope = hostEl || document.body;
     let label = scope.querySelector(":scope > .sg-haptic-switch");
     if (!label) {
@@ -6723,7 +6750,7 @@ function renderDetailModal({ readoutsOnly = false, invoker } = {}) {
   const copyLabelDefault = copyLabel.textContent;
   let copyFeedbackTimer;
   copyButton.addEventListener("click", async () => {
-    // Fire haptic synchronously inside the user gesture so iOS Safari Taptic Engine activates.
+    // Request feedback before the asynchronous clipboard operation.
     triggerTactileHaptic(dialog, "tap");
     let ok = false;
     try {
@@ -6893,6 +6920,7 @@ document.getElementById("btn-reset-display").addEventListener("click", () => {
   displayOverrides = {};
   setMapOverlapMode("cluster");
   overviewCarousel.userInteracted = false;
+  overviewCarousel.selectedSlideId = null;
   overviewCarousel.settledIndex = -1;
   overviewCarousel.lastLayoutSig = "";
   applyDisplayPreferences();
@@ -7139,6 +7167,11 @@ document.addEventListener("keydown", (e) => {
       else setDrawerOpen(false);
       return;
     }
+    if (!hasOpenInlinePopover() && closeMapTooltip()) {
+      e.preventDefault();
+      renderMapMarkers();
+      return;
+    }
     if (state.probeMenuOpen) {
       state.probeMenuOpen = false;
       renderProbeStatus();
@@ -7172,13 +7205,6 @@ document.addEventListener("click", (e) => {
   if (state.viewOptionsOpen && viewRoot && !viewRoot.contains(e.target) && (!viewMenu || !viewMenu.contains(e.target))) {
     state.viewOptionsOpen = false;
     renderViewOptionsMenu();
-  }
-  const mapTooltip = document.getElementById("map-tooltip");
-  if (state.pinnedClusterKey && !mapTooltip.contains(e.target)) {
-    state.pinnedClusterKey = null;
-    state.pinnedTouchCluster = null;
-    mapTooltip.classList.add("hidden");
-    drawWorldMapCanvas();
   }
 });
 
@@ -7500,7 +7526,7 @@ function setMobileTab(nextTab) {
   }
   if (resolved === "overview") {
     requestAnimationFrame(() => {
-      drawWorldMapCanvas();
+      renderMapMarkers();
       drawNetSlatsChartCanvas();
     });
   }
@@ -7523,8 +7549,6 @@ function syncMobileAppMode() {
     wordmarkWrap.dataset.overlap = String(isMobile ? true : state.hasHero);
   }
   if (changed) {
-    overviewCarousel.userInteracted = false;
-    overviewCarousel.settledIndex = -1;
     overviewCarousel.lastLayoutSig = "";
     renderOverviewLayout();
     syncOverviewMergeLabel();
@@ -7532,7 +7556,7 @@ function syncMobileAppMode() {
   if (changed && !isMobile) {
     dockHiddenByScroll = false;
     requestAnimationFrame(() => {
-      drawWorldMapCanvas();
+      renderMapMarkers();
       drawNetSlatsChartCanvas();
     });
   }
@@ -7919,12 +7943,10 @@ function initMobileAppShell() {
   }
   if (narrowOverviewMedia?.addEventListener) {
     narrowOverviewMedia.addEventListener("change", () => {
-      overviewCarousel.userInteracted = false;
-      overviewCarousel.settledIndex = -1;
       overviewCarousel.lastLayoutSig = "";
       renderOverviewLayout();
       requestAnimationFrame(() => {
-        drawWorldMapCanvas();
+        renderMapMarkers();
         drawNetSlatsChartCanvas();
       });
     });
@@ -8301,7 +8323,7 @@ window.addEventListener("resize", () => {
   if (resizeRaf) return;
   resizeRaf = requestAnimationFrame(() => {
     resizeRaf = 0;
-    drawWorldMapCanvas();
+    renderMapMarkers();
     drawNetSlatsChartCanvas();
     if (state.selectedNodeId) {
       drawDetailSlatsChartCanvas();
@@ -8311,7 +8333,8 @@ window.addEventListener("resize", () => {
     if (state.viewOptionsOpen) clampMenuInViewport(document.getElementById("view-tabs-root"), document.getElementById("view-options-menu"));
     if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
     if (isOverviewCarouselActive()) {
-      scrollOverviewCarouselTo(overviewCarousel.activeIndex, { instant: true, userInitiated: false });
+      const selectedIndex = getSelectedOverviewSlideIndex();
+      scrollOverviewCarouselTo(selectedIndex >= 0 ? selectedIndex : overviewCarousel.activeIndex, { instant: true });
     }
   });
 });
@@ -8848,7 +8871,7 @@ function updateMapClockAndTerminator() {
     state.settings.show_world_map &&
     state.settings.show_solar_terminator
   ) {
-    drawWorldMapCanvas();
+    renderMapMarkers();
   }
   lastTerminatorMinute = minBucket;
 }
@@ -8873,9 +8896,7 @@ function emptyNodesMessage() {
 
 function setMapOverlapMode(mode) {
   state.mapOverlapMode = mode;
-  state.pinnedClusterKey = null;
-  state.hoveredClusterKey = null;
-  document.getElementById("map-tooltip").classList.add("hidden");
+  closeMapTooltip();
 }
 
 function storePreferences(changes) {
@@ -9147,7 +9168,7 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
         renderSummary();
         renderEventFeed();
         renderNodes();
-        drawWorldMapCanvas();
+        renderMapMarkers();
       },
       onOpenDetailLoadingPreview: () => {
         const previewNode = ensurePreviewNode();
