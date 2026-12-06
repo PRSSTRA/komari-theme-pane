@@ -1,3 +1,5 @@
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
 import './pane.css';
 import markup from './dashboard.html?raw';
 

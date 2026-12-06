@@ -1,12 +1,12 @@
 {
   "name": "komari-theme-pane",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "check": "node scripts/check-design.mjs",
-    "test": "node --test scripts/telemetry.test.mjs",
+    "test": "node --test scripts/telemetry.test.mjs scripts/login.test.mjs",
     "build": "vite build",
     "verify": "npm run check && npm test && npm run build && node scripts/check-design.mjs --dist",
     "package": "npm run verify && mkdir -p temp && zip -q -r -FS \"temp/komari-theme-pane-${npm_package_version}.zip\" komari-theme.json preview.png LICENSE dist"
@@ -21,6 +21,8 @@
   },
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",
+    "@fontsource-variable/geist": "5.3.0",
+    "@fontsource-variable/geist-mono": "5.3.0",
     "escape-html": "^1.0.3",
     "morphdom": "^2.7.8"
   }

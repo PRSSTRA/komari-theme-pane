@@ -2,6 +2,10 @@ import escapeHtml from 'escape-html';
 import morphdom from 'morphdom';
 import { bindTooltips, positionMenu } from './floating.js';
 import {
+  bindNativeTactileControl, bindTactileControls, createNativeTactileLabel, nativeTactileLabel,
+  renderTactileControl, showTactileError, tactileActivation, vibrateTap,
+} from './tactile.js';
+import {
   loadDashboard,
   normalizeNodes,
   watchTelemetry,
@@ -15,6 +19,7 @@ import {
   normalizeRefreshInterval,
 } from './komari.js';
 import { loadNodeHistory } from './history.js';
+import { liveNetworkWindowSize, sampleLiveNetworkWindow } from './live-network.js';
 import { continentForRegion } from './country-continents.js';
 import {
   createGlobalLoader,
@@ -62,9 +67,18 @@ const defaultPreferences = {
   show_traffic_bar: false,
   show_load_temp: false,
   reduce_transparency: false,
+  show_hero_wordmark: true,
+  mobile_overview_inline: true,
 };
 
 const displayChoices = { view: ["card", "table"], card_density: ["compact", "comfortable", "roomy"] };
+
+// Snapshot keys written before displayOverrides; never include newer preferences here.
+const legacySnapshotKeys = [
+  "card_density", "show_summary_bar", "show_event_feed", "show_world_map",
+  "show_map_clock", "show_solar_terminator", "show_offline_first", "show_total_traffic",
+  "show_tags", "show_pricing", "show_traffic_bar", "show_load_temp", "reduce_transparency",
+];
 
 function pickDisplayPreferences(settings) {
   const result = {};
@@ -88,9 +102,8 @@ function readDisplayOverrides({ displayOverrides, settings }) {
   const legacy = pickDisplayPreferences(settings);
   // The old full snapshot mixed inherited defaults with edits. Keep deviations;
   // default-valued entries have no record of whether the visitor chose them.
-  const keys = Object.keys(defaultPreferences).filter(key => key !== "view" && key !== "refresh_interval");
-  if (keys.every(key => Object.hasOwn(legacy, key))) {
-    for (const key of keys) {
+  if (legacySnapshotKeys.every(key => Object.hasOwn(legacy, key))) {
+    for (const key of legacySnapshotKeys) {
       if (legacy[key] === defaultPreferences[key]) delete legacy[key];
     }
   }
@@ -99,6 +112,7 @@ function readDisplayOverrides({ displayOverrides, settings }) {
 
 let displayOverrides = readDisplayOverrides(preferences);
 let siteDisplayDefaults = {};
+let siteMobileWordmarkDefault = false;
 let telemetryCtrl = null;
 
 function readSiteDisplayDefaults(settings) {
@@ -110,11 +124,26 @@ function readSiteDisplayDefaults(settings) {
     show_summary_bar: settings.default_show_network,
     show_event_feed: settings.default_show_events,
     show_solar_terminator: settings.default_show_terminator,
+    show_hero_wordmark: settings.default_show_wordmark,
+    mobile_overview_inline: settings.default_mobile_overview_inline,
   });
+}
+
+function readSiteMobileWordmarkDefault(settings) {
+  return typeof settings?.default_mobile_show_wordmark === "boolean"
+    ? settings.default_mobile_show_wordmark
+    : false;
 }
 
 function applyDisplayPreferences() {
   Object.assign(state.settings, defaultPreferences, siteDisplayDefaults, displayOverrides);
+  if (!Object.hasOwn(displayOverrides, "show_hero_wordmark")) {
+    state.settings.show_hero_wordmark = state.mobileAppMode
+      ? siteMobileWordmarkDefault
+      : (Object.hasOwn(siteDisplayDefaults, "show_hero_wordmark")
+        ? siteDisplayDefaults.show_hero_wordmark
+        : defaultPreferences.show_hero_wordmark);
+  }
   const intervalMs = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) * 1000;
   if (telemetryCtrl) {
     telemetryCtrl.setIntervalMs(intervalMs);
@@ -224,8 +253,6 @@ const state = {
   probeMenuOpen: false,
   drawerOpen: false,
   selectedNodeId: null,
-  hoveredClusterKey: null,
-  pinnedClusterKey: null,
   mapOverlapMode: preferences.mapOverlapMode === 'spread' ? 'spread' : 'cluster',
   eventFilter: "all", // "all" | "alert"
   detailTab: "load",
@@ -241,11 +268,15 @@ const state = {
   loading: true,
   loadingStage: 'connecting',
   privateSite: false,
+  mobileAppMode: false,
+  mobileTab: "nodes", // "nodes" | "overview" (used only in mobileAppMode)
+  hasHero: true,
 };
 
 const globalLoader = createGlobalLoader(document.getElementById('global-loader'), {
   effect: normalizeEffect(state.settings.loading_effect),
   statusEl: document.getElementById('global-loader-status'),
+  onStageLoaderChange: syncStageBackgroundInert,
 });
 let loaderPreviewController = null;
 
@@ -257,6 +288,8 @@ const I18N = {
     onlyOnline: "仅看在线",
     all: "全部",
     mapTitle: "全球节点分布",
+    mapKeyboardHelp: "方向键切换标记，回车打开。",
+    sortLabel: "排序",
     networkTitle: "网络与流量",
     eventsTitle: "实时事件",
     eventsAll: "全部",
@@ -285,6 +318,8 @@ const I18N = {
     onlyOnline: "Online only",
     all: "All",
     mapTitle: "Global Topology",
+    mapKeyboardHelp: "Arrow keys to browse markers, Enter to open.",
+    sortLabel: "Sort",
     networkTitle: "Network & Traffic",
     eventsTitle: "Live Events",
     eventsAll: "All",
@@ -312,17 +347,17 @@ const SORT_OPTIONS = [
   {
     value: "weight",
     key: "sortWeight",
-    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg>`,
+    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="M11 4h10"/><path d="M11 8h7"/><path d="M11 12h4"/></svg>`,
   },
   {
     value: "cpu",
     key: "sortCpu",
-    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/></svg>`,
+    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>`,
   },
   {
     value: "ram",
     key: "sortRam",
-    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="10" rx="2"/><path d="M7 16v3m5-3v3m5-3v3M7 10v2m4-2v2m4-2v2"/></svg>`,
+    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="10" rx="2"/><path d="M7 16v3m5-3v3m5-3v3M8 10v2m4-2v2m4-2v2"/></svg>`,
   },
   {
     value: "net",
@@ -332,7 +367,7 @@ const SORT_OPTIONS = [
   {
     value: "traffic",
     key: "sortTraffic",
-    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>`,
+    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/></svg>`,
   },
 ];
 
@@ -568,7 +603,7 @@ function renderTag(text) {
 function renderNodeBadge(content, { classes = "", tone = "text-muted-foreground", buttonAttrs } = {}) {
   const attrs = `data-slot="tag" class="${NODE_BADGE_CLASS}${tone ? ` ${tone}` : ""}${classes ? ` ${classes}` : ""}"`;
   return buttonAttrs
-    ? `<button type="button" ${attrs} ${buttonAttrs}>${content}</button>`
+    ? renderTactileControl(`<button type="button" data-tactile="tap" ${attrs} ${buttonAttrs}>${content}</button>`)
     : `<span ${attrs}>${content}</span>`;
 }
 
@@ -991,7 +1026,21 @@ function ensurePatternWavesField(width, height, isLight, showTerminator) {
   return pwCache;
 }
 
-let lastClusters = [];
+const mapCanvas = document.getElementById("world-map-canvas");
+const mapViewport = document.getElementById("map-viewport");
+const mapTooltip = document.getElementById("map-tooltip");
+const mapKeyboardTarget = document.getElementById("map-keyboard-target");
+const mapKeyboardLabel = document.getElementById("map-keyboard-label");
+let mapKeyboardNodeId = null;
+let mapKeyboardIndex = 0;
+const mapTooltipMarkup = document.createElement("div");
+const mapTip = {
+  selection: null,
+  pointer: null,
+  hoverAnchor: null,
+  hoverTimer: 0,
+  pointerOverTip: false,
+};
 
 function buildMapClusters(filteredIds) {
   const projected = state.nodes
@@ -1072,14 +1121,37 @@ function buildMapClusters(filteredIds) {
   }));
 }
 
-function drawWorldMapCanvas() {
-  if (!state.settings.show_world_map) return;
-  const canvas = document.getElementById("world-map-canvas");
-  const viewport = document.getElementById("map-viewport");
-  if (!canvas || !viewport) return;
+function syncMapKeyboardTarget(clusters) {
+  const focused = document.activeElement === mapKeyboardTarget;
+  const index = clusters.findIndex(cluster => cluster.nodes.some(node => node.uuid === mapKeyboardNodeId));
+  mapKeyboardIndex = Math.max(0, index);
+  const cluster = clusters[mapKeyboardIndex];
+  if (cluster && index < 0) mapKeyboardNodeId = cluster.nodes[0].uuid;
+  const hidden = !cluster && !focused;
+  if (mapKeyboardTarget.hidden !== hidden) mapKeyboardTarget.hidden = hidden;
+  const tabIndex = cluster ? 0 : -1;
+  if (mapKeyboardTarget.tabIndex !== tabIndex) {
+    mapKeyboardTarget.tabIndex = tabIndex;
+    mapKeyboardTarget.setAttribute("aria-disabled", String(!cluster));
+  }
+  const node = cluster?.nodes[0];
+  const name = cluster?.nodes.length > 1
+    ? bilingual(`${node.name} 等 ${cluster.nodes.length} 个节点`, `${cluster.nodes.length} nearby nodes including ${node.name}`)
+    : node?.name;
+  const label = cluster ? `${mapKeyboardIndex + 1}/${clusters.length} · ${name}` : bilingual("无地图节点", "No map nodes");
+  if (mapKeyboardLabel.textContent !== label) mapKeyboardLabel.textContent = label;
+  return focused && mapKeyboardTarget.matches(":focus-visible") ? cluster : null;
+}
 
-  const rect = viewport.getBoundingClientRect();
-  if (rect.width < 10 || rect.height < 10) return;
+function renderMapMarkers() {
+  const canvas = mapCanvas;
+  const rect = state.settings.show_world_map && mapViewport.getBoundingClientRect();
+  if (!rect || rect.width < 10 || rect.height < 10) {
+    pwCache.serverHitList = [];
+    syncMapKeyboardTarget([]);
+    closeMapTooltip();
+    return;
+  }
 
   const isLight = state.theme === "light";
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1099,14 +1171,13 @@ function drawWorldMapCanvas() {
 
   // Refresh cluster assignments and map each server/cluster onto snapped Pattern Waves grid cells
   const filteredIds = new Set(getFilteredNodes().map((n) => n.uuid));
-  lastClusters = buildMapClusters(filteredIds);
+  const clusters = buildMapClusters(filteredIds);
 
   const serverCellMap = new Map();
   const occupied = new Set();
   const hitList = [];
-  const activeClusterKey = state.pinnedClusterKey || state.hoveredClusterKey;
 
-  for (const cluster of lastClusters) {
+  for (const cluster of clusters) {
     const sortedNodes = sortNodesBySeverity(cluster.nodes);
     const baseCol = pwClamp(Math.round((((cluster.xPct / 100) * mapW + mapX) - originX) / pitch - 0.5), 1, cols - 2);
     const baseRow = pwClamp(Math.round((((cluster.yPct / 100) * mapH + mapY) - originY) / pitch - 0.5), 1, rows - 2);
@@ -1143,7 +1214,6 @@ function drawWorldMapCanvas() {
         cluster,
         rgb: nodeStatusRgb(nodeForCell, isLight),
         active: cluster.active,
-        highlighted: cluster.key === activeClusterKey,
       };
       serverCellMap.set(cellIdx, cellEntry);
       assignedCells.push(cellEntry);
@@ -1156,6 +1226,8 @@ function drawWorldMapCanvas() {
     hitList.push({ cluster, cells: assignedCells, cx: avgX, cy: avgY });
   }
   pwCache.serverHitList = hitList;
+  const selectedClusters = refreshMapSelection(clusters);
+  const keyboardCluster = syncMapKeyboardTarget(clusters);
 
   // Base map square palette calibrated to the Zinc (hue 286) glass preset
   const dayBaseRgb = isLight ? [102, 102, 116] : [192, 192, 206];
@@ -1177,14 +1249,15 @@ function drawWorldMapCanvas() {
       const srv = serverCellMap.get(idx);
       if (srv) {
         const emph = emphasis[idx];
-        const boost = srv.highlighted ? 0.22 : 0.0;
+        const highlighted = srv.cluster === keyboardCluster || selectedClusters?.includes(srv.cluster);
+        const boost = highlighted ? 0.22 : 0.0;
         // In light mode keep semantic green/amber/red pure even directly on the deep-ink terminator
         const mixT = Math.min(1, (isLight ? 0 : emph * 0.08) + boost);
         const target = isLight ? [24, 28, 34] : [255, 255, 255];
         const cr = Math.round(srv.rgb[0] + (target[0] - srv.rgb[0]) * mixT);
         const cg = Math.round(srv.rgb[1] + (target[1] - srv.rgb[1]) * mixT);
         const cb = Math.round(srv.rgb[2] + (target[2] - srv.rgb[2]) * mixT);
-        const extent = 0.5 * span * (srv.highlighted ? 1.05 : 1.0);
+        const extent = 0.5 * span * (highlighted ? 1.05 : 1.0);
         const alpha = srv.active ? 1.0 : 0.24;
 
         ctx.fillStyle = `rgba(${cr},${cg},${cb},${alpha.toFixed(3)})`;
@@ -1291,10 +1364,10 @@ function drawWorldMapCanvas() {
     }
   }
 
-  // Draw crisp grid-aligned square focus ring around hovered/pinned server or cluster
-  if (activeClusterKey) {
-    const hit = hitList.find((item) => item.cluster.key === activeClusterKey);
-    if (hit && hit.cells.length > 0) {
+  // Draw the same cell-aligned ring for pointer selection and keyboard focus.
+  if (selectedClusters || keyboardCluster) {
+    for (const hit of hitList) {
+      if (hit.cluster !== keyboardCluster && !selectedClusters?.includes(hit.cluster)) continue;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       const half = 0.5 * span;
       for (const cell of hit.cells) {
@@ -1317,7 +1390,10 @@ function drawWorldMapCanvas() {
       ctx.restore();
     }
   }
+  if (mapTip.selection) positionMapTooltip(mapTip.selection);
 }
+
+const TOUCH_MAP_HIT_RADIUS = 24;
 
 function hitTestMapCluster(localX, localY) {
   let best = null;
@@ -1334,103 +1410,361 @@ function hitTestMapCluster(localX, localY) {
   return best;
 }
 
-function renderMapMarkers() {
-  if (!state.settings.show_world_map) return;
-  drawWorldMapCanvas();
-
-  const tooltip = document.getElementById("map-tooltip");
-  const activeKey = state.pinnedClusterKey || state.hoveredClusterKey;
-  if (activeKey) {
-    const found = lastClusters.find((c) => c.key === activeKey);
-    if (found) {
-      positionMapTooltip(found, Boolean(state.pinnedClusterKey));
-    } else {
-      state.pinnedClusterKey = null;
-      state.hoveredClusterKey = null;
-      if (tooltip) tooltip.classList.add("hidden");
+function hitTestMapTouch(localX, localY) {
+  const matched = [];
+  for (const item of pwCache.serverHitList) {
+    let minDist = Infinity;
+    for (const cell of item.cells) {
+      const d = Math.hypot(localX - cell.cx, localY - cell.cy);
+      if (d < TOUCH_MAP_HIT_RADIUS && d < minDist) {
+        minDist = d;
+      }
+    }
+    if (minDist < TOUCH_MAP_HIT_RADIUS) {
+      matched.push({ cluster: item.cluster, dist: minDist });
     }
   }
+  return matched.length ? matched.sort((a, b) => a.dist - b.dist).map(item => item.cluster) : null;
+}
+
+function clearMapHoverTimer() {
+  if (!mapTip.hoverTimer) return;
+  clearTimeout(mapTip.hoverTimer);
+  mapTip.hoverTimer = 0;
+}
+
+function closeMapTooltip(focusTarget) {
+  if (!mapTip.selection) return false;
+  if (!focusTarget && mapTooltip.contains(document.activeElement)) {
+    focusTarget = mapTip.selection.keyboard ? mapKeyboardTarget : mapCanvas;
+  }
+  clearMapHoverTimer();
+  mapTip.selection = null;
+  mapTip.hoverAnchor = null;
+  mapTip.pointer = null;
+  mapTip.pointerOverTip = false;
+  mapKeyboardTarget.setAttribute("aria-expanded", "false");
+  focusTarget?.focus({ preventScroll: true });
+  mapTooltip.classList.add("hidden");
+  mapTooltip.replaceChildren();
+  return true;
+}
+
+function refreshMapSelection(clusters) {
+  const selection = mapTip.selection;
+  if (!selection) return null;
+  const current = [];
+  // Keep the closest matched mark first, falling back to the next surviving mark.
+  for (const previous of selection.clusters) {
+    const match = clusters.find(cluster => cluster.key === previous.key)
+      ?? clusters.find(cluster => cluster.nodes.some(node => previous.nodes.some(old => old.uuid === node.uuid)));
+    if (match && !current.includes(match)) current.push(match);
+  }
+  if (!current.length) {
+    closeMapTooltip();
+    return null;
+  }
+  selection.clusters = current;
+  // A live list shrinking to one server must still offer its surviving choice.
+  selection.interactive ||= current.length > 1 || current[0].nodes.length > 1;
+  return current;
+}
+
+function openMapDetail(uuid, invoker) {
+  // Native dialog remembers the active element; the iOS sheet uses the explicit invoker.
+  if (closeMapTooltip(invoker)) renderMapMarkers();
+  else invoker.focus({ preventScroll: true });
+  openDetailRoute(uuid, invoker);
 }
 
 function initWorldMapInteractions() {
-  const canvas = document.getElementById("world-map-canvas");
-  const tooltip = document.getElementById("map-tooltip");
-  if (!canvas || !tooltip) return;
+  const canvas = mapCanvas;
+  const tooltip = mapTooltip;
+  const label = createNativeTactileLabel();
+  const surface = label ?? canvas;
+  const hapticSwitch = label?.firstElementChild;
+  if (label) {
+    label.className = "absolute inset-0 block";
+    canvas.before(label);
+    label.prepend(canvas);
+  }
+  let pointerDown = null;
+  let focusRaf = 0;
+  const redrawFocus = () => {
+    if (!focusRaf) focusRaf = requestAnimationFrame(() => {
+      focusRaf = 0;
+      renderMapMarkers();
+    });
+  };
+  mapKeyboardTarget.addEventListener("focus", redrawFocus);
+  mapKeyboardTarget.addEventListener("blur", redrawFocus);
+  mapKeyboardTarget.addEventListener("keydown", (e) => {
+    const hits = pwCache.serverHitList;
+    if (!hits.length) return;
+    const last = hits.length - 1;
+    let index;
+    switch (e.key) {
+      case "ArrowLeft":
+      case "ArrowUp": index = Math.max(0, mapKeyboardIndex - 1); break;
+      case "ArrowRight":
+      case "ArrowDown": index = Math.min(last, mapKeyboardIndex + 1); break;
+      case "Home": index = 0; break;
+      case "End": index = last; break;
+      default: return;
+    }
+    e.preventDefault();
+    if (index === mapKeyboardIndex) return;
+    if (mapTip.selection?.keyboard) closeMapTooltip();
+    mapKeyboardNodeId = hits[index].cluster.nodes[0].uuid;
+    renderMapMarkers();
+  });
+  mapKeyboardTarget.addEventListener("click", () => {
+    const cluster = pwCache.serverHitList[mapKeyboardIndex]?.cluster;
+    if (!cluster) return;
+    const same = mapTip.selection?.clusters.length === 1 && mapTip.selection.clusters[0].key === cluster.key;
+    if (!same) closeMapTooltip();
+    clearMapHoverTimer();
+    mapTip.selection = { clusters: [cluster], pinned: true, interactive: true, touchMode: false, keyboard: true };
+    mapKeyboardTarget.setAttribute("aria-expanded", "true");
+    renderMapMarkers();
+    tooltip.querySelector("[data-pick-node]")?.focus({ preventScroll: true });
+  });
+
+  const pointInTri = (px, py, ax, ay, bx, by, cx, cy) => {
+    const v0x = cx - ax, v0y = cy - ay;
+    const v1x = bx - ax, v1y = by - ay;
+    const v2x = px - ax, v2y = py - ay;
+    const dot00 = v0x * v0x + v0y * v0y;
+    const dot01 = v0x * v1x + v0y * v1y;
+    const dot02 = v0x * v2x + v0y * v2y;
+    const dot11 = v1x * v1x + v1y * v1y;
+    const dot12 = v1x * v2x + v1y * v2y;
+    const denom = dot00 * dot11 - dot01 * dot01;
+    if (Math.abs(denom) < 1e-6) return false;
+    const inv = 1 / denom;
+    const u = (dot11 * dot02 - dot01 * dot12) * inv;
+    const v = (dot00 * dot12 - dot01 * dot02) * inv;
+    return u >= 0 && v >= 0 && u + v <= 1;
+  };
+
+  const isInSafeCorridor = (px, py) => {
+    const hoverAnchor = mapTip.hoverAnchor;
+    if (!hoverAnchor || tooltip.classList.contains("hidden")) return false;
+    const r = tooltip.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    const pad = 10;
+    const x1 = r.left - pad, y1 = r.top - pad, x2 = r.right + pad, y2 = r.bottom + pad;
+    if (px >= x1 && px <= x2 && py >= y1 && py <= y2) return true;
+    return (
+      pointInTri(px, py, hoverAnchor.x, hoverAnchor.y, x1, y1, x2, y2) ||
+      pointInTri(px, py, hoverAnchor.x, hoverAnchor.y, x2, y1, x1, y2)
+    );
+  };
+
+  const hoverRetained = () => mapTip.pointerOverTip || tooltip.contains(document.activeElement);
+
+  const pointerHit = ({ x, y }) => {
+    const rect = canvas.getBoundingClientRect();
+    return hitTestMapCluster(x - rect.left, y - rect.top);
+  };
+
+  const showHover = (hit, pointer) => {
+    closeMapTooltip();
+    mapTip.pointer = pointer;
+    mapTip.hoverAnchor = pointer;
+    mapTip.selection = { clusters: [hit], interactive: hit.nodes.length > 1, pinned: false, touchMode: false };
+    renderMapMarkers();
+  };
+
+  const scheduleHoverEnd = (delay, candidateKey) => {
+    if (!mapTip.selection || mapTip.selection.pinned || mapTip.pointerOverTip) return;
+    clearMapHoverTimer();
+    mapTip.hoverTimer = setTimeout(() => {
+      mapTip.hoverTimer = 0;
+      if (hoverRetained()) return;
+      const pointer = mapTip.pointer;
+      const hit = pointer && document.elementFromPoint(pointer.x, pointer.y) === canvas
+        ? pointerHit(pointer)
+        : null;
+      if (hit && hit.key === mapTip.selection.clusters[0].key) return;
+      if (hit && hit.key === candidateKey) showHover(hit, pointer);
+      else if (closeMapTooltip()) renderMapMarkers();
+    }, delay);
+  };
+
+  tooltip.addEventListener("pointerenter", (e) => {
+    if (e.pointerType === "touch") return;
+    mapTip.pointerOverTip = true;
+    mapTip.pointer = null;
+    clearMapHoverTimer();
+  });
+
+  tooltip.addEventListener("pointerleave", (e) => {
+    if (e.pointerType === "touch") return;
+    mapTip.pointerOverTip = false;
+    scheduleHoverEnd(140);
+  });
+
+  tooltip.addEventListener("focusin", clearMapHoverTimer);
+  tooltip.addEventListener("focusout", (e) => {
+    if (!tooltip.contains(e.relatedTarget)) {
+      scheduleHoverEnd(140, mapTip.pointer ? pointerHit(mapTip.pointer)?.key : undefined);
+    }
+  });
+
+  tooltip.addEventListener("click", (e) => {
+    const button = e.target.closest("[data-pick-node]");
+    if (!button || !mapTip.selection?.interactive) return;
+    e.stopPropagation();
+    openMapDetail(button.dataset.pickNode, mapTip.selection.keyboard ? mapKeyboardTarget : canvas);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (mapTip.selection?.pinned && !mapKeyboardTarget.contains(e.target) && !surface.contains(e.target) && !tooltip.contains(e.target)) {
+      closeMapTooltip();
+      renderMapMarkers();
+    }
+  }, { capture: true });
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.isTrusted) pointerDown = { id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (e.isTrusted && pointerDown?.id === e.pointerId) pointerDown.released = true;
+  });
+  canvas.addEventListener("pointercancel", (e) => {
+    if (pointerDown?.id === e.pointerId) pointerDown = null;
+  });
 
   canvas.addEventListener("pointermove", (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const hit = hitTestMapCluster(e.clientX - rect.left, e.clientY - rect.top);
-    canvas.style.cursor = hit ? "pointer" : "default";
-
-    const nextKey = hit ? hit.key : null;
-    if (state.pinnedClusterKey && nextKey !== state.pinnedClusterKey) return;
-    if (nextKey === state.hoveredClusterKey) return;
-
-    state.hoveredClusterKey = nextKey;
-    drawWorldMapCanvas();
-    if (hit) {
-      positionMapTooltip(hit, false);
-    } else if (!state.pinnedClusterKey) {
-      tooltip.classList.add("hidden");
-    }
-  });
-
-  canvas.addEventListener("pointerleave", () => {
-    canvas.style.cursor = "default";
-    if (state.hoveredClusterKey !== null) {
-      state.hoveredClusterKey = null;
-      drawWorldMapCanvas();
-    }
-    if (!state.pinnedClusterKey) tooltip.classList.add("hidden");
-  });
-
-  canvas.addEventListener("click", (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const hit = hitTestMapCluster(e.clientX - rect.left, e.clientY - rect.top);
-    if (!hit) {
-      if (state.pinnedClusterKey) {
-        state.pinnedClusterKey = null;
-        tooltip.classList.add("hidden");
-        drawWorldMapCanvas();
+    if (e.pointerType === "touch") {
+      if (pointerDown?.id === e.pointerId && !pointerDown.dragged
+        && Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) > 8) {
+        pointerDown.dragged = true;
       }
       return;
     }
-    e.stopPropagation();
-    if (hit.nodes.length === 1) {
-      state.pinnedClusterKey = null;
-      state.hoveredClusterKey = null;
-      tooltip.classList.add("hidden");
-      drawWorldMapCanvas();
-      openDetailRoute(hit.nodes[0].uuid);
-    } else {
-      state.pinnedClusterKey = state.pinnedClusterKey === hit.key ? null : hit.key;
-      drawWorldMapCanvas();
-      if (state.pinnedClusterKey) {
-        positionMapTooltip(hit, true);
-      } else {
-        tooltip.classList.add("hidden");
-      }
+    const pointer = { x: e.clientX, y: e.clientY };
+    const hit = pointerHit(pointer);
+    canvas.style.cursor = hit ? "pointer" : "default";
+    mapTip.pointer = pointer;
+    mapTip.pointerOverTip = false;
+    const current = mapTip.selection;
+    if (current?.pinned || hoverRetained()) return;
+
+    if (hit && hit.key === current?.clusters[0].key) {
+      clearMapHoverTimer();
+      mapTip.hoverAnchor = pointer;
+      return;
     }
+
+    // Give the cursor time to cross other dots on the way to the interactive tip.
+    if (current?.interactive && isInSafeCorridor(pointer.x, pointer.y)) {
+      scheduleHoverEnd(300, hit?.key);
+    } else if (hit) {
+      showHover(hit, pointer);
+    } else if (current?.interactive) {
+      scheduleHoverEnd(180);
+    } else if (closeMapTooltip()) {
+      renderMapMarkers();
+    }
+  });
+
+  canvas.addEventListener("pointerleave", (e) => {
+    if (e.pointerType === "touch") return;
+    canvas.style.cursor = "default";
+    mapTip.pointer = null;
+    if (mapTip.selection?.pinned || hoverRetained()) return;
+    if (mapTip.selection?.interactive) scheduleHoverEnd(260);
+    else if (closeMapTooltip()) renderMapMarkers();
+  });
+
+  surface.addEventListener("click", (e) => {
+    if (!canvas.contains(e.target)) {
+      if (e.target === hapticSwitch) e.stopPropagation();
+      else e.preventDefault();
+      return;
+    }
+    const down = pointerDown;
+    pointerDown = null;
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) {
+      if (hapticSwitch) e.preventDefault();
+      return;
+    }
+
+    const pointerType = down?.type || e.pointerType;
+    const touchMode = pointerType === "touch" || (!pointerType && (state.mobileAppMode || window.matchMedia?.("(pointer: coarse)")?.matches));
+    const rect = canvas.getBoundingClientRect();
+    const localX = e.clientX - rect.left;
+    const localY = e.clientY - rect.top;
+    const hit = touchMode ? hitTestMapTouch(localX, localY) : hitTestMapCluster(localX, localY);
+    const tactileTap = hit && e.isTrusted && down?.type === "touch" && down.released && !down.dragged
+      && (e.pointerType === "touch" ? e.pointerId === down.id : e.detail > 0);
+    if (hapticSwitch && !tactileTap) e.preventDefault();
+
+    if (!hit) {
+      if (closeMapTooltip()) renderMapMarkers();
+      return;
+    }
+    e.stopPropagation();
+
+    if (tactileTap) vibrateTap(10);
+    if (!touchMode && hit.nodes.length === 1) {
+      openMapDetail(hit.nodes[0].uuid, canvas);
+      return;
+    }
+
+    const clusters = touchMode ? hit : [hit];
+    const previous = mapTip.selection;
+    const same = previous?.clusters.length === clusters.length
+      && clusters.every(cluster => previous.clusters.some(old => old.key === cluster.key));
+    clearMapHoverTimer();
+    if (same && previous.pinned) {
+      closeMapTooltip();
+    } else {
+      if (!same) closeMapTooltip();
+      mapTip.selection = { clusters, pinned: true, interactive: true, touchMode };
+    }
+    renderMapMarkers();
   });
 }
 
-function positionMapTooltip(cluster, interactive) {
-  const tooltip = document.getElementById("map-tooltip");
-  if (!cluster || !tooltip) return;
+function preserveMapTooltipScroll(scroller, rows, focused) {
+  const scrollTop = scroller.scrollTop;
+  if (!scrollTop && (!focused || scroller.scrollHeight <= scroller.clientHeight)) return;
+  const { top, bottom } = scroller.getBoundingClientRect();
+  const visible = (row) => {
+    const rect = row.getBoundingClientRect();
+    return rect.bottom > top && rect.top < bottom;
+  };
+  const anchor = focused?.matches("[data-pick-node]") && visible(focused)
+    ? focused : Array.prototype.find.call(rows, visible);
+  const offset = anchor ? anchor.getBoundingClientRect().top - top : 0;
+  return () => {
+    scroller.scrollTop = anchor?.isConnected
+      ? scroller.scrollTop + anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset
+      : scrollTop;
+  };
+}
 
-  const xPct = cluster._cxPct !== undefined ? cluster._cxPct : cluster.xPct;
-  const yPct = cluster._cyPct !== undefined ? cluster._cyPct : cluster.yPct;
-  const { nodes } = cluster;
+function positionMapTooltip({ clusters, interactive, touchMode, keyboard }) {
+  const tooltip = mapTooltip;
+  const anchor = clusters[0];
+  const { _cxPct: xPct, _cyPct: yPct } = anchor;
+  const nodes = clusters.length === 1 ? anchor.nodes : clusters.flatMap(cluster => cluster.nodes);
   const alignRight = xPct > 58;
   const placeBelow = yPct < 42;
 
   tooltip.classList.toggle("pointer-events-none", !interactive);
   tooltip.classList.toggle("pointer-events-auto", interactive);
 
-  if (nodes.length === 1) {
+  let heading = "";
+  let rows;
+  const multi = nodes.length > 1;
+  if (!multi) {
     const n = nodes[0];
     const color = nodeStatusColor(n);
-    tooltip.innerHTML = `
+    const inner = `
       <div class="flex items-center justify-between gap-2">
         <div class="flex min-w-0 items-center gap-1.5">
           ${renderFlagBadge(n.region, "sm")}
@@ -1443,81 +1777,80 @@ function positionMapTooltip(cluster, interactive) {
         <span>↑ ${n.online ? formatRate(n.netOut) : "0 B/s"}</span>
       </div>
     `;
+    rows = interactive
+      ? `<button type="button" data-pick-node="${escapeHtml(n.uuid)}" class="block w-full cursor-pointer text-left">${inner}</button>`
+      : `<div>${inner}</div>`;
   } else {
     const sorted = sortNodesBySeverity(nodes);
-    const cityLabel = formatCityName(nodes[0].city || nodes[0].region);
+    const regions = new Set(nodes.map((n) => String(n.region || "").trim().toUpperCase()).filter(Boolean));
+    const sameRegion = regions.size === 1;
+    const cityLabel = sameRegion
+      ? formatCityName(nodes[0].city || nodes[0].region)
+      : (state.lang === "en" ? `${nodes.length} nearby nodes` : `${nodes.length} 个邻近节点`);
+    const headerIcon = sameRegion
+      ? renderFlagBadge(nodes[0].region, "sm")
+      : `<svg class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
     const onlineCnt = nodes.filter((n) => n.online).length;
-    tooltip.innerHTML = `
-      <div class="mb-1.5 flex items-center justify-between gap-2 border-b pb-1.5" style="border-color: var(--border);">
-        <div class="flex items-center gap-1.5 font-medium">
-          ${renderFlagBadge(nodes[0].region, "sm")}
-          <span>${cityLabel}</span>
-        </div>
-        <span class="mono-num text-[10px]" style="color: var(--muted-foreground);">${onlineCnt}/${nodes.length} ${t("online")}</span>
+    const rowPadClass = touchMode || state.mobileAppMode ? "px-2 py-2" : "px-1.5 py-1";
+    heading = `
+      <div class="flex items-center gap-1.5 font-medium">
+        ${headerIcon}
+        <span>${escapeHtml(cityLabel)}</span>
       </div>
-      <div class="max-h-36 space-y-1 overflow-y-auto">
-        ${sorted.map((n) => {
-          const color = nodeStatusColor(n);
-          return `
-            <button type="button" data-pick-node="${escapeHtml(n.uuid)}" class="flex w-full items-center justify-between gap-2 rounded-sm px-1.5 py-1 text-left transition-colors hover:bg-white/10">
-              <span class="flex min-w-0 items-center gap-1.5">
-                <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: ${color};"></span>
-                <span class="truncate">${escapeHtml(n.name)}</span>
-              </span>
-              <span class="mono-num shrink-0 text-[10px]" style="color: var(--muted-foreground);">${n.online ? n.cpu.toFixed(0) + "%" : t("offline")}</span>
-            </button>
-          `;
-        }).join("")}
-      </div>
-      ${!interactive ? `<div class="mt-1.5 text-[10px]" style="color: var(--sg-subtle-fg);">${state.lang === "en" ? "Click cluster to pin & pick node" : "点击聚合点固定并选择节点"}</div>` : ""}
-    `;
-
-    if (interactive) {
-      tooltip.querySelectorAll("[data-pick-node]").forEach((rowBtn) => {
-        rowBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          state.pinnedClusterKey = null;
-          state.hoveredClusterKey = null;
-          tooltip.classList.add("hidden");
-          drawWorldMapCanvas();
-          openDetailRoute(rowBtn.getAttribute("data-pick-node"));
-        });
-      });
-    }
+      <span class="mono-num text-[10px]" style="color: var(--muted-foreground);">${onlineCnt}/${nodes.length} ${t("online")}</span>`;
+    rows = sorted.map((n) => `
+      <button type="button" data-pick-node="${escapeHtml(n.uuid)}" class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm ${rowPadClass} text-left transition-colors hover:bg-white/10">
+        <span class="flex min-w-0 items-center gap-1.5">
+          <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: ${nodeStatusColor(n)};"></span>
+          ${!sameRegion ? renderFlagBadge(n.region, "sm") : ""}
+          <span class="truncate">${escapeHtml(n.name)}</span>
+        </span>
+        <span class="mono-num shrink-0 text-[10px]" style="color: var(--muted-foreground);">${n.online ? n.cpu.toFixed(0) + "%" : t("offline")}</span>
+      </button>`).join("");
   }
 
-  // Reveal first to measure actual rendered dimensions, then strictly clamp inside #map-viewport
-  tooltip.style.transform = "none";
+  const focused = tooltip.contains(document.activeElement) ? document.activeElement : null;
+  const list = tooltip.querySelector("[data-map-tip-list]");
+  const restoreList = list && preserveMapTooltipScroll(list, list.children, focused);
+  const restoreTip = list && preserveMapTooltipScroll(tooltip, list.children, focused);
+  mapTooltipMarkup.innerHTML = `
+    <div ${multi ? 'class="mb-1.5 flex items-center justify-between gap-2 pb-0.5"' : "hidden"}>${heading}</div>
+    <div data-map-tip-list ${multi ? 'class="max-h-36 space-y-1 overflow-y-auto"' : ""}>${rows}</div>
+  `;
+  morphdom(tooltip, mapTooltipMarkup, {
+    childrenOnly: true,
+    getNodeKey: element => element.dataset?.pickNode,
+    onBeforeElUpdated: (current, next) => !current.isEqualNode(next),
+  });
+
+  // Reveal first to measure actual rendered dimensions, then clamp inside the map.
   tooltip.classList.remove("hidden");
+  const vw = mapViewport.clientWidth;
+  const vh = mapViewport.clientHeight;
+  const tipW = tooltip.offsetWidth;
+  const tipH = tooltip.offsetHeight;
+  const pad = 8;
+  const gap = 12;
+  const anchorX = (xPct / 100) * vw;
+  const anchorY = (yPct / 100) * vh;
 
-  const viewport = document.getElementById("map-viewport");
-  if (viewport) {
-    const vw = viewport.clientWidth;
-    const vh = viewport.clientHeight;
-    const tipW = tooltip.offsetWidth || 200;
-    const tipH = tooltip.offsetHeight || 80;
-    const pad = 8;
-    const gap = 12;
-    const anchorX = (xPct / 100) * vw;
-    const anchorY = (yPct / 100) * vh;
+  let left = alignRight ? anchorX - tipW - gap : anchorX + gap;
+  if (left < pad) left = anchorX + gap;
+  left = Math.max(pad, Math.min(left, vw - tipW - pad));
 
-    let left = alignRight ? anchorX - tipW - gap : anchorX + gap;
-    if (left < pad) left = anchorX + gap;
-    if (left + tipW > vw - pad) left = vw - tipW - pad;
-    left = Math.max(pad, left);
+  let top = placeBelow ? anchorY + gap : anchorY - tipH - gap;
+  if (top < pad) top = anchorY + gap;
+  top = Math.max(pad, Math.min(top, vh - tipH - pad));
 
-    let top = placeBelow ? anchorY + gap : anchorY - tipH - gap;
-    if (top < pad) top = anchorY + gap;
-    if (top + tipH > vh - pad) top = vh - tipH - pad;
-    top = Math.max(pad, top);
-
-    tooltip.style.left = `${Math.round(left)}px`;
-    tooltip.style.top = `${Math.round(top)}px`;
-  } else {
-    tooltip.style.left = `${xPct.toFixed(2)}%`;
-    tooltip.style.top = `${yPct.toFixed(2)}%`;
-    tooltip.style.transform = `translate(${alignRight ? "calc(-100% - 12px)" : "12px"}, ${placeBelow ? "12px" : "calc(-100% - 12px)"})`;
+  tooltip.style.left = `${Math.round(left)}px`;
+  tooltip.style.top = `${Math.round(top)}px`;
+  if (focused && focused !== document.activeElement) {
+    const nextFocus = tooltip.contains(focused)
+      ? focused : keyboard ? tooltip.querySelector("[data-pick-node]") : mapCanvas;
+    nextFocus?.focus({ preventScroll: true });
   }
+  restoreList?.();
+  restoreTip?.();
 }
 
 function renderOverviewLayout() {
@@ -1542,9 +1875,18 @@ function renderOverviewLayout() {
   if (showClock) renderMapClock(Date.now());
 
   // Keep wordmark tucked behind the top panels when hero is visible; cleanly spaced if all hero panels are hidden
-  wordmarkWrap.className = hasHero
-    ? "pointer-events-none relative z-0 -mb-3 select-none text-center sm:-mb-5"
-    : "pointer-events-none relative z-0 mb-1 select-none text-center";
+  const carouselActive = Boolean(isOverviewCarouselViewport() && state.settings.mobile_overview_inline && visibleCount > 1);
+  state.hasHero = hasHero;
+  const stageEl = document.getElementById("sg-stage");
+  stageEl?.setAttribute("data-mobile-overview", state.settings.mobile_overview_inline ? "inline" : "tab");
+  stageEl?.setAttribute("data-overview-carousel", String(carouselActive));
+  wordmarkWrap.dataset.overlap = String(state.mobileAppMode ? true : hasHero);
+  const dockOverviewBtn = document.getElementById("dock-tab-overview");
+  if (dockOverviewBtn) dockOverviewBtn.hidden = !hasHero || Boolean(state.settings.mobile_overview_inline);
+  if (state.mobileAppMode && (!hasHero || state.settings.mobile_overview_inline) && state.mobileTab === "overview") {
+    state.mobileTab = "nodes";
+    stageEl?.setAttribute("data-mobile-tab", "nodes");
+  }
 
   // Reset base panel classes cleanly (applying hidden AFTER base classes so toggles always work reliably)
   if (!hasHero) {
@@ -1566,7 +1908,11 @@ function renderOverviewLayout() {
     : "hidden";
 
   if (mapViewport) {
-    if (showMap && visibleCount === 1) {
+    if (showMap && carouselActive) {
+      mapViewport.className = "relative min-h-0 flex-1 w-full overflow-hidden rounded-lg";
+      mapViewport.style.aspectRatio = "";
+      mapViewport.style.maxHeight = "";
+    } else if (showMap && visibleCount === 1) {
       mapViewport.className = "relative h-[340px] w-full overflow-hidden rounded-lg sm:h-[400px]";
       mapViewport.style.aspectRatio = "";
       mapViewport.style.maxHeight = "";
@@ -1605,6 +1951,372 @@ function renderOverviewLayout() {
   } else {
     eventPanel.className = `glass-panel relative order-1 flex ${roomy ? "h-[320px]" : "h-[300px]"} min-w-0 flex-col overflow-hidden rounded-lg`;
     if (eventInner) eventInner.className = "flex h-full min-h-0 flex-1 flex-col";
+  }
+
+  syncOverviewCarousel({ active: carouselActive });
+}
+
+const NARROW_OVERVIEW_MQ = "(max-width: 1023px)";
+const narrowOverviewMedia = window.matchMedia ? window.matchMedia(NARROW_OVERVIEW_MQ) : null;
+
+function isOverviewCarouselViewport() {
+  return Boolean(state.mobileAppMode || (narrowOverviewMedia && narrowOverviewMedia.matches));
+}
+
+function isOverviewCarouselActive() {
+  return Boolean(isOverviewCarouselViewport() && state.settings.mobile_overview_inline && overviewCarousel.slides.length > 1);
+}
+
+function getEligibleEventCount() {
+  return (state.loggedIn
+    ? eventFeed.items
+    : eventFeed.items.filter((ev) => ev.type !== "expiring")).length;
+}
+
+const overviewCarousel = {
+  slides: [],
+  activeIndex: 0,
+  settledIndex: -1,
+  pendingTargetIndex: null,
+  selectedSlideId: null,
+  userInteracted: false,
+  lastLayoutSig: "",
+  lastMarkersSig: "",
+  scrollRaf: 0,
+  settleTimer: 0,
+  inited: false,
+};
+
+function getOverviewCarouselPlan() {
+  const mapPanel = document.getElementById("world-map-panel");
+  const summaryPanel = document.getElementById("summary-bar");
+  const eventPanel = document.getElementById("event-feed-panel");
+  const showMap = Boolean(state.settings.show_world_map && mapPanel);
+  const showSummary = Boolean(state.settings.show_summary_bar && summaryPanel);
+  const showEvents = Boolean(state.settings.show_event_feed && eventPanel);
+  const hasEvents = getEligibleEventCount() > 0;
+
+  const mapSlide = showMap ? { id: "map", el: mapPanel, label: t("mapTitle") } : null;
+  const summarySlide = showSummary ? { id: "summary", el: summaryPanel, label: t("networkTitle") } : null;
+  const eventsSlide = showEvents ? { id: "events", el: eventPanel, label: t("eventsTitle") } : null;
+
+  let slides = [];
+  let priorityIndex = 0;
+
+  if (mapSlide && summarySlide && eventsSlide) {
+    // 3 cards: put the priority card in the center (index 1) so both neighbors peek at screen edges.
+    if (hasEvents) {
+      slides = [mapSlide, eventsSlide, summarySlide];
+    } else {
+      slides = [mapSlide, summarySlide, eventsSlide];
+    }
+    priorityIndex = 1;
+  } else if (summarySlide && eventsSlide) {
+    slides = hasEvents ? [eventsSlide, summarySlide] : [summarySlide, eventsSlide];
+    priorityIndex = 0;
+  } else if (mapSlide && summarySlide) {
+    slides = [mapSlide, summarySlide];
+    priorityIndex = 1;
+  } else if (mapSlide && eventsSlide) {
+    slides = [mapSlide, eventsSlide];
+    priorityIndex = hasEvents ? 1 : 0;
+  } else {
+    slides = [mapSlide, summarySlide, eventsSlide].filter(Boolean);
+    priorityIndex = 0;
+  }
+
+  return { slides, priorityIndex, hasEvents };
+}
+
+function getSelectedOverviewSlideIndex(slides = overviewCarousel.slides) {
+  return slides.findIndex(slide => slide.id === overviewCarousel.selectedSlideId);
+}
+
+function getOverviewSlideScrollLeft(hero, slideEl) {
+  if (!hero || !slideEl) return 0;
+  return Math.max(0, Math.round(slideEl.offsetLeft - (hero.clientWidth - slideEl.offsetWidth) / 2));
+}
+
+function findNearestOverviewSlideIndex(hero, slides) {
+  if (!hero || !slides.length) return 0;
+  const center = hero.scrollLeft + hero.clientWidth / 2;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < slides.length; i++) {
+    const el = slides[i].el;
+    const slideCenter = el.offsetLeft + el.offsetWidth / 2;
+    const dist = Math.abs(slideCenter - center);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function computeOverviewCarouselProgress(hero, slides) {
+  if (!hero || slides.length <= 1) return 0;
+  const scrollX = hero.scrollLeft;
+  const snaps = slides.map((s) => getOverviewSlideScrollLeft(hero, s.el));
+  if (scrollX <= snaps[0]) return 0;
+  const lastIdx = snaps.length - 1;
+  if (scrollX >= snaps[lastIdx]) return lastIdx;
+  for (let i = 0; i < lastIdx; i++) {
+    if (scrollX >= snaps[i] && scrollX <= snaps[i + 1]) {
+      const span = Math.max(1, snaps[i + 1] - snaps[i]);
+      return i + (scrollX - snaps[i]) / span;
+    }
+  }
+  return findNearestOverviewSlideIndex(hero, slides);
+}
+
+function updateOverviewCarouselMarkers(activeIdx, continuousPos = activeIdx) {
+  const markersEl = document.getElementById("overview-carousel-markers");
+  if (!markersEl) return;
+  overviewCarousel.activeIndex = activeIdx;
+  const clampedPos = Math.max(0, Math.min(Math.max(0, overviewCarousel.slides.length - 1), continuousPos));
+  markersEl.querySelectorAll(".sg-carousel-dot").forEach((btn, idx) => {
+    if (idx === activeIdx) btn.setAttribute("aria-current", "true");
+    else btn.removeAttribute("aria-current");
+    const bar = btn.querySelector(".sg-carousel-dot-bar");
+    if (bar) {
+      const closeness = Math.max(0, 1 - Math.abs(clampedPos - idx));
+      bar.style.setProperty("--sg-dot-p", closeness.toFixed(4));
+    }
+  });
+}
+
+function scrollOverviewCarouselTo(index, { instant = false, userInitiated = false } = {}) {
+  const hero = document.getElementById("overview-hero");
+  const slides = overviewCarousel.slides;
+  if (!hero || !slides.length) return;
+  const clamped = Math.max(0, Math.min(slides.length - 1, index));
+  const targetSlide = slides[clamped];
+  const targetLeft = getOverviewSlideScrollLeft(hero, targetSlide.el);
+  const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  const useInstant = instant || reducedMotion;
+
+  if (userInitiated) {
+    overviewCarousel.userInteracted = true;
+    overviewCarousel.selectedSlideId = targetSlide.id;
+    overviewCarousel.pendingTargetIndex = useInstant ? null : clamped;
+    if (useInstant) {
+      updateOverviewCarouselMarkers(clamped, clamped);
+    } else {
+      // Mark accessible current target immediately while letting live scroll frames morph dot widths 1:1.
+      const markersEl = document.getElementById("overview-carousel-markers");
+      markersEl?.querySelectorAll(".sg-carousel-dot").forEach((btn, idx) => {
+        if (idx === clamped) btn.setAttribute("aria-current", "true");
+        else btn.removeAttribute("aria-current");
+      });
+    }
+  }
+  hero.scrollTo({ left: targetLeft, behavior: useInstant ? "instant" : "smooth" });
+  if (useInstant) {
+    overviewCarousel.pendingTargetIndex = null;
+    overviewCarousel.settledIndex = clamped;
+    updateOverviewCarouselMarkers(clamped, clamped);
+  }
+}
+
+function handleOverviewCarouselSettle() {
+  // A resize can fire scrollend for the old snap before we re-center by slide ID.
+  if (resizeRaf && overviewCarousel.selectedSlideId) return;
+  const hero = document.getElementById("overview-hero");
+  const slides = overviewCarousel.slides;
+  if (!hero || !slides.length) return;
+  const nearest = findNearestOverviewSlideIndex(hero, slides);
+  overviewCarousel.pendingTargetIndex = null;
+  updateOverviewCarouselMarkers(nearest, nearest);
+  const prevSettled = overviewCarousel.settledIndex;
+  overviewCarousel.settledIndex = nearest;
+  if (overviewCarousel.userInteracted) overviewCarousel.selectedSlideId = slides[nearest].id;
+  if (overviewCarousel.userInteracted && prevSettled !== -1 && prevSettled !== nearest) {
+    const statusEl = document.getElementById("overview-carousel-status");
+    const slide = slides[nearest];
+    if (statusEl && slide) {
+      statusEl.textContent = state.lang === "zh-CN"
+        ? `第 ${nearest + 1} / ${slides.length} 张：${slide.label}`
+        : `Slide ${nearest + 1} of ${slides.length}: ${slide.label}`;
+    }
+  }
+}
+
+function initOverviewCarousel() {
+  if (overviewCarousel.inited) return;
+  const hero = document.getElementById("overview-hero");
+  if (!hero) return;
+  overviewCarousel.inited = true;
+
+  const markManualTouch = () => {
+    if (!isOverviewCarouselActive()) return;
+    overviewCarousel.userInteracted = true;
+    overviewCarousel.selectedSlideId ??= overviewCarousel.slides[overviewCarousel.activeIndex]?.id ?? null;
+    overviewCarousel.pendingTargetIndex = null;
+  };
+  hero.addEventListener("touchstart", markManualTouch, { passive: true });
+  hero.addEventListener("pointerdown", markManualTouch, { passive: true });
+  hero.addEventListener("wheel", (e) => {
+    if (!isOverviewCarouselActive()) return;
+    if (Math.abs(e.deltaX) > 2 || e.shiftKey) markManualTouch();
+  }, { passive: true });
+
+  // Clicking a peeking neighbor card brings it smoothly into center without triggering inner actions
+  hero.addEventListener("click", (e) => {
+    if (!isOverviewCarouselActive()) return;
+    const slides = overviewCarousel.slides;
+    if (slides.length <= 1) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+    const slideIdx = slides.findIndex((s) => s.el.contains(target));
+    if (slideIdx !== -1 && slideIdx !== overviewCarousel.activeIndex) {
+      e.preventDefault();
+      e.stopPropagation();
+      scrollOverviewCarouselTo(slideIdx, { userInitiated: true });
+    }
+  }, true);
+
+  const markersEl = document.getElementById("overview-carousel-markers");
+  markersEl?.addEventListener("keydown", (e) => {
+    if (!isOverviewCarouselActive()) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const delta = e.key === "ArrowRight" ? 1 : -1;
+      const next = Math.max(0, Math.min(overviewCarousel.slides.length - 1, overviewCarousel.activeIndex + delta));
+      scrollOverviewCarouselTo(next, { userInitiated: true });
+      markersEl.querySelector(`[data-carousel-idx="${next}"]`)?.focus();
+    }
+  });
+
+  const supportsScrollEnd = "onscrollend" in window;
+  hero.addEventListener("scroll", () => {
+    if (!isOverviewCarouselActive()) return;
+    if (!supportsScrollEnd) {
+      clearTimeout(overviewCarousel.settleTimer);
+      overviewCarousel.settleTimer = setTimeout(handleOverviewCarouselSettle, 120);
+    }
+    if (overviewCarousel.scrollRaf) return;
+    overviewCarousel.scrollRaf = requestAnimationFrame(() => {
+      overviewCarousel.scrollRaf = 0;
+      const slides = overviewCarousel.slides;
+      if (!slides.length) return;
+      const pos = computeOverviewCarouselProgress(hero, slides);
+      const activeIdx = overviewCarousel.pendingTargetIndex ?? Math.round(pos);
+      updateOverviewCarouselMarkers(activeIdx, pos);
+    });
+  }, { passive: true });
+
+  if (supportsScrollEnd) {
+    hero.addEventListener("scrollend", () => {
+      if (!isOverviewCarouselActive()) return;
+      handleOverviewCarouselSettle();
+    }, { passive: true });
+  }
+}
+
+function syncOverviewCarousel({ active = Boolean(isOverviewCarouselViewport() && state.settings.mobile_overview_inline && state.hasHero) } = {}) {
+  const hero = document.getElementById("overview-hero");
+  const controls = document.getElementById("overview-carousel-controls");
+  const markersEl = document.getElementById("overview-carousel-markers");
+  const statusEl = document.getElementById("overview-carousel-status");
+  const mapPanel = document.getElementById("world-map-panel");
+  const summaryPanel = document.getElementById("summary-bar");
+  const eventPanel = document.getElementById("event-feed-panel");
+
+  if (!hero) return;
+
+  const plan = (active || overviewCarousel.selectedSlideId) ? getOverviewCarouselPlan() : null;
+  const selectedIndex = plan ? getSelectedOverviewSlideIndex(plan.slides) : -1;
+  if (selectedIndex < 0 && overviewCarousel.selectedSlideId) {
+    overviewCarousel.selectedSlideId = null;
+    overviewCarousel.userInteracted = false;
+    overviewCarousel.pendingTargetIndex = null;
+    if (statusEl) statusEl.textContent = "";
+  }
+
+  if (!active) {
+    hero.removeAttribute("aria-roledescription");
+    hero.removeAttribute("aria-label");
+    for (const panel of [mapPanel, summaryPanel, eventPanel]) {
+      if (!panel) continue;
+      panel.style.order = "";
+      panel.removeAttribute("role");
+      panel.removeAttribute("aria-roledescription");
+      panel.removeAttribute("aria-label");
+    }
+    if (controls) controls.hidden = true;
+    if (statusEl) statusEl.textContent = "";
+    overviewCarousel.slides = [];
+    overviewCarousel.pendingTargetIndex = null;
+    overviewCarousel.lastLayoutSig = "";
+    overviewCarousel.lastMarkersSig = "";
+    return;
+  }
+
+  initOverviewCarousel();
+  const isZh = state.lang === "zh-CN";
+  const { slides, priorityIndex, hasEvents } = plan;
+  overviewCarousel.slides = slides;
+  if (slides.length <= 1) {
+    if (controls) controls.hidden = true;
+    return;
+  }
+
+  hero.setAttribute("aria-roledescription", "carousel");
+  hero.setAttribute("aria-label", isZh ? "概览卡片轮播" : "Overview highlights");
+
+  for (const panel of [mapPanel, summaryPanel, eventPanel]) {
+    if (!panel) continue;
+    panel.style.order = "";
+    panel.removeAttribute("role");
+    panel.removeAttribute("aria-roledescription");
+    panel.removeAttribute("aria-label");
+  }
+  slides.forEach((slide, idx) => {
+    slide.el.style.order = String(idx + 1);
+    slide.el.setAttribute("role", "group");
+    slide.el.setAttribute("aria-roledescription", "slide");
+    slide.el.setAttribute("aria-label", isZh
+      ? `第 ${idx + 1} / ${slides.length} 张：${slide.label}`
+      : `${idx + 1} of ${slides.length}: ${slide.label}`);
+  });
+
+  if (controls) controls.hidden = slides.length <= 1;
+  if (markersEl) {
+    markersEl.setAttribute("aria-label", isZh ? "切换概览卡片" : "Choose overview slide");
+    const markersSig = `${state.lang}|${slides.map((s) => s.id).join(",")}`;
+    if (overviewCarousel.lastMarkersSig !== markersSig) {
+      overviewCarousel.lastMarkersSig = markersSig;
+      markersEl.innerHTML = slides.map((slide, idx) => `
+        <button type="button" class="sg-carousel-dot" data-carousel-idx="${idx}" aria-label="${escapeHtml(isZh ? `查看${slide.label}` : `Show ${slide.label}`)}">
+          <span class="sg-carousel-dot-bar" aria-hidden="true"></span>
+        </button>
+      `).join("");
+      markersEl.querySelectorAll(".sg-carousel-dot").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.getAttribute("data-carousel-idx"));
+          scrollOverviewCarouselTo(idx, { userInitiated: true });
+        });
+      });
+    }
+  }
+
+  const layoutSig = `${slides.map((s) => s.id).join(",")}|${priorityIndex}|${hasEvents ? 1 : 0}`;
+  const layoutChanged = overviewCarousel.lastLayoutSig !== layoutSig;
+  overviewCarousel.lastLayoutSig = layoutSig;
+
+  if (layoutChanged && selectedIndex >= 0) {
+    // Re-center the chosen card on the new track before the next paint.
+    scrollOverviewCarouselTo(selectedIndex, { instant: true });
+  } else if (!overviewCarousel.userInteracted && (layoutChanged || overviewCarousel.settledIndex === -1)) {
+    requestAnimationFrame(() => {
+      if (!isOverviewCarouselActive() || overviewCarousel.userInteracted || overviewCarousel.lastLayoutSig !== layoutSig) return;
+      scrollOverviewCarouselTo(priorityIndex, { instant: true, userInitiated: false });
+      renderMapMarkers();
+      drawNetSlatsChartCanvas();
+    });
+  } else {
+    updateOverviewCarouselMarkers(overviewCarousel.pendingTargetIndex ?? Math.min(overviewCarousel.activeIndex, slides.length - 1));
   }
 }
 
@@ -1720,10 +2432,10 @@ function renderEventFeed() {
         ${renderSegmentedTabs({
           id: "event-filters",
           ariaLabelledBy: "event-feed-title",
-          listClass: "inline-flex h-8 shrink-0",
+          listClass: "inline-flex h-9 shrink-0",
           attr: "data-evfilter",
           options: [
-            ["all", "", `<svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>`],
+            ["all", "", `<svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>`],
             ["alert", "", `<svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.27 4.99 2.84 18a2 2 0 0 0 1.74 3h14.84a2 2 0 0 0 1.74-3L13.73 4.99a2 2 0 0 0-3.46 0ZM12 9v4m0 4h.01"/></svg>`],
           ],
         })}
@@ -1808,9 +2520,12 @@ function renderEventFeed() {
     listEl.innerHTML = nextListHtml;
     listEl.querySelectorAll("[data-event-node]").forEach((row) => {
       row.addEventListener("click", () => {
-        openDetailRoute(row.getAttribute("data-event-node"));
+        openDetailRoute(row.getAttribute("data-event-node"), row);
       });
     });
+  }
+  if (isOverviewCarouselActive() && !overviewCarousel.userInteracted) {
+    syncOverviewCarousel({ active: true });
   }
 }
 
@@ -1837,51 +2552,13 @@ function fmtRateTick(mbps) {
   return `${gb >= 10 ? Math.round(gb) : gb.toFixed(1)}G`;
 }
 
-function calcRateCeiling(arr) {
-  const peak = arr.reduce((max, v) => (Number.isFinite(v) && v > max ? v : max), 0);
-  if (peak < 1) {
-    const kbPeak = Math.max(10, peak * 1024);
-    const kbStep = kbPeak >= 500 ? 200 : kbPeak >= 200 ? 100 : kbPeak >= 80 ? 50 : kbPeak >= 20 ? 20 : 10;
-    return (Math.ceil((kbPeak * 1.15) / kbStep) * kbStep) / 1024;
-  }
-  const rawMax = Math.max(2, peak);
-  const step = rawMax >= 800 ? 200 : rawMax >= 400 ? 100 : rawMax >= 200 ? 50 : rawMax >= 80 ? 20 : rawMax >= 30 ? 10 : rawMax >= 10 ? 5 : 2;
-  return Math.ceil((rawMax * 1.15) / step) * step;
-}
+const netTelemetry = { frames: [] };
+const netUnifiedHover = { clientX: null, clientY: 0, kind: null, col: -1 };
 
-const netTelemetry = {
-  hoveredKind: null,
-  hoveredCol: -1,
-  frames: [],
-};
-
-function liveNetworkColumns(width) {
-  return Math.max(18, Math.ceil((width + 2.5) / 8) + 1);
-}
-
-function liveNetworkWindow(cols, nodeId = null, windowCols = cols) {
-  const { frames } = netTelemetry;
-  const count = Math.min(windowCols, frames.length);
-  const first = frames.length - count;
-  // Keep both ends of the time window when the detail grid has fewer columns.
-  const visibleCols = count > 1 ? Math.max(2, Math.min(cols, count, Math.ceil(count * cols / windowCols))) : count;
-  const upSamples = Array(cols).fill(null);
-  const downSamples = Array(cols).fill(null);
-  const times = Array(cols).fill("");
-  for (let i = 0; i < visibleCols; i++) {
-    const offset = visibleCols > 1 ? Math.round(i * (count - 1) / (visibleCols - 1)) : 0;
-    const frame = frames[first + offset];
-    const column = cols - visibleCols + i;
-    const rates = nodeId === null ? frame : frame.byNode.get(nodeId);
-    times[column] = frame.time;
-    upSamples[column] = rates?.up ?? null;
-    downSamples[column] = rates?.down ?? null;
-  }
-  return {
-    upSamples, downSamples, times,
-    startLabel: count > 1 ? frames[first].time : "",
-    endLabel: frames.at(-1)?.time ?? "",
-  };
+function positionLiveNetworkTimeRow(row, baselineY, rightInset) {
+  if (!row) return;
+  row.style.top = `${Math.round(baselineY + 7)}px`;
+  row.style.insetInlineEnd = `${rightInset}px`;
 }
 
 let netUnifiedMeta = null;
@@ -1922,12 +2599,77 @@ function fadeDetailSlats(ctx, W, H, topEnd, bottomStart, isDark, midBand = null)
       fillEasedVignette(ctx, 0, midBand.start, 0, midBand.end, mask, (isDark ? 0.38 : 0.40) * midScale, 0, midBand.start, W, midBand.end - midBand.start);
     }
   }
-  const leftWidth = Math.min(54, W * 0.2);
-  fillEasedVignette(ctx, 0, 0, leftWidth, 0, mask, isDark ? 0.42 : 0.46, 0, 0, leftWidth, H);
+  const leftWidth = Math.min(22, W * 0.08);
+  fillEasedVignette(ctx, 0, 0, leftWidth, 0, mask, isDark ? 0.20 : 0.22, 0, 0, leftWidth, H);
   fillEasedVignette(ctx, 0, H, 0, bottomStart, mask, isDark ? 0.36 : 0.40, 0, bottomStart, W, H - bottomStart);
-  const rightWidth = Math.min(22, W * 0.08);
-  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, mask, isDark ? 0.20 : 0.22, W - rightWidth, 0, rightWidth, H);
+  const rightWidth = Math.min(54, W * 0.2);
+  fillEasedVignette(ctx, W, 0, W - rightWidth, 0, mask, isDark ? 0.36 : 0.40, W - rightWidth, 0, rightWidth, H);
   ctx.restore();
+}
+
+function liveNetworkWindowForLayout(chartWidth, isOverview = false) {
+  // Split views lay out their single overview column at the hero stage's
+  // content width (the glass panel has only painted borders). The stage stays
+  // in layout on either tab and includes the actual main padding/safe areas.
+  if (state.mobileAppMode && !state.settings.mobile_overview_inline) {
+    return liveNetworkWindowSize(document.getElementById("hero-stage").clientWidth);
+  }
+  const overviewWidth = isOverview ? chartWidth : document.getElementById("network-traffic-cell")?.offsetWidth;
+  return liveNetworkWindowSize(overviewWidth || chartWidth);
+}
+
+function updateLiveNetworkHit(canvas, meta, hover) {
+  let kind = null;
+  let col = -1;
+  if (meta && hover.clientX !== null && document.elementFromPoint(hover.clientX, hover.clientY) === canvas) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (hover.clientX - rect.left) * meta.rectW / rect.width;
+    const y = (hover.clientY - rect.top) * meta.rectH / rect.height;
+    const c = Math.floor((x - meta.hitOriginX) / meta.pitchX);
+    const row = Math.floor((y - meta.originY) / meta.pitchY);
+    if (c >= 0 && c < meta.plotCols) {
+      if (row >= 0 && row <= meta.upBaseRow) kind = "up";
+      else if (row > meta.splitRow && row <= meta.downBaseRow) kind = "down";
+      if (kind) col = c;
+    }
+  }
+  const changed = kind !== hover.kind || col !== hover.col;
+  hover.kind = kind;
+  hover.col = col;
+  return changed;
+}
+
+function bindLiveNetworkHover(canvas, hover, getMeta, draw) {
+  canvas.addEventListener("mousemove", ({ clientX, clientY }) => {
+    hover.clientX = clientX;
+    hover.clientY = clientY;
+    if (updateLiveNetworkHit(canvas, getMeta(), hover)) draw();
+  });
+  canvas.addEventListener("mouseleave", () => {
+    hover.clientX = null;
+    if (hover.kind) draw();
+  });
+}
+
+function showLiveNetworkTip(id, meta, { kind, col }) {
+  const tip = document.getElementById(id);
+  if (!kind) {
+    tip.classList.add("hidden");
+    return;
+  }
+  const isUp = kind === "up";
+  const val = isUp ? meta.upSamples[col] : meta.downSamples[col];
+  const ts = isUp ? meta.upTimes[col] : meta.downTimes[col];
+  const text = `${ts || "—"} · ${isUp ? "↑" : "↓"} ${val === null ? "—" : formatRate(val)}`;
+  if (tip.textContent !== text) tip.textContent = text;
+  tip.classList.remove("hidden");
+  const tipW = tip.offsetWidth;
+  const barCenterX = meta.originX + col * meta.pitchX + meta.slatW * 0.5;
+  const preferredLeft = barCenterX > meta.rectW * 0.58 ? barCenterX - tipW - 6 : barCenterX + 6;
+  tip.style.left = `${Math.round(Math.max(8, Math.min(meta.rectW - tipW - 8, preferredLeft)))}px`;
+  tip.style.top = isUp
+    ? `${Math.max(46, Math.round(meta.upBarTopY - 4))}px`
+    : `${Math.max(meta.downHeaderY + 20, Math.round(meta.downBarTopY - 4))}px`;
 }
 
 function drawNetSlatsChartCanvas() {
@@ -1955,15 +2697,14 @@ function drawNetSlatsChartCanvas() {
   const gapX = 2.5;
   const gapY = 1.8;
   const roundness = 0.25;
-  const pitchX = slatW + gapX;
+  const cols = Math.max(16, Math.round(W / (slatW + gapX)));
+  const pitchX = W / cols;
   const pitchY = slatH + gapY;
 
-  const cols = liveNetworkColumns(W);
   const rows = Math.max(22, Math.ceil((H + gapY) / pitchY) + 1);
 
-  const totalGridW = cols * pitchX - gapX;
   const totalGridH = rows * pitchY - gapY;
-  const originX = (W - totalGridW) * 0.5;
+  const originX = (pitchX - slatW) * 0.5;
   const originY = (H - totalGridH) * 0.5;
   const radius = Math.max(0.6, roundness * Math.min(slatW * 0.5, slatH * 0.5));
 
@@ -1997,13 +2738,17 @@ function drawNetSlatsChartCanvas() {
   const downBarTopY = originY + (downBaseRow - maxBarRows + 1) * pitchY;
   const downBarMidY = originY + (downBaseRow - Math.round(maxBarRows * 0.5) + 1) * pitchY;
 
-  const { upSamples, downSamples, times, startLabel, endLabel } = liveNetworkWindow(cols);
+  // Reserve a right-edge optical tick gutter so lit bars never collide with Y-axis tick labels.
+  const tickCols = Math.min(5, Math.max(4, Math.ceil(38 / pitchX)));
+  const plotCols = Math.max(12, cols - tickCols);
+  const guideEndX = Math.max(0, originX + plotCols * pitchX - gapX + 4);
 
-  const upMax = calcRateCeiling(upSamples);
-  const downMax = calcRateCeiling(downSamples);
+  const { upSamples, downSamples, upTimes, downTimes, startLabel, endLabel, upMax, downMax } =
+    sampleLiveNetworkWindow(netTelemetry.frames, liveNetworkWindowForLayout(W, true), plotCols);
 
   netUnifiedMeta = {
     cols,
+    plotCols,
     rows,
     upBaseRow,
     downBaseRow,
@@ -2015,13 +2760,16 @@ function drawNetSlatsChartCanvas() {
     slatW,
     upSamples,
     downSamples,
-    times,
+    upTimes,
+    downTimes,
     upBarTopY,
     downBarTopY,
     downHeaderY,
     rectW: W,
     rectH: H,
+    hitOriginX: originX,
   };
+  updateLiveNetworkHit(canvas, netUnifiedMeta, netUnifiedHover);
 
   const isDark = state.theme === "dark";
   const grid = SLAT_GRID[state.theme];
@@ -2031,8 +2779,9 @@ function drawNetSlatsChartCanvas() {
   const rimColor = isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.44)";
 
   for (let c = 0; c < cols; c++) {
-    const upVal = upSamples[c];
-    const downVal = downSamples[c];
+    const inPlot = c < plotCols;
+    const upVal = inPlot ? upSamples[c] : null;
+    const downVal = inPlot ? downSamples[c] : null;
     const upNorm = Math.max(0.08, Math.min(1, upVal / upMax));
     const downNorm = Math.max(0.08, Math.min(1, downVal / downMax));
     const upLitCount = upVal > 0 ? Math.max(1, Math.round(upNorm * maxBarRows)) : 0;
@@ -2040,14 +2789,14 @@ function drawNetSlatsChartCanvas() {
     const upTopLitRow = upBaseRow - upLitCount + 1;
     const downTopLitRow = downBaseRow - downLitCount + 1;
 
-    const isLatest = c === cols - 1;
-    const isUpHovered = netTelemetry.hoveredKind === "up" && netTelemetry.hoveredCol === c;
-    const isDownHovered = netTelemetry.hoveredKind === "down" && netTelemetry.hoveredCol === c;
+    const isLatest = inPlot && c === plotCols - 1;
+    const isUpHovered = inPlot && netUnifiedHover.kind === "up" && netUnifiedHover.col === c;
+    const isDownHovered = inPlot && netUnifiedHover.kind === "down" && netUnifiedHover.col === c;
 
     for (let r = 0; r < rows; r++) {
       const isUpHalf = r < splitRow;
-      const isUpBar = r <= upBaseRow && r >= upTopLitRow;
-      const isDownBar = r > splitRow && r <= downBaseRow && r >= downTopLitRow;
+      const isUpBar = inPlot && r <= upBaseRow && r >= upTopLitRow;
+      const isDownBar = inPlot && r > splitRow && r <= downBaseRow && r >= downTopLitRow;
       const isLit = isUpBar || isDownBar;
       const topLitRow = isUpHalf ? upTopLitRow : downTopLitRow;
       const isHovered = isUpHalf ? (r <= upBaseRow && isUpHovered) : (r > splitRow && r <= downBaseRow && isDownHovered);
@@ -2112,7 +2861,7 @@ function drawNetSlatsChartCanvas() {
     const yLine = Math.round(gy) + 0.5;
     ctx.beginPath();
     ctx.moveTo(0, yLine);
-    ctx.lineTo(W, yLine);
+    ctx.lineTo(guideEndX, yLine);
     ctx.stroke();
   });
   ctx.restore();
@@ -2124,7 +2873,8 @@ function drawNetSlatsChartCanvas() {
   const safeUpMidTop = Math.max(safeUpMaxTop + 13, upBarMidY - 11);
   if (upYMaxRow) upYMaxRow.style.top = `${safeUpMaxTop}px`;
   if (upYMidRow) upYMidRow.style.top = `${safeUpMidTop}px`;
-  if (upXRow) upXRow.style.top = `${Math.round(upBaseLineY + 7)}px`;
+  const timeRightInset = W - guideEndX;
+  positionLiveNetworkTimeRow(upXRow, upBaseLineY, timeRightInset);
 
   const downHeader = document.getElementById("net-down-header");
   const downYMaxRow = document.getElementById("net-down-ymax-row");
@@ -2136,7 +2886,7 @@ function drawNetSlatsChartCanvas() {
   if (downHeader) downHeader.style.top = `${downHeaderY}px`;
   if (downYMaxRow) downYMaxRow.style.top = `${safeDownMaxTop}px`;
   if (downYMidRow) downYMidRow.style.top = `${safeDownMidTop}px`;
-  if (downXRow) downXRow.style.top = `${Math.round(downBaseLineY + 7)}px`;
+  positionLiveNetworkTimeRow(downXRow, downBaseLineY, timeRightInset);
 
   const setTxt = (id, txt) => {
     const el = document.getElementById(id);
@@ -2151,6 +2901,7 @@ function drawNetSlatsChartCanvas() {
   setTxt("net-down-ymid", fmtRateTick(downMax * 0.5));
   setTxt("net-down-xstart", startLabel);
   setTxt("net-down-xend", endLabel);
+  showLiveNetworkTip("net-unified-tip", netUnifiedMeta, netUnifiedHover);
 }
 
 function renderSummary({ draw = true } = {}) {
@@ -2190,7 +2941,7 @@ function renderSummary({ draw = true } = {}) {
         <div id="net-up-ymid-row" class="pointer-events-none absolute inset-x-0 z-10 px-4 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="net-up-ymid"></span>
         </div>
-        <div id="net-up-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between px-4 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
+        <div id="net-up-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-4 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="net-up-xstart"></span>
           <span id="net-up-xend"></span>
         </div>
@@ -2206,7 +2957,7 @@ function renderSummary({ draw = true } = {}) {
         <div id="net-down-ymid-row" class="pointer-events-none absolute inset-x-0 z-10 px-4 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="net-down-ymid"></span>
         </div>
-        <div id="net-down-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between px-4 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
+        <div id="net-down-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-4 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="net-down-xstart"></span>
           <span id="net-down-xend"></span>
         </div>
@@ -2215,59 +2966,7 @@ function renderSummary({ draw = true } = {}) {
       </div>
     `;
 
-    const netCanvas = document.getElementById("net-slats-canvas");
-    const tipEl = document.getElementById("net-unified-tip");
-    if (netCanvas && tipEl) {
-      netCanvas.addEventListener("mousemove", (evt) => {
-        const meta = netUnifiedMeta;
-        if (!meta) return;
-        const r = netCanvas.getBoundingClientRect();
-        if (r.width < 1 || r.height < 1) return;
-        const mx = ((evt.clientX - r.left) * meta.rectW) / r.width;
-        const my = ((evt.clientY - r.top) * meta.rectH) / r.height;
-        const c = Math.floor((mx - meta.originX) / meta.pitchX);
-        const rowIdx = Math.floor((my - meta.originY) / meta.pitchY);
-        const inUp = rowIdx >= 0 && rowIdx <= meta.upBaseRow;
-        const inDown = rowIdx > meta.splitRow && rowIdx <= meta.downBaseRow;
-        if (c >= 0 && c < meta.cols && (inUp || inDown)) {
-          const isUp = inUp;
-          const kind = isUp ? "up" : "down";
-          if (netTelemetry.hoveredKind !== kind || netTelemetry.hoveredCol !== c) {
-            netTelemetry.hoveredKind = kind;
-            netTelemetry.hoveredCol = c;
-            drawNetSlatsChartCanvas();
-          }
-          const val = isUp ? meta.upSamples[c] : meta.downSamples[c];
-          const ts = meta.times[c];
-          const arrow = isUp ? "↑" : "↓";
-          tipEl.textContent = `${ts || "—"} · ${arrow} ${val === null ? "—" : formatRate(val)}`;
-          tipEl.style.transform = "none";
-          tipEl.classList.remove("hidden");
-          const tipW = tipEl.offsetWidth || 120;
-          const barCenterX = meta.originX + c * meta.pitchX + meta.slatW * 0.5;
-          const preferredLeft = barCenterX > meta.rectW * 0.58 ? barCenterX - tipW - 6 : barCenterX + 6;
-          const clampedLeft = Math.max(8, Math.min(meta.rectW - tipW - 8, preferredLeft));
-          tipEl.style.left = `${Math.round(clampedLeft)}px`;
-          tipEl.style.top = isUp
-            ? `${Math.max(46, Math.round(meta.upBarTopY - 4))}px`
-            : `${Math.max(meta.downHeaderY + 20, Math.round(meta.downBarTopY - 4))}px`;
-        } else if (netTelemetry.hoveredKind !== null) {
-          netTelemetry.hoveredKind = null;
-          netTelemetry.hoveredCol = -1;
-          tipEl.classList.add("hidden");
-          drawNetSlatsChartCanvas();
-        }
-      });
-
-      netCanvas.addEventListener("mouseleave", () => {
-        if (netTelemetry.hoveredKind !== null) {
-          netTelemetry.hoveredKind = null;
-          netTelemetry.hoveredCol = -1;
-          drawNetSlatsChartCanvas();
-        }
-        tipEl.classList.add("hidden");
-      });
-    }
+    bindLiveNetworkHover(document.getElementById("net-slats-canvas"), netUnifiedHover, () => netUnifiedMeta, drawNetSlatsChartCanvas);
   }
 
   const setTxt = (id, txt) => {
@@ -2290,7 +2989,10 @@ function renderSummary({ draw = true } = {}) {
 }
 
 function clampMenuInViewport(rootEl, menuEl, placement = 'bottom-end') {
-  if (menuEl?.dataset.open === 'true') void positionMenu(rootEl, menuEl, placement);
+  if (!menuEl) return;
+  if (menuEl.dataset.open === 'true') {
+    void positionMenu(rootEl, menuEl, placement, { fixed: state.mobileAppMode });
+  }
 }
 
 let probeRefreshSpinTimer = 0;
@@ -2316,6 +3018,9 @@ function formatRefreshBadge(seconds, isZh) {
   return `${seconds}s`;
 }
 
+const ACTION_FEEDBACK_MS = 1800;
+const actionCheckIcon = `<svg class="sg-action-icon-check h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
+
 function setProbeCustomError(msg = "") {
   const input = document.getElementById("probe-custom-seconds");
   const errEl = document.getElementById("probe-custom-error");
@@ -2326,25 +3031,28 @@ function setProbeCustomError(msg = "") {
   }
 }
 
-function validateAndApplyCustomSeconds({ focusOnError = false } = {}) {
+function parseCustomRefreshSeconds(raw) {
+  const seconds = Number(raw);
+  return /^\d+$/.test(raw) && Number.isInteger(seconds) && seconds >= MIN_REFRESH_SECONDS && seconds <= MAX_REFRESH_SECONDS
+    ? seconds : null;
+}
+
+function validateAndApplyCustomSeconds({ focusOnError = false, touch } = {}) {
   const input = document.getElementById("probe-custom-seconds");
   if (!input) return false;
   const raw = input.value.trim();
   const isZh = state.lang === "zh-CN";
-  if (!raw) {
-    setProbeCustomError(isZh ? `请输入 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 之间的整数秒数` : `Enter a whole number between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS}`);
+  const n = parseCustomRefreshSeconds(raw);
+  if (n === null) {
+    setProbeCustomError(!raw
+      ? (isZh ? `请输入 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 之间的整数秒数` : `Enter a whole number between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS}`)
+      : (isZh ? `仅支持 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 秒的整数` : `Use an integer between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS} seconds`));
     if (focusOnError) input.focus();
-    return false;
-  }
-  const n = Number(raw);
-  if (!/^\d+$/.test(raw) || !Number.isInteger(n) || n < MIN_REFRESH_SECONDS || n > MAX_REFRESH_SECONDS) {
-    setProbeCustomError(isZh ? `仅支持 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 秒的整数` : `Use an integer between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS} seconds`);
-    if (focusOnError) input.focus();
+    showTactileError(input.closest('[data-slot="input-group"]'), touch);
     return false;
   }
   setProbeCustomError("");
-  setRefreshInterval(n);
-  return true;
+  return setRefreshInterval(n);
 }
 
 function renderProbeStatus({ syncCustomInput = false } = {}) {
@@ -2418,71 +3126,73 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
           ? "var(--sg-warn)"
           : "var(--sg-success)";
     pulse = total > 0 && online > 0;
-    summaryHtml = `${online}/${total}<span class="sg-probe-verbose">${isZh ? " 在线" : " online"}</span>`;
+    summaryHtml = `<span class="mono-num">${online}/${total}</span><span class="sg-probe-verbose">${isZh ? " 在线" : " online"}</span>`;
     menuTitle = isZh ? "实时遥测在线" : "Live Telemetry";
   }
 
   const dotEl = document.getElementById("probe-status-dot");
   const summaryEl = document.getElementById("probe-status-summary");
-  const sepEl = document.getElementById("probe-status-sep");
   const rateEl = document.getElementById("probe-status-rate");
   if (dotEl) {
     dotEl.style.background = dotColor;
     dotEl.dataset.pulse = String(pulse);
   }
-  if (summaryEl && summaryEl.innerHTML !== summaryHtml) summaryEl.innerHTML = summaryHtml;
-  if (sepEl) sepEl.hidden = !showRate;
+  let pillLayoutChanged = false;
+  if (summaryEl && summaryEl.innerHTML !== summaryHtml) {
+    summaryEl.innerHTML = summaryHtml;
+    pillLayoutChanged = true;
+  }
   if (rateEl) {
-    rateEl.hidden = !showRate;
-    if (rateEl.textContent !== rateText) rateEl.textContent = rateText;
+    const nextRateHidden = !showRate;
+    if (rateEl.hidden !== nextRateHidden) {
+      rateEl.hidden = nextRateHidden;
+      pillLayoutChanged = true;
+    }
+    if (rateEl.textContent !== rateText) {
+      rateEl.textContent = rateText;
+      pillLayoutChanged = true;
+    }
   }
 
   const triggerLabel = isZh
     ? `探针状态：${menuTitle}，${online}/${total} 在线，刷新频率 ${rateText}`
     : `Probe status: ${menuTitle}, ${online}/${total} online, refresh ${rateText}`;
   trigger.setAttribute("aria-label", triggerLabel);
-  trigger.setAttribute("aria-expanded", String(state.probeMenuOpen));
-  menu.setAttribute("data-open", String(state.probeMenuOpen));
+  syncInlinePopover(trigger, menu, state.probeMenuOpen, menu.contains(document.activeElement));
 
   if (menu.dataset.langSig !== state.lang) {
     menu.dataset.langSig = state.lang;
     menu.innerHTML = `
       <div class="flex items-center justify-between gap-2 pb-2.5">
-        <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
-          <span id="probe-menu-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
-          <span id="probe-menu-title-text" class="truncate"></span>
-        </h2>
-        <button id="probe-refresh-now" type="button" data-slot="button" data-variant="ghost" class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 items-center gap-1 px-1.5 text-[11px] font-medium">
+        <div class="flex min-w-0 items-center gap-2">
+          <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
+            <span id="probe-menu-dot" class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" aria-hidden="true"></span>
+            <span id="probe-menu-title-text" class="truncate"></span>
+          </h2>
+          <span id="probe-last-sync" class="mono-num shrink-0 text-[11px]" style="color: var(--muted-foreground);">—</span>
+        </div>
+        ${renderTactileControl(`<button id="probe-refresh-now" type="button" data-tactile="tap" data-slot="button" data-variant="ghost" class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 shrink-0 items-center gap-1 px-1.5 text-[11px] font-medium">
           <svg id="probe-refresh-icon" aria-hidden="true" class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
           <span>${isZh ? "立即刷新" : "Refresh"}</span>
-        </button>
+        </button>`)}
       </div>
 
-      <div class="sg-probe-summary-well space-y-1.5 px-2.5 py-2 text-[11px]">
-        <div class="flex items-center justify-between gap-2">
-          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
-            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-success);"></span>
-            <span>${t("online")}</span>
-            <span id="probe-count-online" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
-          </span>
-          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
-            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-warn);"></span>
-            <span>${t("highLoad")}</span>
-            <span id="probe-count-high" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
-          </span>
-          <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
-            <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-danger);"></span>
-            <span>${t("offline")}</span>
-            <span id="probe-count-offline" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
-          </span>
-        </div>
-        <div class="flex items-center justify-between gap-2 text-[10.5px]" style="color: var(--sg-subtle-fg);">
-          <span class="inline-flex items-center gap-1">
-            <span>${isZh ? "最近同步" : "Last sync"}</span>
-            <span id="probe-last-sync" class="mono-num" style="color: var(--muted-foreground);">—</span>
-          </span>
-          <span>${isZh ? "后台自动暂缓" : "Pauses in bg"}</span>
-        </div>
+      <div class="sg-probe-summary-well flex items-center justify-between gap-2 px-2.5 py-2 text-[11px]">
+        <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+          <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-success);"></span>
+          <span>${t("online")}</span>
+          <span id="probe-count-online" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+        </span>
+        <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+          <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-warn);"></span>
+          <span>${t("highLoad")}</span>
+          <span id="probe-count-high" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+        </span>
+        <span class="inline-flex items-center gap-1.5 whitespace-nowrap" style="color: var(--muted-foreground);">
+          <span class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: var(--sg-danger);"></span>
+          <span>${t("offline")}</span>
+          <span id="probe-count-offline" class="mono-num font-semibold" style="color: var(--foreground);">0</span>
+        </span>
       </div>
 
       <div class="mt-3 space-y-2">
@@ -2509,14 +3219,29 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
           <div class="flex items-center gap-1.5">
             <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 flex-1 items-center gap-1.5 px-2.5">
               <input id="probe-custom-seconds" name="seconds" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="probe-custom-error" placeholder="1–60" data-slot="input-group-control" class="mono-num w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" />
-              <span class="shrink-0 text-[11px]" style="color: var(--sg-subtle-fg);">s</span>
             </div>
-            <button id="probe-custom-apply" type="submit" data-slot="button" data-variant="outline" class="rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-8 shrink-0 items-center justify-center px-2.5 text-[11px] font-medium">${isZh ? "应用" : "Apply"}</button>
+            ${renderTactileControl(`<button id="probe-custom-apply" type="submit" data-tactile="error" data-slot="button" data-variant="outline" class="sg-probe-apply rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-grid h-8 shrink-0 place-items-center px-2.5 text-[11px] font-medium">
+              <span class="sg-probe-apply-label">${isZh ? "应用" : "Apply"}</span>
+              <span class="sg-action-icon-stack" aria-hidden="true">${actionCheckIcon}</span>
+            </button>`)}
           </div>
           <p id="probe-custom-error" role="status" aria-live="polite" class="empty:hidden text-[11px]" style="color: var(--sg-danger);"></p>
+          <p id="probe-custom-success" role="status" class="sr-only"></p>
         </form>
       </div>
     `;
+
+    const customForm = menu.querySelector("#probe-custom-refresh-form");
+    const customInput = menu.querySelector("#probe-custom-seconds");
+    const customApply = menu.querySelector("#probe-custom-apply");
+    const customStatus = menu.querySelector("#probe-custom-success");
+    let customFeedbackTimer;
+    let lastAppliedMessage = "";
+    const resetCustomFeedback = () => {
+      clearTimeout(customFeedbackTimer);
+      customApply.removeAttribute("data-applied");
+      customStatus.textContent = "";
+    };
 
     menu.querySelector("#probe-refresh-now")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -2526,32 +3251,47 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         const sec = Number(btn.getAttribute("data-probe-interval"));
+        resetCustomFeedback();
         setProbeCustomError("");
         setRefreshInterval(sec);
         const input = document.getElementById("probe-custom-seconds");
         if (input && REFRESH_PRESET_SECONDS.includes(sec)) input.value = "";
       });
     });
-    const customForm = menu.querySelector("#probe-custom-refresh-form");
-    const customInput = menu.querySelector("#probe-custom-seconds");
-    customInput?.addEventListener("input", () => setProbeCustomError(""));
-    customInput?.addEventListener("blur", () => {
+    // Only a valid tap can activate the native switch. Submission handles
+    // validation and focus after that click, or with no switch on failure.
+    bindNativeTactileControl(customApply, () =>
+      parseCustomRefreshSeconds(customInput.value.trim()) !== null);
+    customInput.addEventListener("input", () => {
+      resetCustomFeedback();
+      setProbeCustomError("");
+    });
+    customInput.addEventListener("blur", () => {
       const val = customInput.value.trim();
       if (!val) {
         setProbeCustomError("");
         return;
       }
-      const n = Number(val);
-      if (!/^\d+$/.test(val) || !Number.isInteger(n) || n < MIN_REFRESH_SECONDS || n > MAX_REFRESH_SECONDS) {
+      if (parseCustomRefreshSeconds(val) === null) {
         setProbeCustomError(state.lang === "zh-CN"
           ? `仅支持 ${MIN_REFRESH_SECONDS}–${MAX_REFRESH_SECONDS} 秒的整数`
           : `Use an integer between ${MIN_REFRESH_SECONDS} and ${MAX_REFRESH_SECONDS} seconds`);
       }
     });
-    customForm?.addEventListener("submit", (e) => {
+    customForm.addEventListener("submit", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      validateAndApplyCustomSeconds({ focusOnError: true });
+      const wasApplied = customApply.hasAttribute("data-applied");
+      resetCustomFeedback();
+      const touch = tactileActivation(e.submitter);
+      if (!validateAndApplyCustomSeconds({ focusOnError: true, touch })) return;
+      if (touch) vibrateTap();
+      if (wasApplied) void customApply.offsetWidth;
+      customApply.setAttribute("data-applied", "");
+      let message = isZh ? "刷新频率已应用" : "Refresh interval applied";
+      if (message === lastAppliedMessage) message += "\u00A0";
+      customStatus.textContent = lastAppliedMessage = message;
+      customFeedbackTimer = setTimeout(resetCustomFeedback, ACTION_FEEDBACK_MS);
     });
   }
 
@@ -2595,11 +3335,24 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
   if (state.probeMenuOpen) {
     clampMenuInViewport(root, menu, "bottom-start");
   }
+  syncMobileOverlayState();
+  if (pillLayoutChanged) scheduleNavbarFit();
+}
+
+function syncInlinePopover(trigger, menu, open, restoreFocus) {
+  trigger.setAttribute("aria-expanded", String(open));
+  menu.setAttribute("data-open", String(open));
+  menu.inert = !open;
+  if (!open && restoreFocus) trigger.focus({ preventScroll: true });
+}
+
+function focusInlinePopoverOnKeyboard(event, open, item) {
+  if (state.mobileAppMode && open && event.detail === 0) item?.focus({ preventScroll: true });
 }
 
 let lastSortMenuSig = "";
 
-function renderSortSelect() {
+function renderSortSelect({ restoreFocus = false } = {}) {
   const currentOpt = SORT_OPTIONS.find((o) => o.value === state.sortBy) || SORT_OPTIONS[0];
   const iconEl = document.getElementById("sort-select-icon");
   if (iconEl) iconEl.innerHTML = currentOpt.icon;
@@ -2607,28 +3360,29 @@ function renderSortSelect() {
 
   const trigger = document.getElementById("sort-select-trigger");
   const menu = document.getElementById("sort-select-menu");
-  trigger.setAttribute("aria-expanded", String(state.sortMenuOpen));
-  menu.setAttribute("data-open", String(state.sortMenuOpen));
+  syncInlinePopover(trigger, menu, state.sortMenuOpen, restoreFocus);
+  menu.setAttribute("aria-label", t("sortLabel"));
 
   const sig = state.lang;
   if (lastSortMenuSig !== sig) {
     lastSortMenuSig = sig;
-    menu.innerHTML = SORT_OPTIONS.map((opt) => `
+    menu.innerHTML = `
+      ${SORT_OPTIONS.map((opt) => `
       <button type="button" role="option" data-slot="select-item" data-sort-val="${opt.value}" class="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) rounded-sm hover:bg-accent focus-visible:bg-accent flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left" style="color: var(--foreground);">
         <span class="inline-flex items-center gap-2">
           <span data-sort-icon class="inline-flex items-center">${opt.icon}</span>
           <span>${t(opt.key)}</span>
         </span>
-        <svg data-sort-check class="h-3.5 w-3.5 shrink-0 transition-opacity duration-150" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
+        <svg data-sort-check class="h-3.5 w-3.5 shrink-0 transition-opacity duration-150" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
       </button>
-    `).join("");
+    `).join("")}`;
 
     menu.querySelectorAll("[data-sort-val]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         state.sortBy = btn.getAttribute("data-sort-val");
         state.sortMenuOpen = false;
-        renderSortSelect();
+        renderSortSelect({ restoreFocus: e.detail === 0 });
         renderNodes();
       });
     });
@@ -2637,6 +3391,8 @@ function renderSortSelect() {
   menu.querySelectorAll("[data-sort-val]").forEach((btn) => {
     const selected = btn.getAttribute("data-sort-val") === state.sortBy;
     btn.setAttribute("aria-selected", String(selected));
+    if (state.mobileAppMode) btn.tabIndex = selected ? 0 : -1;
+    else btn.removeAttribute("tabindex");
     btn.classList.toggle("glass-chosen", selected);
     const ic = btn.querySelector("[data-sort-icon]");
     if (ic) ic.style.color = selected ? "var(--foreground)" : "var(--muted-foreground)";
@@ -2647,12 +3403,13 @@ function renderSortSelect() {
   if (state.sortMenuOpen) {
     clampMenuInViewport(document.getElementById("sort-select-root"), menu);
   }
+  syncMobileOverlayState();
 }
 
 const VIEW_OPTION_ICONS = {
   show_offline_first: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
-  show_total_traffic: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>`,
-  show_traffic_bar: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="9" width="20" height="6" rx="3"/><path d="M6 12h7"/></svg>`,
+  show_total_traffic: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/></svg>`,
+  show_traffic_bar: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h7v8H6a4 4 0 0 1 0-8Z" fill="currentColor" stroke="none"/><rect x="2" y="8" width="20" height="8" rx="4"/></svg>`,
   show_tags: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".75" fill="currentColor"/></svg>`,
   show_load_temp: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></svg>`,
   show_pricing: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>`,
@@ -2660,15 +3417,14 @@ const VIEW_OPTION_ICONS = {
 
 let lastViewOptionsSig = "";
 
-function renderViewOptionsMenu() {
+function renderViewOptionsMenu({ restoreFocus = false } = {}) {
   const trigger = document.getElementById("btn-view-options");
   const menu = document.getElementById("view-options-menu");
   if (!trigger || !menu) return;
 
   const isCard = state.settings.view === "card";
   const en = state.lang === "en";
-  trigger.setAttribute("aria-expanded", String(state.viewOptionsOpen));
-  menu.setAttribute("data-open", String(state.viewOptionsOpen));
+  syncInlinePopover(trigger, menu, state.viewOptionsOpen, restoreFocus);
 
   const sig = `${state.settings.view}|${state.lang}|${state.loggedIn}`;
   if (lastViewOptionsSig !== sig) {
@@ -2704,7 +3460,7 @@ function renderViewOptionsMenu() {
         ${fields.map((f) => {
           const icon = VIEW_OPTION_ICONS[f.key] || "";
           return `
-            <div class="flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 transition-colors hover:bg-[var(--hover-faint)]">
+            <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 transition-colors hover:bg-[var(--hover-faint)]">
               <div class="flex min-w-0 items-center gap-2">
                 <span data-vo-icon="${f.key}" class="inline-flex shrink-0 items-center transition-colors duration-150">${icon}</span>
                 <div class="min-w-0">
@@ -2713,9 +3469,9 @@ function renderViewOptionsMenu() {
                   ${f.sub ? `<div class="mono-num truncate text-[10px]" style="color: var(--sg-subtle-fg);">${f.sub}</div>` : ""}
                 </div>
               </div>
-              <button type="button" role="switch" data-slot="switch" data-vo-sw="${f.key}" aria-labelledby="vo-label-${f.key}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+              ${renderTactileControl(`<button type="button" role="switch" data-tactile="tap" data-slot="switch" data-vo-sw="${f.key}" aria-labelledby="vo-label-${f.key}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
                 <span data-slot="switch-thumb"></span>
-              </button>
+              </button>`)}
             </div>
           `;
         }).join("")}
@@ -2757,19 +3513,22 @@ function renderViewOptionsMenu() {
   if (state.viewOptionsOpen) {
     clampMenuInViewport(document.getElementById("view-tabs-root"), menu);
   }
+  syncMobileOverlayState();
 }
 
-async function setDrawerOpen(open) {
+async function setDrawerOpen(open, invoker) {
   if (state.drawerOpen === open) return;
   state.drawerOpen = open;
   const drawer = managedDrawerEl;
   document.getElementById("btn-managed").setAttribute("aria-expanded", String(open));
+  document.getElementById("dock-btn-managed")?.setAttribute("data-active", String(open));
+  syncMobileOverlayState();
 
   if (open && state.loggedIn) renderPinnedNodesDrawer();
   if (open) {
     if (!drawer.open) {
       drawer.setAttribute("data-open", "false");
-      drawer.showModal();
+      openNativeSheetDialog(drawer, invoker);
       requestAnimationFrame(() => {
         loaderPreviewController?.redrawAll();
         requestAnimationFrame(() => {
@@ -2831,19 +3590,21 @@ function renderPinnedNodesDrawer() {
   if (listEl.dataset.sig !== nodeSig) {
     listEl.dataset.sig = nodeSig;
     listEl.innerHTML = state.nodes.map((n) => `
-      <div data-pin-row="${escapeHtml(n.uuid)}" class="sg-event-row flex cursor-pointer items-center justify-between gap-2.5 rounded-sm px-2 py-1.5">
+      <div data-pin-row="${escapeHtml(n.uuid)}" data-tactile-row class="sg-event-row flex cursor-pointer items-center justify-between gap-2.5 rounded-sm px-2 py-1.5">
         <span class="flex min-w-0 flex-1 items-center gap-2">
           ${renderFlagBadge(n.region, "sm")}
           <span class="truncate text-xs" style="color: var(--foreground);">${escapeHtml(n.name)}</span>
         </span>
-        <button type="button" role="switch" data-slot="switch" data-pin-sw="${escapeHtml(n.uuid)}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${escapeHtml(n.name)}">
+        <button type="button" role="switch" data-tactile="tap" data-slot="switch" data-pin-sw="${escapeHtml(n.uuid)}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${escapeHtml(n.name)}">
           <span data-slot="switch-thumb"></span>
         </button>
+        ${nativeTactileLabel}
       </div>
     `).join("");
 
     listEl.querySelectorAll("[data-pin-row]").forEach((row) => {
       row.addEventListener("click", () => {
+        if (row.querySelector("[data-pin-sw]").disabled) return;
         togglePinnedNode(row.getAttribute("data-pin-row"));
       });
     });
@@ -2924,6 +3685,46 @@ function renderSiteNotice(notice) {
   bar.classList.toggle("flex", visible);
 }
 
+const heroWordmarkCtrl = {
+  runId: 0,
+  holdTimer: 0,
+  rafId: 0,
+};
+
+function syncHeroWordmarkControl() {
+  const show = Boolean(state.settings.show_hero_wordmark);
+  document.getElementById("sg-stage")?.setAttribute("data-hero-wordmark", String(show));
+  const wrap = document.getElementById("hero-wordmark-wrap");
+  if (wrap) wrap.hidden = !show;
+  if (!show) clearHeroWordmarkTimers();
+
+  const sw = document.getElementById("sw-hero-wordmark");
+  if (sw) {
+    sw.setAttribute("aria-checked", String(show));
+    sw.toggleAttribute("data-checked", show);
+  }
+  const editor = document.getElementById("hero-title-editor");
+  if (editor) {
+    editor.classList.toggle("hidden", !state.loggedIn);
+    editor.classList.toggle("flex", state.loggedIn);
+    editor.classList.toggle("pointer-events-none", !show);
+    editor.classList.toggle("opacity-45", !show);
+    editor.inert = !show;
+  }
+}
+
+function syncOverviewMergeLabel() {
+  const el = document.getElementById("drawer-overview-merge-label");
+  if (!el) return;
+  const isZh = state.lang === "zh-CN";
+  const isMobile = Boolean(state.mobileAppMode);
+  el.textContent = isMobile
+    ? (isZh ? "合并概览与节点" : "Merge Overview & Nodes")
+    : (isZh ? "窄屏合并概览" : "Merge Narrow Overview");
+  document.getElementById("drawer-overview-merge-icon-narrow")?.classList.toggle("hidden", isMobile);
+  document.getElementById("drawer-overview-merge-icon-mobile")?.classList.toggle("hidden", !isMobile);
+}
+
 function renderHeader() {
   state.theme = resolveAppearance(state.appearance);
   document.documentElement.lang = state.lang;
@@ -2934,6 +3735,7 @@ function renderHeader() {
   stage.setAttribute("data-theme", state.theme);
   stage.setAttribute("data-density", state.settings.card_density);
   stage.setAttribute("data-glass", state.settings.reduce_transparency ? "opaque" : "translucent");
+  stage.setAttribute("data-private-locked", String(Boolean(state.privateSite && !state.loggedIn)));
   if (globalLoader.isVisible()) {
     globalLoader.setLabel(loaderStageLabel(state.loadingStage));
   }
@@ -2977,7 +3779,8 @@ function renderHeader() {
     managedBtn.setAttribute("title", titleTxt);
     managedBtn.setAttribute("aria-label", titleTxt);
   }
-  document.getElementById("btn-reset-display").textContent = bilingual("恢复站点默认", "Restore site defaults");
+  const resetDisplayLabel = document.getElementById("btn-reset-display-label");
+  if (resetDisplayLabel) resetDisplayLabel.textContent = bilingual("恢复站点默认", "Restore site defaults");
 
   const authBtn = document.getElementById("btn-auth");
   const adminLink = document.getElementById("btn-admin");
@@ -3002,23 +3805,61 @@ function renderHeader() {
   setSimpleTxt("btn-auth-cancel", isZh ? "取消" : "Cancel");
   setSimpleTxt("auth-submit-label", isZh ? "登录" : "Sign in");
 
-  // Only show custom hero_title & pinned_nodes fields inside Theme Drawer when logged in
-  const heroField = document.getElementById("hero-title-field");
-  if (heroField) {
-    heroField.classList.toggle("hidden", !state.loggedIn);
-  }
+  // Sync Hero Wordmark visibility switch (all visitors) & custom title editor (logged-in admins only)
+  syncHeroWordmarkControl();
   const pinnedField = document.getElementById("pinned-nodes-field");
   if (pinnedField) {
     pinnedField.classList.toggle("hidden", !state.loggedIn);
   }
   if (state.loggedIn && state.drawerOpen) renderPinnedNodesDrawer();
 
-  // Solid Glass Theme Mode Tabs (Dark / Light / System)
+  // Solid Glass Theme Mode Tabs (Dark / Light / System) + Compact Dark/Light Single Toggle
   document.querySelectorAll("#theme-tabs [data-appearance]").forEach((tab) => {
     const active = tab.getAttribute("data-appearance") === state.appearance;
     tab.setAttribute("data-active", String(active));
     tab.setAttribute("aria-selected", String(active));
   });
+  const compactThemeBtn = document.getElementById("btn-theme-toggle");
+  if (compactThemeBtn) {
+    const isDarkNow = state.theme === "dark";
+    const toggleLabel = isDarkNow
+      ? (isZh ? "切换到明亮模式" : "Switch to light mode")
+      : (isZh ? "切换到暗黑模式" : "Switch to dark mode");
+    compactThemeBtn.setAttribute("title", toggleLabel);
+    compactThemeBtn.setAttribute("aria-label", toggleLabel);
+    document.getElementById("theme-toggle-icon-dark")?.classList.toggle("hidden", !isDarkNow);
+    document.getElementById("theme-toggle-icon-light")?.classList.toggle("hidden", isDarkNow);
+  }
+
+  // Mobile Floating App Dock labels, visibility, and active tab state
+  const dockNav = document.getElementById("mobile-dock");
+  if (dockNav) {
+    const inlineOverview = Boolean(state.settings.mobile_overview_inline);
+    dockNav.setAttribute("aria-label", isZh ? "移动导航" : "Mobile navigation");
+    setSimpleTxt("dock-label-nodes", inlineOverview ? (isZh ? "主页" : "Home") : (isZh ? "节点" : "Nodes"));
+    setSimpleTxt("dock-label-overview", isZh ? "概览" : "Overview");
+    setSimpleTxt("dock-label-managed", isZh ? "配置" : "Theme");
+    setSimpleTxt("dock-label-auth", isZh ? "登录" : "Sign in");
+    setSimpleTxt("dock-label-admin", isZh ? "后台" : "Admin");
+    document.getElementById("dock-icon-nodes")?.classList.toggle("hidden", inlineOverview);
+    document.getElementById("dock-icon-home")?.classList.toggle("hidden", !inlineOverview);
+    const dockAuth = document.getElementById("dock-btn-auth");
+    const dockAdmin = document.getElementById("dock-btn-admin");
+    if (dockAuth) dockAuth.hidden = state.loggedIn;
+    if (dockAdmin) dockAdmin.hidden = !state.loggedIn;
+    const dockNodes = document.getElementById("dock-tab-nodes");
+    const dockOverview = document.getElementById("dock-tab-overview");
+    if (dockNodes) {
+      if (inlineOverview || state.mobileTab === "nodes") dockNodes.setAttribute("aria-current", "page");
+      else dockNodes.removeAttribute("aria-current");
+    }
+    if (dockOverview) {
+      dockOverview.hidden = !state.hasHero || inlineOverview;
+      if (!inlineOverview && state.mobileTab === "overview") dockOverview.setAttribute("aria-current", "page");
+      else dockOverview.removeAttribute("aria-current");
+    }
+    document.getElementById("dock-btn-managed")?.setAttribute("data-active", String(state.drawerOpen));
+  }
 
   // Solid Glass View Switcher Tabs (Card / Table) in Server List Toolbar
   const cardBtn = document.getElementById("btn-view-card");
@@ -3044,19 +3885,31 @@ function renderHeader() {
   });
 
   const heroLbl = document.getElementById("drawer-hero-label");
-  if (heroLbl) heroLbl.textContent = isZh ? "顶部自定义标语" : "Hero Wordmark";
+  if (heroLbl) heroLbl.textContent = isZh ? "顶部标语" : "Hero Wordmark";
 
   // Render Panel-Grouped Managed Settings Cards once per language, then patch switches & tabs in-place for smooth animations
   const swContainer = document.getElementById("managed-switches");
-  const swHtml = (key) => `
-    <button type="button" role="switch" data-slot="switch" data-sw="${key}" class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+  const swHtml = (key, labelId) => renderTactileControl(`
+    <button type="button" role="switch" data-tactile="tap" data-slot="switch" data-sw="${key}"${labelId ? ` aria-labelledby="${labelId}"` : ""} class="shrink-0 bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
       <span data-slot="switch-thumb"></span>
     </button>
-  `;
+  `);
 
   if (swContainer.dataset.langSig !== state.lang) {
     swContainer.dataset.langSig = state.lang;
     swContainer.innerHTML = `
+      <!-- Panel Card: Merge Overview & Nodes (Mobile) / Merge Narrow Overview (Desktop) -->
+      <div class="border rounded-md p-3.5">
+        <div class="flex items-center justify-between gap-3">
+          <span class="inline-flex items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
+            <svg id="drawer-overview-merge-icon-narrow" aria-hidden="true" class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="4" width="11" height="11" rx="2"/><path d="M1.3 4.2h.2a1.3 1.3 0 0 1 1.3 1.3v8a1.3 1.3 0 0 1-1.3 1.3h-.2"/><path d="M22.7 4.2h-.2a1.3 1.3 0 0 0-1.3 1.3v8a1.3 1.3 0 0 0 1.3 1.3h.2"/><path d="M6.5 19.5h.01"/><path d="M10.3 19.5h3.4"/><path d="M17.5 19.5h.01"/></svg>
+            <svg id="drawer-overview-merge-icon-mobile" aria-hidden="true" class="hidden h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="3" width="11" height="8" rx="1.8"/><path d="M1.3 3.2h.2a1.3 1.3 0 0 1 1.3 1.3v5a1.3 1.3 0 0 1-1.3 1.3h-.2"/><path d="M22.7 3.2h-.2a1.3 1.3 0 0 0-1.3 1.3v5a1.3 1.3 0 0 0 1.3 1.3h.2"/><rect x="3" y="15" width="18" height="6" rx="1.8"/></svg>
+            <span id="drawer-overview-merge-label"></span>
+          </span>
+          ${swHtml("mobile_overview_inline", "drawer-overview-merge-label")}
+        </div>
+      </div>
+
       <!-- Panel Card: World Map -->
       <div class="border rounded-md p-3.5">
         <div class="flex items-center justify-between gap-3">
@@ -3121,6 +3974,20 @@ function renderHeader() {
         <div class="flex items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
           <svg class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
           <span>${isZh ? "外观与性能" : "Appearance & Performance"}</span>
+        </div>
+        <div class="space-y-1.5">
+          <div id="drawer-appearance-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "外观主题" : "Appearance"}</div>
+          ${renderSegmentedTabs({
+            ariaLabelledBy: "drawer-appearance-label",
+            listClass: "flex h-8 w-full",
+            attr: "data-drawer-appearance",
+            fullWidth: true,
+            options: [
+              ["dark", isZh ? "暗黑" : "Dark"],
+              ["light", isZh ? "明亮" : "Light"],
+              ["system", isZh ? "跟随系统" : "System"],
+            ],
+          })}
         </div>
         <div class="space-y-1.5">
           <div id="drawer-layout-density-label" class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "布局密度" : "Layout Density"}</div>
@@ -3199,7 +4066,20 @@ function renderHeader() {
     swContainer.querySelectorAll("[data-sw]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const k = btn.getAttribute("data-sw");
-        setDisplayPreferences({ [k]: !state.settings[k] });
+        const nextVal = !state.settings[k];
+        if (k === "mobile_overview_inline") {
+          overviewCarousel.userInteracted = false;
+          overviewCarousel.selectedSlideId = null;
+          overviewCarousel.settledIndex = -1;
+          overviewCarousel.lastLayoutSig = "";
+        }
+        setDisplayPreferences({ [k]: nextVal });
+        if (k === "mobile_overview_inline") {
+          requestAnimationFrame(() => {
+            renderMapMarkers();
+            drawNetSlatsChartCanvas();
+          });
+        }
       });
     });
 
@@ -3208,6 +4088,12 @@ function renderHeader() {
         setMapOverlapMode(btn.getAttribute("data-overlap"));
         storePreferences({ mapOverlapMode: state.mapOverlapMode });
         renderAll();
+      });
+    });
+
+    swContainer.querySelectorAll("[data-drawer-appearance]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyAppearanceChange(btn.getAttribute("data-drawer-appearance"));
       });
     });
 
@@ -3225,6 +4111,7 @@ function renderHeader() {
   }
 
   // Patch switches, overlap/density tabs, and map sub-options state in-place for smooth CSS transitions
+  syncOverviewMergeLabel();
   swContainer.querySelectorAll("[data-sw]").forEach((btn) => {
     const k = btn.getAttribute("data-sw");
     const checked = Boolean(state.settings[k]);
@@ -3233,6 +4120,11 @@ function renderHeader() {
   });
   swContainer.querySelectorAll("[data-overlap]").forEach((btn) => {
     const active = btn.getAttribute("data-overlap") === state.mapOverlapMode;
+    btn.setAttribute("data-active", String(active));
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  swContainer.querySelectorAll("[data-drawer-appearance]").forEach((btn) => {
+    const active = btn.getAttribute("data-drawer-appearance") === state.appearance;
     btn.setAttribute("data-active", String(active));
     btn.setAttribute("aria-pressed", String(active));
   });
@@ -3284,6 +4176,32 @@ function renderHeader() {
   renderViewOptionsMenu();
 
   renderSiteNotice(state.settings.site_notice);
+  scheduleNavbarFit();
+}
+
+function syncGroupTabsFade(container) {
+  if (!container) return;
+  const maxScroll = container.scrollWidth - container.clientWidth;
+  if (maxScroll <= 2) {
+    container.removeAttribute("data-fade-left");
+    container.removeAttribute("data-fade-right");
+    return;
+  }
+  container.setAttribute("data-fade-left", String(container.scrollLeft > 4));
+  container.setAttribute("data-fade-right", String(container.scrollLeft < maxScroll - 4));
+}
+
+function revealGroupTab(container, tab) {
+  if (container.scrollWidth <= container.clientWidth) return;
+  const { left, right } = tab.getBoundingClientRect();
+  const start = container.getBoundingClientRect().left + container.clientLeft;
+  const end = start + container.clientWidth;
+  if ((left >= start && right <= end) || (left <= start && right >= end)) return;
+  const fromStart = left - start;
+  const fromEnd = right - end;
+  const delta = Math.abs(fromStart) < Math.abs(fromEnd) ? fromStart : fromEnd;
+  const smooth = window.matchMedia("(prefers-reduced-motion: no-preference)").matches;
+  container.scrollBy({ left: delta, behavior: smooth ? "smooth" : "instant" });
 }
 
 function renderGroups() {
@@ -3309,18 +4227,29 @@ function renderGroups() {
     state.group = "ALL";
   }
   const groups = ["ALL", ...presentGroups];
+  const firstCustomIdx = groups.findIndex((g, idx) => idx > 0 && !CONTINENT_ORDER.includes(g));
+  const hasContinents = groups.some((g) => CONTINENT_ORDER.includes(g));
 
   const container = document.getElementById("group-tabs");
+  if (!container.dataset.fadeBound) {
+    container.dataset.fadeBound = "1";
+    container.addEventListener("scroll", () => syncGroupTabsFade(container), { passive: true });
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => syncGroupTabsFade(container)).observe(container);
+    }
+  }
   const groupSig = JSON.stringify([state.lang, groups.map(g => [g, counts[g]])]);
   if (container.dataset.sig !== groupSig) {
     container.dataset.sig = groupSig;
     container.innerHTML = groups.map((g, idx) => {
       const label = formatGroupLabel(g);
-      const spanAll = idx === 0 && groups.length % 2 === 1;
-      return `
-        <button type="button" role="tab" data-slot="tabs-trigger" data-group="${escapeHtml(g)}" data-span-all="${spanAll}" class="${TABS_TRIGGER_BASE_CLASS} shrink-0 px-2.5 text-xs font-medium">
+      const divider = hasContinents && idx === firstCustomIdx
+        ? `<span role="separator" aria-orientation="vertical" class="sg-group-divider" aria-hidden="true"></span>`
+        : "";
+      return `${divider}
+        <button type="button" role="tab" data-slot="tabs-trigger" data-group="${escapeHtml(g)}" class="${TABS_TRIGGER_BASE_CLASS} shrink-0 px-2.5 text-xs font-medium">
           <span>${escapeHtml(label)}</span>
-          <span class="mono-num text-[11px] opacity-65">${counts[g]}</span>
+          <span class="mono-num shrink-0 text-[11px] opacity-65">${counts[g]}</span>
         </button>
       `;
     }).join("");
@@ -3328,9 +4257,11 @@ function renderGroups() {
     container.querySelectorAll("[data-group]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.group = btn.getAttribute("data-group");
+        revealGroupTab(container, btn);
         renderAll();
       });
     });
+    requestAnimationFrame(() => syncGroupTabsFade(container));
   }
 
   container.querySelectorAll("[data-group]").forEach((btn) => {
@@ -3374,7 +4305,7 @@ function renderCardGrid(list) {
         const showBilling = state.loggedIn && state.settings.show_pricing && (Boolean(n.price) || n.expireDays !== null);
 
         return `
-          <article data-slot="card" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-node-card bg-card hover:bg-card/80 relative flex cursor-pointer flex-col rounded-lg ${compact ? "gap-3 p-4" : "gap-4 p-5"} ${!n.online ? "opacity-65" : ""}">
+          <article data-slot="card" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-node-card bg-card hover:bg-card/80 relative flex cursor-pointer flex-col rounded-lg ${compact ? "gap-3 p-4" : "gap-4 p-5"} ${!n.online ? "sg-node-offline" : ""}">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
@@ -3386,7 +4317,7 @@ function renderCardGrid(list) {
               ${renderNodeBadge(`
                 <span data-m-dot aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: ${dotColor};"></span>
                 <span data-m-uptime>${n.online ? formatUptime(n.uptimeSec) : t("offline")}</span>
-              `, { classes: "mono-num" })}
+              `, { classes: n.online ? "mono-num" : "mono-num km-node-badge-offline" })}
             </div>
 
             <div class="grid ${compact ? "grid-cols-3 gap-2.5" : roomy ? "grid-cols-1 gap-2.5" : "grid-cols-1 gap-2"}">
@@ -3448,16 +4379,15 @@ function renderTableView(list) {
     { min: 76, track: "minmax(76px, 0.80fr)" },
     { min: 76, track: "minmax(76px, 0.80fr)" },
     { min: 76, track: "minmax(76px, 0.80fr)" },
-    { min: 104, track: "minmax(104px, 0.96fr)" },
+    { min: 112, track: "minmax(112px, 1.00fr)" },
   ];
-  if (state.settings.show_total_traffic) cols.push({ min: 96, track: "minmax(96px, 0.88fr)" });
+  if (state.settings.show_total_traffic) cols.push({ min: 104, track: "minmax(104px, 0.92fr)" });
   if (state.settings.show_traffic_bar) cols.push({ min: 98, track: "minmax(98px, 0.90fr)" });
   if (state.settings.show_load_temp) cols.push({ min: 82, track: "minmax(82px, 0.72fr)" });
   cols.push(showBillingCol ? { min: 108, track: "minmax(108px, 0.80fr)" } : { min: 78, track: "minmax(78px, 0.56fr)" });
 
   const gridCols = cols.map((c) => c.track).join(" ");
   const minTableWidth = cols.reduce((acc, c) => acc + c.min, 24);
-  const dirLegend = `<span class="ml-1 mono-num text-[10px] font-normal"><span style="color: var(--foreground);">↑</span><span style="color: var(--sg-subtle-fg);">/↓</span></span>`;
 
   return `
     <div class="px-4 pb-4 pt-1">
@@ -3471,8 +4401,8 @@ function renderTableView(list) {
                 <div role="columnheader" class="min-w-0 px-2.5">CPU</div>
                 <div role="columnheader" class="min-w-0 px-2.5">${en ? "RAM" : "内存"}</div>
                 <div role="columnheader" class="min-w-0 px-2.5">${en ? "Disk" : "磁盘"}</div>
-                <div role="columnheader" class="min-w-0 whitespace-nowrap px-2.5">${en ? "Live Speed" : "实时速率"}${dirLegend}</div>
-                ${state.settings.show_total_traffic ? `<div role="columnheader" class="min-w-0 whitespace-nowrap px-2.5">${en ? "Total Traffic" : "累计流量"}${dirLegend}</div>` : ""}
+                <div role="columnheader" class="min-w-0 whitespace-nowrap px-2.5">${en ? "Live Speed" : "实时速率"}</div>
+                ${state.settings.show_total_traffic ? `<div role="columnheader" class="min-w-0 whitespace-nowrap px-2.5">${en ? "Total Traffic" : "累计流量"}</div>` : ""}
                 ${state.settings.show_traffic_bar ? `<div role="columnheader" class="min-w-0 px-2.5">${en ? "Monthly Quota" : "月流量"}</div>` : ""}
                 ${state.settings.show_load_temp ? `<div role="columnheader" class="min-w-0 px-2.5">${en ? "Load / Temp" : "负载 / 温度"}</div>` : ""}
                 <div role="columnheader" class="min-w-0 px-2.5 text-right">${showBillingCol ? (en ? "Uptime / Billing" : "在线 / 费用") : (en ? "Uptime" : "在线时长")}</div>
@@ -3499,7 +4429,7 @@ function renderTableView(list) {
                   `;
 
                   return `
-                    <div data-slot="table-row" role="row" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-ui-table-row sg-table-row sg-table-grid cursor-pointer items-center ${compact ? "py-1.5" : roomy ? "py-2.5" : "py-2"} ${!n.online ? "opacity-60" : ""}">
+                    <div data-slot="table-row" role="row" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-ui-table-row sg-table-row sg-table-grid cursor-pointer items-center ${compact ? "py-1.5" : roomy ? "py-2.5" : "py-2"} ${!n.online ? "sg-node-offline" : ""}">
                       <div role="cell" class="min-w-0 px-2.5">
                         <div class="flex items-center gap-2">
                           <span data-m-dot class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: ${dotColor};"></span>
@@ -3523,10 +4453,12 @@ function renderTableView(list) {
                       </div>
                       <div role="cell" class="min-w-0 px-2.5 mono-num whitespace-nowrap">
                         <div class="sg-rate-line">
+                          <span class="sg-dir-arrow" aria-hidden="true">↑</span>
                           <span data-m-up>${upParts.value}</span>
                           <span data-m-up-unit style="color: var(--sg-subtle-fg);">${upParts.unit}</span>
                         </div>
                         <div class="sg-rate-line" style="color: var(--muted-foreground);">
+                          <span class="sg-dir-arrow" aria-hidden="true">↓</span>
                           <span data-m-down>${downParts.value}</span>
                           <span data-m-down-unit style="color: var(--sg-subtle-fg);">${downParts.unit}</span>
                         </div>
@@ -3534,10 +4466,12 @@ function renderTableView(list) {
                       ${state.settings.show_total_traffic ? `
                         <div role="cell" class="min-w-0 px-2.5 mono-num whitespace-nowrap">
                           <div class="sg-traffic-line">
+                            <span class="sg-dir-arrow" aria-hidden="true">↑</span>
                             <span data-m-totup>${totUpParts.value}</span>
                             <span data-m-totup-unit style="color: var(--sg-subtle-fg);">${totUpParts.unit}</span>
                           </div>
                           <div class="sg-traffic-line" style="color: var(--muted-foreground);">
+                            <span class="sg-dir-arrow" aria-hidden="true">↓</span>
                             <span data-m-totdown>${totDownParts.value}</span>
                             <span data-m-totdown-unit style="color: var(--sg-subtle-fg);">${totDownParts.unit}</span>
                           </div>
@@ -3593,7 +4527,7 @@ function activateNode(event) {
     return;
   }
   const node = event.target.closest('[data-node]');
-  if (node) openDetailRoute(node.dataset.node);
+  if (node) openDetailRoute(node.dataset.node, node);
 }
 
 nodesContainer.addEventListener('click', activateNode);
@@ -3612,45 +4546,58 @@ function detailPath(nodeId) {
   return `${nodeId === null ? "/" : `/instance/${encodeURIComponent(nodeId)}`}${location.search}${location.hash}`;
 }
 
-function copyDetailUrl(nodeId, dialog) {
-  const url = detailRoutePattern.test(location.pathname) ? location.href : new URL(detailPath(nodeId), location.origin).href;
-  if (navigator.clipboard) return navigator.clipboard.writeText(url);
-
-  // Plain HTTP deployments lack Async Clipboard. Keep selection inside the
-  // modal's active focus scope and use the browser's user-initiated copy action.
+function legacyCopyText(text, hostEl) {
   const previousFocus = document.activeElement;
   const field = document.createElement("textarea");
-  field.value = url;
-  field.readOnly = true;
+  field.value = text;
+  field.setAttribute("readonly", "");
   field.tabIndex = -1;
-  field.className = "sr-only";
-  dialog.append(field);
+  field.style.cssText = "position:fixed;top:0;left:0;font-size:16px;opacity:0;pointer-events:none;";
+  (hostEl || document.body).append(field);
   try {
+    field.focus({ preventScroll: true });
     field.select();
-    if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
+    field.setSelectionRange(0, text.length);
+    return document.execCommand("copy");
   } finally {
     field.remove();
-    previousFocus?.focus({ preventScroll: true });
+    if (previousFocus instanceof HTMLElement) previousFocus.focus({ preventScroll: true });
   }
 }
 
-function selectDetailNode(nodeId) {
+async function copyDetailUrl(nodeId, dialog, isCurrent) {
+  const url = detailRoutePattern.test(location.pathname) ? location.href : new URL(detailPath(nodeId), location.origin).href;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      return true;
+    } catch {
+      // A superseded rejection must not write to the clipboard or move focus via the fallback.
+      if (!isCurrent()) return false;
+    }
+  }
+  return legacyCopyText(url, dialog);
+}
+
+let lastCopyAnnouncedMessage = "";
+
+function selectDetailNode(nodeId, invoker) {
   if (state.selectedNodeId === nodeId) return;
   state.selectedNodeId = nodeId;
   state.detailTab = "load";
   state.detailPingFocus = -1;
   state.detailPingExpanded = false;
-  renderDetailModal();
+  renderDetailModal({ invoker });
 }
 
-function openDetailRoute(nodeId) {
+function openDetailRoute(nodeId, invoker) {
   detailRouteStatus.textContent = "";
   if (!detailRoutePattern.test(location.pathname)) {
     history.pushState({ ...history.state, paneDetail: true }, "", detailPath(nodeId));
   } else if (state.selectedNodeId !== nodeId) {
     history.replaceState(history.state, "", detailPath(nodeId));
   }
-  selectDetailNode(nodeId);
+  selectDetailNode(nodeId, invoker);
 }
 
 function dismissDetailModal() {
@@ -3792,16 +4739,37 @@ function closeDetailModal() {
   detailChartHoverCol = -1;
   detailChartMeta = null;
   detailNetMeta = null;
-  detailNetHover = { kind: null, col: -1 };
+  detailNetHover.clientX = null;
+  detailNetHover.kind = null;
   const modal = document.getElementById("detail-modal");
-  if (!modal || !modal.open) return;
+  if (!modal || !modal.open) {
+    syncMobileOverlayState();
+    return;
+  }
   modal.setAttribute("data-open", "false");
+  syncMobileOverlayState();
   clearTimeout(detailCloseTimer);
-  detailCloseTimer = setTimeout(() => {
+  const finishClose = () => {
+    clearTimeout(detailCloseTimer);
     if (!state.selectedNodeId && modal.open) {
       modal.close();
+      syncMobileOverlayState();
     }
-  }, 170);
+  };
+  if (state.mobileAppMode) {
+    const dialogEl = document.getElementById("detail-dialog");
+    const transitions = modal.getAnimations({ subtree: true }).filter(({ effect }) =>
+      effect?.target === dialogEl || effect?.target === modal
+    );
+    if (transitions.length) {
+      Promise.allSettled(transitions.map((tr) => tr.finished)).then(finishClose);
+      detailCloseTimer = setTimeout(finishClose, 480);
+    } else {
+      detailCloseTimer = setTimeout(finishClose, 420);
+    }
+  } else {
+    detailCloseTimer = setTimeout(finishClose, 170);
+  }
 }
 
 let detailHistory;
@@ -3995,7 +4963,10 @@ function bucketForColumn(buckets, column) {
 }
 
 function formatBucketTime(buckets, index) {
-  return index < 0 ? "" : `${fmtClock(buckets.starts[index])}–${fmtClock(buckets.ends[index])}`;
+  if (index < 0) return "";
+  const start = buckets.starts[index];
+  const end = buckets.ends[index];
+  return start === end ? fmtClock(start) : `${fmtClock(start)}–${fmtClock(end)}`;
 }
 
 function drawDetailSlatsChartCanvas() {
@@ -4058,16 +5029,19 @@ function drawDetailSlatsChartCanvas() {
   const padT = hasPingExpand ? 12 : 10;
   const padB = hasPingExpand ? 54 : 26;
 
+  // Reserve a right-edge optical tick gutter matching Network & Traffic so Y-axis ticks and track micro-bars stay unobstructed.
+  const tickCols = Math.min(7, Math.max(6, Math.ceil(50 / pitchX)));
   const plotColStart = 0;
-  const plotColEnd = cols - 1;
-  const plotCols = cols;
+  const plotCols = Math.max(16, cols - tickCols);
+  const plotColEnd = plotCols - 1;
+  const guideEndX = Math.max(0, originX + plotCols * pitchX - gapX + 4);
 
   const plotRowStart = Math.max(1, Math.ceil((layoutPlotBoxTop + padT - originY) / pitchY));
   const plotRowEnd = Math.min(rows - 2, Math.floor((layoutPlotBoxTop + layoutPlotBoxH - padB - slatH - originY) / pitchY));
   const plotRows = Math.max(12, plotRowEnd - plotRowStart + 1);
 
   const gridLeftX = 0;
-  const gridRightX = W;
+  const gridRightX = guideEndX;
   const gridTopY = originY + plotRowStart * pitchY;
   let gridBottomY = originY + plotRowEnd * pitchY + slatH;
 
@@ -4182,10 +5156,11 @@ function drawDetailSlatsChartCanvas() {
     };
 
     for (let c = 0; c < cols; c++) {
+      const inPlot = c < plotCols;
       const pCol = c;
-      const bucket = bucketForColumn(samples.buckets, pCol);
-      const isLatest = c === cols - 1;
-      const isHovered = detailChartHoverCol === pCol;
+      const bucket = inPlot ? bucketForColumn(samples.buckets, pCol) : -1;
+      const isLatest = inPlot && c === plotCols - 1;
+      const isHovered = inPlot && detailChartHoverCol === pCol;
 
       for (let r = 0; r < rows; r++) {
         const x = originX + c * pitchX;
@@ -4197,12 +5172,12 @@ function drawDetailSlatsChartCanvas() {
         const inCpuTrack = r >= cpuRowStart && r <= cpuRowEnd;
         const inRamTrack = r >= ramRowStart && r <= ramRowEnd;
 
-        const isCpuLit = inCpuTrack && r >= cpuTops[bucket];
-        const isRamLit = inRamTrack && r >= ramTops[bucket];
+        const isCpuLit = inPlot && inCpuTrack && r >= cpuTops[bucket];
+        const isRamLit = inPlot && inRamTrack && r >= ramTops[bucket];
 
         const { light, tint } = computeSlatWave(cx, cy, W, waveRefH);
-        const leftTickFade = 0.62 + 0.38 * sgSmoothstep(2, 46, cx);
-        const rightEdgeFade = 0.78 + 0.22 * sgSmoothstep(W - 2, W - 22, cx);
+        const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
+        const rightTickFade = 0.62 + 0.38 * sgSmoothstep(W - 2, W - 46, cx);
 
         const drawDormantLoadSlat = () => {
           drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
@@ -4214,7 +5189,7 @@ function drawDetailSlatsChartCanvas() {
             const botFade = 0.28 + 0.72 * sgSmoothstep(visH - 2, ramBottomY + 4, cy);
             vertVis = downFade * botFade;
           }
-          const edgeVis = vertVis * leftTickFade * rightEdgeFade;
+          const edgeVis = vertVis * leftEdgeFade * rightTickFade;
           const effEdgeVis = 1 + (edgeVis - 1) * contentReveal;
           const hoverBoost = (inCpuTrack || inRamTrack) && isHovered ? 1.8 : 1;
           const alpha = (dormantAlpha * effEdgeVis * hoverBoost).toFixed(4);
@@ -4233,7 +5208,7 @@ function drawDetailSlatsChartCanvas() {
           const cg = Math.round(pal.base[1] + (pal.glint[1] - pal.base[1]) * tint);
           const cb = Math.round(pal.base[2] + (pal.glint[2] - pal.base[2]) * tint);
           const boost = isHovered ? 0.14 : isLatest ? 0.06 : 0;
-          const litEdgeAtten = isHovered ? 1 : (0.82 + 0.18 * leftTickFade) * (0.92 + 0.08 * rightEdgeFade);
+          const litEdgeAtten = isHovered ? 1 : (0.92 + 0.08 * leftEdgeFade) * (0.82 + 0.18 * rightTickFade);
           const baseAlpha = isCrest ? (isDark ? 0.86 : 0.82) : (isDark ? 0.62 + light * 0.18 : 0.58 + light * 0.18);
           const alpha = Math.min(0.96, (baseAlpha + boost) * litEdgeAtten * contentReveal).toFixed(3);
           ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
@@ -4250,14 +5225,14 @@ function drawDetailSlatsChartCanvas() {
       }
     }
 
-    // Transparent edge fade over outer text & ticks + separator at gapRowY
+    // Transparent edge fade over outer text & ticks + separator band at gapRowY
     fadeDetailSlats(ctx, W, visH, Math.min(visH, cpuTopY + 4), Math.min(visH - 2, ramBottomY + 2), isDark, {
       start: gapRowY,
       end: Math.min(visH, ramTopY + 12),
       alphaScale: contentReveal,
     });
 
-    // Full-width dashed horizontal reference lines (100% / 50% / 0% per track)
+    // Dashed horizontal reference lines (100% / 50% / 0% per track) terminating at right tick gutter
     ctx.save();
     ctx.globalAlpha = contentReveal;
     ctx.strokeStyle = guideColor;
@@ -4271,27 +5246,32 @@ function drawDetailSlatsChartCanvas() {
         const gy = Math.round(tr.top + (tr.bot - tr.top) * (1 - ratio)) + 0.5;
         ctx.beginPath();
         ctx.moveTo(0, gy);
-        ctx.lineTo(W, gy);
+        ctx.lineTo(guideEndX, gy);
         ctx.stroke();
       });
     });
     ctx.restore();
 
-    // Update Y-axis ticks floating inside the left vignette
+    // Update Y-axis ticks aligned on the right optical gutter: top tick keeps unit + 2x8px series bar, mid/base omit unit and step down in luminance
     const yTicksEl = document.getElementById("detail-yticks");
     if (yTicksEl) {
       const tickRows = [
-        { top: cpuTopY, bot: cpuBottomY },
-        { top: ramTopY, bot: ramBottomY },
+        { top: cpuTopY, bot: cpuBottomY, swatch: "var(--sg-series-cpu)" },
+        { top: ramTopY, bot: ramBottomY, swatch: "var(--sg-series-ram)" },
       ];
       const op = contentReveal < 0.995 ? ` opacity: ${contentReveal.toFixed(3)};` : "";
+      const baseOp = ` opacity: ${(contentReveal * 0.72).toFixed(3)};`;
       const yHtml = tickRows
         .map((tr) =>
           [0, 0.5, 1]
             .map((ratio) => {
               const topPx = tr.top + (tr.bot - tr.top) * (1 - ratio) - actualPlotBoxTop;
               const val = Math.round(100 * ratio);
-              return `<span class="absolute left-3 -translate-y-1/2 text-left mono-num text-[9.5px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);${op}">${val}%</span>`;
+              if (ratio === 1) {
+                return `<span class="absolute right-3.5 -translate-y-1/2 inline-flex items-center justify-end gap-1 text-right mono-num text-[9.5px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);${op}"><span class="h-[8px] w-[2px] shrink-0 rounded-full" style="background: ${tr.swatch}; opacity: 0.85;" aria-hidden="true"></span><span>${val}%</span></span>`;
+              }
+              const toneStyle = ratio === 0 ? baseOp : op;
+              return `<span class="absolute right-3.5 -translate-y-1/2 text-right mono-num text-[9.5px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);${toneStyle}">${val}</span>`;
             })
             .join("")
         )
@@ -4418,9 +5398,10 @@ function drawDetailSlatsChartCanvas() {
     const lossPal = seriesPalettes.loss;
 
     for (let c = 0; c < cols; c++) {
+      const inPlot = c < plotCols;
       const pCol = c;
-      const isLatest = c === cols - 1;
-      const isHovered = detailChartHoverCol === pCol;
+      const isLatest = inPlot && c === plotCols - 1;
+      const isHovered = inPlot && detailChartHoverCol === pCol;
 
       for (let r = 0; r < rows; r++) {
         // Separator row smoothly fades out as the track below reveals (zero sudden pop)
@@ -4441,18 +5422,18 @@ function drawDetailSlatsChartCanvas() {
         }
 
         const { light, tint } = computeSlatWave(cx, cy, W, waveRefH);
-        const leftTickFade = 0.62 + 0.38 * sgSmoothstep(2, 46, cx);
-        const rightEdgeFade = 0.78 + 0.22 * sgSmoothstep(W - 2, W - 22, cx);
+        const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
+        const rightTickFade = 0.62 + 0.38 * sgSmoothstep(W - 2, W - 46, cx);
 
         const trAlpha = activeTr ? activeTr.alpha : 0;
-        const canDrawLit = Boolean(activeTr) && trAlpha > 0.01 && (!showExtraTracks || y + slatH <= curPlotLimitY + 1);
+        const canDrawLit = inPlot && Boolean(activeTr) && trAlpha > 0.01 && (!showExtraTracks || y + slatH <= curPlotLimitY + 1);
 
         // Always draw dormant background slat first when the track is fading in/out so background never blinks dark
         if (!canDrawLit || trAlpha < 0.995) {
           drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
           const topVis = 0.28 + 0.72 * sgSmoothstep(6, gridTopY + 4, cy);
           const bottomVis = 0.28 + 0.72 * sgSmoothstep(visH - 2, gridBottomY + 4, cy);
-          const edgeVis = topVis * leftTickFade * bottomVis * rightEdgeFade;
+          const edgeVis = topVis * leftEdgeFade * bottomVis * rightTickFade;
           const effEdgeVis = 1 + (edgeVis - 1) * contentReveal;
           const hoverBoost = activeTr && trAlpha > 0.5 && isHovered ? 1.8 : 1;
           const alpha = (dormantAlpha * effEdgeVis * hoverBoost * (1 - sepDelete)).toFixed(4);
@@ -4465,7 +5446,7 @@ function drawDetailSlatsChartCanvas() {
           const loss = activeTr.losses[bucket];
           const topRow = activeTr.tops[bucket];
           const boost = isHovered ? 0.14 : isLatest ? 0.06 : 0;
-          const litEdgeAtten = isHovered ? 1 : (0.82 + 0.18 * leftTickFade) * (0.90 + 0.10 * rightEdgeFade);
+          const litEdgeAtten = isHovered ? 1 : (0.90 + 0.10 * leftEdgeFade) * (0.82 + 0.18 * rightTickFade);
 
           if (loss >= 100) {
             // L1 Full 100% Packet Loss (Timeout): translucent red outage column + bright red top cap
@@ -4526,7 +5507,7 @@ function drawDetailSlatsChartCanvas() {
             drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
             const topVis = 0.28 + 0.72 * sgSmoothstep(6, gridTopY + 4, cy);
             const bottomVis = 0.28 + 0.72 * sgSmoothstep(visH - 2, gridBottomY + 4, cy);
-            const edgeVis = topVis * leftTickFade * bottomVis * rightEdgeFade;
+            const edgeVis = topVis * leftEdgeFade * bottomVis * rightTickFade;
             const hoverBoost = isHovered ? 1.8 : 1;
             const alpha = (dormantAlpha * edgeVis * hoverBoost).toFixed(4);
             ctx.fillStyle = `rgba(${dormantBaseRgb[0]}, ${dormantBaseRgb[1]}, ${dormantBaseRgb[2]}, ${alpha})`;
@@ -4539,7 +5520,7 @@ function drawDetailSlatsChartCanvas() {
     // Transparent edge fade over outer text & ticks
     fadeDetailSlats(ctx, W, visH, Math.min(visH, gridTopY + 4), Math.min(visH - 2, gridBottomY + 2), isDark);
 
-    // Full-width dashed reference guides
+    // Dashed reference guides terminating at the right optical tick gutter
     ctx.save();
     ctx.strokeStyle = guideColor;
     ctx.lineWidth = 1;
@@ -4550,7 +5531,7 @@ function drawDetailSlatsChartCanvas() {
         const gy = Math.round(gridTopY + gridPlotH * (1 - ratio)) + 0.5;
         ctx.beginPath();
         ctx.moveTo(0, gy);
-        ctx.lineTo(W, gy);
+        ctx.lineTo(guideEndX, gy);
         ctx.stroke();
       });
     } else {
@@ -4562,24 +5543,30 @@ function drawDetailSlatsChartCanvas() {
           const yLine = Math.round(gy) + 0.5;
           ctx.beginPath();
           ctx.moveTo(0, yLine);
-          ctx.lineTo(W, yLine);
+          ctx.lineTo(guideEndX, yLine);
           ctx.stroke();
         });
       });
     }
     ctx.restore();
 
-    // Update Y-axis ticks
+    // Update Y-axis ticks aligned on the right optical gutter: top tick keeps unit + 2x8px series bar, lower ticks omit unit and step down in luminance
     const yTicksEl = document.getElementById("detail-yticks");
     if (yTicksEl) {
       let yHtml = "";
       if (tracks.length === 1) {
-        const op = tracks[0].alpha < 0.995 ? ` opacity: ${tracks[0].alpha.toFixed(3)};` : "";
+        const solo = tracks[0];
+        const op = solo.alpha < 0.995 ? ` opacity: ${solo.alpha.toFixed(3)};` : "";
+        const baseOp = ` opacity: ${(solo.alpha * 0.72).toFixed(3)};`;
         yHtml = [0, 0.25, 0.5, 0.75, 1]
           .map((ratio) => {
             const topPx = gridTopY + gridPlotH * (1 - ratio) - actualPlotBoxTop;
             const val = Math.round(maxY * ratio);
-            return `<span class="absolute left-3 -translate-y-1/2 text-left mono-num text-[9.5px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);${op}">${val}ms</span>`;
+            if (ratio === 1) {
+              return `<span class="absolute right-3.5 -translate-y-1/2 inline-flex items-center justify-end gap-1 text-right mono-num text-[9.5px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);${op}"><span class="h-[8px] w-[2px] shrink-0 rounded-full" style="background: ${solo.swatch}; opacity: 0.85;" aria-hidden="true"></span><span>${val}ms</span></span>`;
+            }
+            const toneStyle = ratio === 0 ? baseOp : op;
+            return `<span class="absolute right-3.5 -translate-y-1/2 text-right mono-num text-[9.5px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);${toneStyle}">${val}</span>`;
           })
           .join("");
       } else {
@@ -4589,9 +5576,10 @@ function drawDetailSlatsChartCanvas() {
             const topPx = tr.topY - actualPlotBoxTop + 1;
             const botPx = tr.botY - actualPlotBoxTop - 9.5;
             const op = tr.alpha < 0.995 ? ` opacity: ${tr.alpha.toFixed(3)};` : "";
+            const baseOp = ` opacity: ${(tr.alpha * 0.72).toFixed(3)};`;
             return `
-              <span class="absolute left-3 text-left mono-num text-[9px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);${op}">${maxY}ms</span>
-              <span class="absolute left-3 text-left mono-num text-[9px] leading-none" style="top: ${botPx.toFixed(1)}px; color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);${op}">0ms</span>
+              <span class="absolute right-3.5 inline-flex items-center justify-end gap-1 text-right mono-num text-[9px] leading-none" style="top: ${topPx.toFixed(1)}px; color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);${op}"><span class="h-[8px] w-[2px] shrink-0 rounded-full" style="background: ${tr.swatch}; opacity: 0.85;" aria-hidden="true"></span><span>${maxY}ms</span></span>
+              <span class="absolute right-3.5 text-right mono-num text-[9px] leading-none" style="top: ${botPx.toFixed(1)}px; color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);${baseOp}">0</span>
             `;
           })
           .join("");
@@ -4603,7 +5591,7 @@ function drawDetailSlatsChartCanvas() {
     }
   }
 
-  // Update X-axis ticks spanning full width with clean 14px outer edge inset
+  // Update X-axis ticks aligned directly under the plotted data range (up to guideEndX)
   const xTicksEl = document.getElementById("detail-xticks");
   if (xTicksEl) {
     const labels = Array.from({ length: 6 }, (_, i) => {
@@ -4612,10 +5600,11 @@ function drawDetailSlatsChartCanvas() {
     });
     const topPx = gridBottomY - actualPlotBoxTop + 9;
     const insetX = 14;
+    const rightEdge = Math.max(insetX + 40, Math.min(W - 14, guideEndX));
     const xOp = contentReveal < 0.995 ? ` opacity: ${contentReveal.toFixed(3)};` : "";
     const xHtml = labels
       .map((lb, idx, arr) => {
-        const leftPx = insetX + (idx / (arr.length - 1)) * (W - insetX * 2);
+        const leftPx = insetX + (idx / (arr.length - 1)) * (rightEdge - insetX);
         const tx = idx === 0 ? "0%" : idx === arr.length - 1 ? "-100%" : "-50%";
         return `<span class="absolute mono-num text-[9.5px] leading-none" style="left: ${leftPx.toFixed(1)}px; top: ${topPx.toFixed(1)}px; transform: translateX(${tx}); color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);${xOp}">${lb}</span>`;
       })
@@ -4628,7 +5617,7 @@ function drawDetailSlatsChartCanvas() {
 }
 
 let detailNetMeta = null;
-let detailNetHover = { kind: null, col: -1 };
+const detailNetHover = { clientX: null, clientY: 0, kind: null, col: -1 };
 
 function drawDetailNetSlatsCanvas() {
   const canvas = document.getElementById("detail-net-canvas");
@@ -4716,18 +5705,24 @@ function drawDetailNetSlatsCanvas() {
   const downBarTopY = originY + (downBaseRow - maxBarRows + 1) * pitchY;
   const downBarMidY = originY + (downBaseRow - Math.round(maxBarRows * 0.5) + 1) * pitchY;
 
-  const homeWidth = document.getElementById("network-traffic-cell")?.offsetWidth || W;
-  const { upSamples, downSamples, times, startLabel, endLabel } = liveNetworkWindow(cols, node.uuid, liveNetworkColumns(homeWidth));
+  // Reserve a right-edge optical tick gutter so lit bars never collide with Y-axis tick labels,
+  // while dormant background slats continue full-bleed and fade softly behind the ticks.
+  const tickCols = Math.min(5, Math.max(4, Math.ceil(38 / pitchX)));
+  const plotCols = Math.max(12, cols - tickCols);
+  const guideEndX = Math.max(0, originX + plotCols * pitchX - gapX + 4);
+
+  const windowFrames = liveNetworkWindowForLayout(W);
+  const { upSamples, downSamples, upTimes, downTimes, startLabel, endLabel, upMax, downMax } =
+    sampleLiveNetworkWindow(netTelemetry.frames, windowFrames, plotCols, node.uuid);
   const isDark = state.theme === "dark";
   const grid = SLAT_GRID[state.theme];
 
-  const upMax = calcRateCeiling(upSamples);
-  const downMax = calcRateCeiling(downSamples);
-
   detailNetMeta = {
-    cols, upBaseRow, downBaseRow, splitRow, originX, originY, pitchX, pitchY, slatW,
-    upSamples, downSamples, times, upBarTopY, downBarTopY, downHeaderY, rectW: W, rectH: H,
+    cols, plotCols, upBaseRow, downBaseRow, splitRow, originX, originY, pitchX, pitchY, slatW,
+    upSamples, downSamples, upTimes, downTimes, upBarTopY, downBarTopY, downHeaderY, rectW: W, rectH: H,
+    hitOriginX: 0,
   };
+  updateLiveNetworkHit(canvas, detailNetMeta, detailNetHover);
 
   const baseRgb = grid.rgb;
   const gridRgb = baseRgb.join(", ");
@@ -4735,20 +5730,21 @@ function drawDetailNetSlatsCanvas() {
   const rimColor = isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.44)";
 
   for (let c = 0; c < cols; c++) {
-    const upVal = upSamples[c];
-    const downVal = downSamples[c];
+    const inPlot = c < plotCols;
+    const upVal = inPlot ? upSamples[c] : null;
+    const downVal = inPlot ? downSamples[c] : null;
     const upLitCount = upVal > 0 ? Math.max(1, Math.round(Math.max(0.08, Math.min(1, upVal / upMax)) * maxBarRows)) : 0;
     const downLitCount = downVal > 0 ? Math.max(1, Math.round(Math.max(0.08, Math.min(1, downVal / downMax)) * maxBarRows)) : 0;
     const upTopLitRow = upBaseRow - upLitCount + 1;
     const downTopLitRow = downBaseRow - downLitCount + 1;
-    const isLatest = c === cols - 1;
-    const isUpHovered = detailNetHover.kind === "up" && detailNetHover.col === c;
-    const isDownHovered = detailNetHover.kind === "down" && detailNetHover.col === c;
+    const isLatest = inPlot && c === plotCols - 1;
+    const isUpHovered = inPlot && detailNetHover.kind === "up" && detailNetHover.col === c;
+    const isDownHovered = inPlot && detailNetHover.kind === "down" && detailNetHover.col === c;
 
     for (let r = 0; r < rows; r++) {
       const isUpHalf = r < splitRow;
-      const isUpBar = r <= upBaseRow && r >= upTopLitRow;
-      const isDownBar = r > splitRow && r <= downBaseRow && r >= downTopLitRow;
+      const isUpBar = inPlot && r <= upBaseRow && r >= upTopLitRow;
+      const isDownBar = inPlot && r > splitRow && r <= downBaseRow && r >= downTopLitRow;
       const isLit = isUpBar || isDownBar;
       const topLitRow = isUpHalf ? upTopLitRow : downTopLitRow;
       const isHovered = isUpHalf ? (r <= upBaseRow && isUpHovered) : (r > splitRow && r <= downBaseRow && isDownHovered);
@@ -4802,7 +5798,7 @@ function drawDetailNetSlatsCanvas() {
     const yLine = Math.round(gy) + 0.5;
     ctx.beginPath();
     ctx.moveTo(0, yLine);
-    ctx.lineTo(W, yLine);
+    ctx.lineTo(guideEndX, yLine);
     ctx.stroke();
   }
   ctx.restore();
@@ -4819,11 +5815,12 @@ function drawDetailNetSlatsCanvas() {
   const safeDownMidTop = Math.max(safeDownMaxTop + 13, downBarMidY - 11);
   setPos("dnet-up-ymax-row", safeUpMaxTop);
   setPos("dnet-up-ymid-row", safeUpMidTop);
-  setPos("dnet-up-x-row", Math.round(upBaseLineY + 7));
+  const timeRightInset = W - guideEndX;
+  positionLiveNetworkTimeRow(document.getElementById("dnet-up-x-row"), upBaseLineY, timeRightInset);
   setPos("dnet-down-header", downHeaderY);
   setPos("dnet-down-ymax-row", safeDownMaxTop);
   setPos("dnet-down-ymid-row", safeDownMidTop);
-  setPos("dnet-down-x-row", Math.round(downBaseLineY + 7));
+  positionLiveNetworkTimeRow(document.getElementById("dnet-down-x-row"), downBaseLineY, timeRightInset);
   setTxt("dnet-up-ymax", fmtRateTick(upMax));
   setTxt("dnet-up-ymid", fmtRateTick(upMax * 0.5));
   setTxt("dnet-up-xstart", startLabel);
@@ -4832,11 +5829,13 @@ function drawDetailNetSlatsCanvas() {
   setTxt("dnet-down-ymid", fmtRateTick(downMax * 0.5));
   setTxt("dnet-down-xstart", startLabel);
   setTxt("dnet-down-xend", endLabel);
+  showLiveNetworkTip("dnet-tip", detailNetMeta, detailNetHover);
 }
 
 function renderDetailSegments(attribute, options, selected, label, { titleTabs = false } = {}) {
   return renderSegmentedTabs({
     ariaLabel: label,
+    listClass: "inline-flex h-9",
     attr: attribute,
     options,
     selected,
@@ -4844,7 +5843,16 @@ function renderDetailSegments(attribute, options, selected, label, { titleTabs =
   });
 }
 
-function renderDetailModal({ readoutsOnly = false } = {}) {
+function getDetailScrollEl() {
+  const dialog = document.getElementById("detail-dialog");
+  if (!dialog) return null;
+  if (state.mobileAppMode) {
+    return dialog.querySelector(".sg-detail-sheet-body") || dialog;
+  }
+  return dialog;
+}
+
+function renderDetailModal({ readoutsOnly = false, invoker } = {}) {
   const modal = document.getElementById("detail-modal");
   const dialog = document.getElementById("detail-dialog");
   const node = state.nodes.find((n) => n.uuid === state.selectedNodeId);
@@ -4853,12 +5861,14 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
     return;
   }
 
-  const prevScrollTop = modal.open ? dialog.scrollTop : 0;
+  const prevScrollEl = modal.open ? getDetailScrollEl() : null;
+  const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
   if (!readoutsOnly) {
     clearTimeout(detailCloseTimer);
     cancelDetailChartTransition();
     detailChartHoverCol = -1;
-    detailNetHover = { kind: null, col: -1 };
+    detailNetHover.clientX = null;
+    detailNetHover.kind = null;
     ensureDetailHistory(node);
   }
   const getLivePingCount = () => detailHistory?.ping?.series?.length;
@@ -4918,6 +5928,11 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
             </button>
           `;
         }).join("")}
+        ${pingPreview.some(sp => sp.recordTimesOnly)
+          ? `<p class="basis-full px-2 text-muted-foreground">${bilingual(
+            "未提供统计区间的序列仅显示记录时间；空白不代表探测缺失。",
+            "Series without a reported interval show record times only. Blank columns do not indicate missed probes.",
+          )}</p>` : ""}
       </div>
     `;
   };
@@ -5047,50 +6062,63 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
     [node.os, node.arch ? `(${node.arch})` : ""].filter(Boolean).join(" "),
   ].filter(Boolean);
 
-  const staticLoadTitleHtml = `<h2 class="sg-detail-title h-8"><svg aria-hidden="true" class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>${t("loadTab")}</span></h2>`;
+  const staticLoadTitleHtml = `<h2 class="sg-detail-title h-9"><svg aria-hidden="true" class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>${t("loadTab")}</span></h2>`;
   const buildChartHeaderLeft = () => detailHistory.hasPing
     ? renderDetailSegments("data-dtab", [["load", t("loadTab"), DETAIL_LOAD_ICON_SVG], ["ping", t("pingTab"), DETAIL_PING_ICON_SVG]], state.detailTab, isZh ? "图表类型" : "Chart type", { titleTabs: true })
     : staticLoadTitleHtml;
 
   const markup = `
-    <div class="flex items-start justify-between gap-3">
-      <div class="min-w-0 flex-1">
-        <div class="flex flex-wrap items-center gap-2">
-          ${renderFlagBadge(node.region, "lg")}
-          <h1 id="detail-title" class="min-w-0 truncate text-[17px] font-semibold tracking-[-0.02em]">${escapeHtml(node.name)}</h1>
-          ${renderNodeBadge(`
-            <span aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px] bg-current"></span>
-            <span>${node.online === null ? "—" : node.online ? t("online") : t("offline")}</span>
-          `, {
-            classes: "sg-detail-presence",
-            tone: node.online === null ? "text-muted-foreground" : node.online ? "text-(--sg-success)" : "text-(--sg-danger)",
-          })}
-          ${detailPinActionHtml}
+    <div class="sg-detail-sheet-head">
+      <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle"></span></div>
+      <div class="sg-sheet-drag-head flex items-start justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <span class="inline-flex min-w-0 max-w-full items-center gap-2">
+              ${renderFlagBadge(node.region, "lg")}
+              <h1 id="detail-title" class="min-w-0 truncate text-[17px] font-semibold tracking-[-0.02em]">${escapeHtml(node.name)}</h1>
+            </span>
+            <span class="inline-flex shrink-0 items-center gap-2">
+              ${renderNodeBadge(`
+                <span aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px] bg-current"></span>
+                <span>${node.online === null ? "—" : node.online ? t("online") : t("offline")}</span>
+              `, {
+                classes: "sg-detail-presence",
+                tone: node.online === null ? "text-muted-foreground" : node.online ? "text-(--sg-success)" : "text-(--sg-danger)",
+              })}
+              ${detailPinActionHtml}
+            </span>
+          </div>
+          <div id="detail-subtitle" class="mt-1 truncate text-xs" style="color: var(--muted-foreground);">${escapeHtml(subtitleParts.join(" · "))}</div>
+          ${node.public_remark ? `<div class="mt-0.5 truncate text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.public_remark)}</div>` : ""}
         </div>
-        <div id="detail-subtitle" class="mt-1 truncate text-xs" style="color: var(--muted-foreground);">${escapeHtml(subtitleParts.join(" · "))}</div>
-        ${node.public_remark ? `<div class="mt-0.5 truncate text-[11px]" style="color: var(--sg-subtle-fg);">${escapeHtml(node.public_remark)}</div>` : ""}
-      </div>
-      <div class="flex shrink-0 items-center gap-1">
-        <button id="btn-copy-detail" type="button" data-slot="button" data-variant="ghost" class="inline-flex h-7 min-w-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
-          <svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l2-2"/></svg>
-          <span>${bilingual("复制链接", "Copy link")}</span>
-        </button>
-        <span id="detail-copy-status" role="status" class="sr-only"></span>
-        <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" aria-label="${bilingual("关闭", "Close")}" autofocus class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">
-          <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>
+        <div class="sg-detail-head-actions flex shrink-0 items-center gap-1">
+          <button id="btn-copy-detail" type="button" data-tactile="result" data-slot="button" data-variant="ghost" class="sg-copy-btn inline-flex h-7 min-w-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label="${bilingual("复制链接", "Copy link")}" title="${bilingual("复制链接", "Copy link")}">
+            <span class="sg-action-icon-stack" aria-hidden="true">
+              <svg class="sg-copy-icon-link h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l2-2"/></svg>
+              ${actionCheckIcon}
+              <svg class="sg-copy-icon-fail h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+            </span>
+            <span class="sg-copy-label">${bilingual("复制链接", "Copy link")}</span>
+            <span class="sg-copy-feedback" aria-hidden="true">${bilingual("已复制", "Copied")}</span>
+          </button>
+          <span id="detail-copy-status" role="status" class="sr-only"></span>
+          <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" aria-label="${bilingual("关闭", "Close")}" autofocus class="sg-touch-close rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">
+            <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
       </div>
     </div>
 
+    <div class="sg-detail-sheet-body sg-scroll-thin">
     <div id="detail-kpis" class="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
       <div class="border rounded-md p-2.5">
         <div class="text-[11px]" style="color: var(--muted-foreground);">${isZh ? "在线时长" : "Uptime"}</div>
         <div class="mt-1 text-sm font-semibold mono-num" style="color: ${node.online ? "var(--foreground)" : "var(--muted-foreground)"};">${node.online === null ? "—" : node.online ? formatUptime(node.uptimeSec) : t("offline")}</div>
       </div>
       <div class="border rounded-md p-2.5">
-        <div class="flex items-center justify-between gap-1 text-[11px]" style="color: var(--muted-foreground);">
+        <div class="flex items-center gap-1.5 text-[11px]" style="color: var(--muted-foreground);">
           <span>${hasQuota ? (isZh ? "月流量配额" : "Monthly Quota") : (isZh ? "累计流量" : "Total Traffic")}</span>
-          ${hasQuota ? `<span class="mono-num text-[10px]" style="color: ${quotaPctColor};">${Math.round(quotaPct)}%</span>` : `<span class="text-[10px]" style="color: var(--sg-subtle-fg);">${isZh ? "不限" : "Unlimited"}</span>`}
+          ${hasQuota ? `<span class="mono-num text-[10px]" style="color: ${quotaPctColor};">${Math.round(quotaPct)}%</span>` : ""}
         </div>
         <div class="mt-1 text-sm font-semibold mono-num">${hasQuota ? `${node.trafficUsedTB.toFixed(2)} / ${node.trafficLimitTB} TB` : formatTrafficGB(node.totalUpGB + node.totalDownGB)}</div>
       </div>
@@ -5108,7 +6136,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
       <canvas id="detail-slats-canvas" class="absolute top-0 left-0 block cursor-crosshair" aria-hidden="true"></canvas>
       <div class="relative z-10 px-4 pt-3.5 pb-0.5">
         <div class="sg-detail-chart-toolbar mb-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div id="detail-chart-header-left">${buildChartHeaderLeft()}</div>
+          <div id="detail-chart-header-left" class="flex items-center">${buildChartHeaderLeft()}</div>
           ${renderDetailSegments("data-dhours", [[1, "1h"], [6, "6h"], [24, "24h"]], state.detailHours, isZh ? "时间范围" : "Time range")}
         </div>
         <div id="detail-legend-slot" class="sg-detail-legend-slot">${legendHtml}</div>
@@ -5146,7 +6174,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
 
         <div id="dnet-up-ymax-row" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);"><span id="dnet-up-ymax"></span></div>
         <div id="dnet-up-ymid-row" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);"><span id="dnet-up-ymid"></span></div>
-        <div id="dnet-up-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between px-3.5 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
+        <div id="dnet-up-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-3.5 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="dnet-up-xstart"></span>
           <span id="dnet-up-xend"></span>
         </div>
@@ -5158,7 +6186,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
 
         <div id="dnet-down-ymax-row" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);"><span id="dnet-down-ymax"></span></div>
         <div id="dnet-down-ymid-row" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);"><span id="dnet-down-ymid"></span></div>
-        <div id="dnet-down-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between px-3.5 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
+        <div id="dnet-down-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-3.5 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="dnet-down-xstart"></span>
           <span id="dnet-down-xend"></span>
         </div>
@@ -5186,6 +6214,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
     </div>
 
     ${billingCardHtml}
+    </div>
   `;
 
   if (readoutsOnly) {
@@ -5203,17 +6232,26 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
   dialog.innerHTML = markup;
 
   if (!modal.open) {
+    modal.removeAttribute("data-dragging");
+    modal.style.removeProperty("--sg-sheet-backdrop");
+    dialog.style.transition = "";
+    dialog.style.transform = "";
     modal.setAttribute("data-open", "false");
-    modal.showModal();
-    void dialog.offsetWidth;
+    openNativeSheetDialog(modal, invoker ?? document.getElementById("search-input"));
+    syncMobileOverlayState();
     requestAnimationFrame(() => {
-      if (state.selectedNodeId && modal.open) {
-        modal.setAttribute("data-open", "true");
-      }
+      requestAnimationFrame(() => {
+        if (state.selectedNodeId && modal.open) {
+          modal.setAttribute("data-open", "true");
+        }
+      });
     });
   } else {
     modal.setAttribute("data-open", "true");
-    if (prevScrollTop) dialog.scrollTop = prevScrollTop;
+    syncMobileOverlayState();
+    if (modal.hasAttribute("aria-modal")) syncStageBackgroundInert();
+    const nextScrollEl = getDetailScrollEl();
+    if (prevScrollTop && nextScrollEl) nextScrollEl.scrollTop = prevScrollTop;
   }
 
   const detailCanvas = document.getElementById("detail-slats-canvas");
@@ -5236,7 +6274,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
       let anchorX = mx;
 
       if (inY && mx >= 0 && mx <= meta.W) {
-        const c = Math.min(meta.plotColEnd, Math.floor(mx / meta.pitchX));
+        const c = Math.floor(mx / meta.pitchX);
         if (c >= meta.plotColStart && c <= meta.plotColEnd) {
           activeIdx = c - meta.plotColStart;
           anchorX = meta.originX + c * meta.pitchX + meta.slatW * 0.5;
@@ -5298,57 +6336,7 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
   }
 
   const dnetCanvas = document.getElementById("detail-net-canvas");
-  const dnetTip = document.getElementById("dnet-tip");
-  if (dnetCanvas && dnetTip) {
-    dnetCanvas.addEventListener("mousemove", (evt) => {
-      const meta = detailNetMeta;
-      if (!meta) {
-        dnetTip.classList.add("hidden");
-        return;
-      }
-      const r = dnetCanvas.getBoundingClientRect();
-      if (r.width < 1 || r.height < 1) return;
-      const mx = ((evt.clientX - r.left) * meta.rectW) / r.width;
-      const my = ((evt.clientY - r.top) * meta.rectH) / r.height;
-      const c = Math.min(meta.cols - 1, Math.floor(mx / meta.pitchX));
-      const rowIdx = Math.floor((my - meta.originY) / meta.pitchY);
-      const inUp = rowIdx >= 0 && rowIdx <= meta.upBaseRow;
-      const inDown = rowIdx > meta.splitRow && rowIdx <= meta.downBaseRow;
-      if (c >= 0 && c < meta.cols && (inUp || inDown)) {
-        const isUp = inUp;
-        const kind = isUp ? "up" : "down";
-        if (detailNetHover.kind !== kind || detailNetHover.col !== c) {
-          detailNetHover = { kind, col: c };
-          drawDetailNetSlatsCanvas();
-        }
-        const val = isUp ? meta.upSamples[c] : meta.downSamples[c];
-        const ts = meta.times[c];
-        const arrow = isUp ? "↑" : "↓";
-        dnetTip.textContent = `${ts || "—"} · ${arrow} ${val == null ? "—" : formatRate(val)}`;
-        dnetTip.style.transform = "none";
-        dnetTip.classList.remove("hidden");
-        const tipW = dnetTip.offsetWidth || 120;
-        const barCenterX = meta.originX + c * meta.pitchX + meta.slatW * 0.5;
-        const preferredLeft = barCenterX > meta.rectW * 0.58 ? barCenterX - tipW - 6 : barCenterX + 6;
-        const clampedLeft = Math.max(8, Math.min(meta.rectW - tipW - 8, preferredLeft));
-        dnetTip.style.left = `${Math.round(clampedLeft)}px`;
-        dnetTip.style.top = isUp
-          ? `${Math.max(46, Math.round(meta.upBarTopY - 4))}px`
-          : `${Math.max(meta.downHeaderY + 20, Math.round(meta.downBarTopY - 4))}px`;
-      } else if (detailNetHover.kind !== null) {
-        detailNetHover = { kind: null, col: -1 };
-        dnetTip.classList.add("hidden");
-        drawDetailNetSlatsCanvas();
-      }
-    });
-    dnetCanvas.addEventListener("mouseleave", () => {
-      if (detailNetHover.kind !== null) {
-        detailNetHover = { kind: null, col: -1 };
-        drawDetailNetSlatsCanvas();
-      }
-      dnetTip.classList.add("hidden");
-    });
-  }
+  if (dnetCanvas) bindLiveNetworkHover(dnetCanvas, detailNetHover, () => detailNetMeta, drawDetailNetSlatsCanvas);
 
   const legendSlotEl = document.getElementById("detail-legend-slot");
 
@@ -5512,7 +6500,8 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
     const maxCardH = Math.ceil(Math.max(fromCardH, toCardH));
     const maxDialogH = Math.floor(window.innerHeight * 0.88);
     const toDialogH = Math.min(maxDialogH, Math.max(0, fromDialogScrollH + deltaCardH));
-    const syncDialogHeight = Math.abs(toDialogH - fromDialogH) >= 0.75;
+    // Mobile App mode uses a fixed 94dvh Bottom Sheet; mutating inline height would shrink it to 88vh and snap back up.
+    const syncDialogHeight = !state.mobileAppMode && Math.abs(toDialogH - fromDialogH) >= 0.75;
     const syncLegendHeight = Math.abs(toLegendH - fromLegendH) >= 0.5;
     const expandSvg = animateChevron ? document.querySelector("#btn-detail-ping-expand svg") : null;
     const legendInner = fadeLegend ? legendSlotEl.firstElementChild : null;
@@ -5894,24 +6883,51 @@ function renderDetailModal({ readoutsOnly = false } = {}) {
 
   document.getElementById("btn-close-detail").addEventListener("click", dismissDetailModal);
   const copyButton = document.getElementById("btn-copy-detail");
-  const copyLabel = copyButton.querySelector("span");
+  const copyLabel = copyButton.querySelector(".sg-copy-label");
+  const copyFeedback = copyButton.querySelector(".sg-copy-feedback");
   const copyStatus = document.getElementById("detail-copy-status");
   const copyLabelDefault = copyLabel.textContent;
   let copyFeedbackTimer;
+  let copyAttempt = 0;
+  const resetCopyFeedback = () => {
+    copyButton.removeAttribute("data-copied");
+    copyButton.removeAttribute("data-failed");
+    copyLabel.textContent = copyLabelDefault;
+    copyStatus.textContent = "";
+  };
   copyButton.addEventListener("click", async () => {
-    let message;
-    try {
-      await copyDetailUrl(node.uuid, dialog);
-      message = bilingual("已复制", "Copied");
-    } catch {
-      message = bilingual("复制失败", "Copy failed");
-    }
+    const touch = tactileActivation(copyButton);
+    const attempt = ++copyAttempt;
+    const isCurrent = () => attempt === copyAttempt && copyButton.isConnected
+      && modal.open && state.selectedNodeId === node.uuid;
     clearTimeout(copyFeedbackTimer);
-    copyLabel.textContent = copyStatus.textContent = message;
+    resetCopyFeedback();
+    let ok;
+    try {
+      ok = await copyDetailUrl(node.uuid, dialog, isCurrent);
+    } catch {
+      ok = false;
+    }
+    if (!isCurrent()) return;
+    const message = ok ? bilingual("已复制", "Copied") : bilingual("复制失败", "Copy failed");
+    const compactMessage = ok ? bilingual("已复制", "Copied") : bilingual("失败", "Failed");
+    void copyButton.offsetWidth;
+    copyLabel.textContent = message;
+    if (copyFeedback) copyFeedback.textContent = compactMessage;
+    copyButton.setAttribute(ok ? "data-copied" : "data-failed", "");
+    if (touch && modal.dataset.open === "true") {
+      if (ok) vibrateTap(10);
+      else showTactileError(copyButton, touch);
+    }
+    requestAnimationFrame(() => {
+      if (!isCurrent()) return;
+      const announced = message === lastCopyAnnouncedMessage ? `${message}\u00A0` : message;
+      lastCopyAnnouncedMessage = announced;
+      copyStatus.textContent = announced;
+    });
     copyFeedbackTimer = setTimeout(() => {
-      copyLabel.textContent = copyLabelDefault;
-      copyStatus.textContent = "";
-    }, 2000);
+      if (isCurrent()) resetCopyFeedback();
+    }, ACTION_FEEDBACK_MS);
   });
   const detailPinBtn = document.getElementById("btn-detail-pin");
   if (detailPinBtn) {
@@ -5996,6 +7012,8 @@ function renderAll({ syncCharts = false } = {}) {
 }
 
 // ---- Event Listeners ----
+bindTactileControls();
+
 let themeTransitionSeq = 0;
 
 function applyAppearanceChange(nextAppearance, { persist = true } = {}) {
@@ -6035,6 +7053,10 @@ document.querySelectorAll("#theme-tabs [data-appearance]").forEach((tab) => {
   });
 });
 
+document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
+  applyAppearanceChange(state.theme === "dark" ? "light" : "dark");
+});
+
 if (mediaDark && mediaDark.addEventListener) {
   mediaDark.addEventListener("change", () => {
     if (state.appearance === "system") applyAppearanceChange("system", { persist: false });
@@ -6044,11 +7066,19 @@ if (mediaDark && mediaDark.addEventListener) {
 document.getElementById("btn-view-card").addEventListener("click", () => setDisplayPreferences({ view: "card" }));
 document.getElementById("btn-view-table").addEventListener("click", () => setDisplayPreferences({ view: "table" }));
 document.getElementById("btn-reset-display").addEventListener("click", () => {
+  const prevWordmark = Boolean(state.settings.show_hero_wordmark);
   displayOverrides = {};
   setMapOverlapMode("cluster");
+  overviewCarousel.userInteracted = false;
+  overviewCarousel.selectedSlideId = null;
+  overviewCarousel.settledIndex = -1;
+  overviewCarousel.lastLayoutSig = "";
   applyDisplayPreferences();
   storePreferences({ displayOverrides, mapOverlapMode: state.mapOverlapMode });
   renderAll();
+  if (!prevWordmark && state.settings.show_hero_wordmark) {
+    requestAnimationFrame(() => initHeroWordmarkShuffle());
+  }
 });
 document.getElementById("btn-lang").addEventListener("click", () => {
   state.lang = state.lang === "zh-CN" ? "en" : "zh-CN";
@@ -6071,6 +7101,7 @@ document.getElementById("probe-status-trigger").addEventListener("click", (e) =>
     if (state.viewOptionsOpen) { state.viewOptionsOpen = false; renderViewOptionsMenu(); }
   }
   renderProbeStatus({ syncCustomInput: state.probeMenuOpen });
+  focusInlinePopoverOnKeyboard(e, state.probeMenuOpen, document.getElementById("probe-refresh-now"));
 });
 document.getElementById("btn-view-options").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -6080,6 +7111,7 @@ document.getElementById("btn-view-options").addEventListener("click", (e) => {
     if (state.probeMenuOpen) { state.probeMenuOpen = false; renderProbeStatus(); }
   }
   renderViewOptionsMenu();
+  focusInlinePopoverOnKeyboard(e, state.viewOptionsOpen, document.querySelector("#view-options-menu [data-vo-sw]:enabled"));
 });
 document.getElementById("sort-select-trigger").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -6089,6 +7121,27 @@ document.getElementById("sort-select-trigger").addEventListener("click", (e) => 
     if (state.probeMenuOpen) { state.probeMenuOpen = false; renderProbeStatus(); }
   }
   renderSortSelect();
+  focusInlinePopoverOnKeyboard(e, state.sortMenuOpen, sortEntryOption(document.getElementById("sort-select-menu")));
+});
+
+function sortEntryOption(menu) {
+  return menu.querySelector('[aria-selected="true"]') ?? menu.querySelector("[data-sort-val]");
+}
+
+document.getElementById("sort-select-menu").addEventListener("keydown", (e) => {
+  const option = e.target.closest("[data-sort-val]");
+  if (!option) return;
+  const menu = e.currentTarget;
+  let next;
+  switch (e.key) {
+    case "ArrowDown": next = option.nextElementSibling; break;
+    case "ArrowUp": next = option.previousElementSibling; break;
+    case "Home": next = menu.firstElementChild; break;
+    case "End": next = menu.lastElementChild; break;
+    default: return;
+  }
+  e.preventDefault();
+  next?.focus();
 });
 
 // Native <dialog> Right Drawer handlers (Escape via cancel, light-dismiss outside sheet)
@@ -6096,7 +7149,7 @@ const managedDrawerEl = document.getElementById("managed-drawer");
 const managedDrawerPanelEl = document.getElementById("managed-drawer-panel");
 document.getElementById("btn-managed").addEventListener("click", (e) => {
   e.stopPropagation();
-  setDrawerOpen(!state.drawerOpen);
+  setDrawerOpen(!state.drawerOpen, e.currentTarget);
 });
 document.getElementById("btn-drawer-close").addEventListener("click", () => setDrawerOpen(false));
 managedDrawerEl.addEventListener("cancel", (e) => {
@@ -6109,6 +7162,8 @@ managedDrawerEl.addEventListener("close", () => {
   state.drawerOpen = false;
   managedDrawerEl.setAttribute("data-open", "false");
   document.getElementById("btn-managed").setAttribute("aria-expanded", "false");
+  document.getElementById("dock-btn-managed")?.setAttribute("data-active", "false");
+  syncMobileOverlayState();
 });
 let drawerPressedOutside = false;
 managedDrawerEl.addEventListener("pointerdown", (e) => {
@@ -6156,71 +7211,195 @@ const authModalEl = document.getElementById("auth-modal");
 const authDialogEl = document.getElementById("auth-dialog");
 const authSubmit = document.getElementById("btn-auth-submit");
 const authError = document.getElementById("auth-error");
+const authStatus = document.getElementById("auth-status");
+const authFields = document.getElementById("auth-fields");
+const authUser = document.getElementById("auth-user");
+const authPass = document.getElementById("auth-pass");
 const authOtp = document.getElementById("auth-otp");
 const authOtpField = document.getElementById("auth-otp-field");
+const authInputs = [authUser, authPass, authOtp];
 const secureLogin = window.isSecureContext;
 if (!secureLogin) {
   authSubmit.disabled = true;
   for (const input of authDialogEl.querySelectorAll("input")) input.disabled = true;
 }
 let authCloseTimer = 0;
+let authView = null;
 
-function openAuthModal() {
-  if (authSubmit.disabled && secureLogin) return;
+function describeAuthError(input, errorId) {
+  input.setAttribute("aria-invalid", String(Boolean(errorId)));
+  if (errorId) input.setAttribute("aria-describedby", errorId);
+  else input.removeAttribute("aria-describedby");
+}
+
+function setAuthFieldError(input, message = "") {
+  const error = document.getElementById(`${input.id}-error`);
+  error.textContent = message;
+  describeAuthError(input, message && error.id);
+}
+
+function clearAuthFormError(editedInput) {
+  if (!authError.textContent) return;
+  const sharesError = input => input.getAttribute("aria-describedby") === authError.id;
+  // Editing clears a field/group error only if that input helped cause it.
+  // Form-level errors have no field associations and still clear on any edit.
+  if (editedInput && !sharesError(editedInput) && authInputs.some(sharesError)) return;
+  authError.textContent = "";
+  for (const input of authInputs) {
+    if (sharesError(input)) describeAuthError(input);
+  }
+}
+
+function resetAuthForm() {
+  authDialogEl.reset();
+  authOtp.disabled = true;
+  authOtpField.hidden = true;
+  clearAuthFormError();
+  for (const input of authInputs) setAuthFieldError(input);
+}
+
+function missingAuthFieldMessage(input) {
+  if (input.disabled || !input.validity.valueMissing) return "";
+  if (input === authUser) return bilingual("请输入用户名。", "Enter your username.");
+  if (input === authPass) return bilingual("请输入密码。", "Enter your password.");
+  return bilingual("请输入两步验证码。", "Enter your two-factor code.");
+}
+
+function openAuthModal(invoker) {
+  if (!authView || authView.closing || !authModalEl.open) {
+    // A new presentation can start before the previous close event.
+    if (authView) resetAuthForm();
+    authView = { revision: 0, attempted: false, closing: false };
+  }
+  const view = authView;
   if (!secureLogin) {
     authError.textContent = bilingual("请使用 HTTPS 打开站点后再登录。", "Open this site over HTTPS to sign in.");
   }
   clearTimeout(authCloseTimer);
+  authCloseTimer = 0;
   if (!authModalEl.open) {
+    authUser.toggleAttribute("autofocus", !state.mobileAppMode);
+    document.getElementById("btn-auth-close").toggleAttribute("autofocus", state.mobileAppMode);
     authModalEl.setAttribute("data-open", "false");
-    authModalEl.showModal();
-    void authDialogEl.offsetWidth;
+    openNativeSheetDialog(authModalEl, invoker);
+    syncMobileOverlayState();
     requestAnimationFrame(() => {
-      if (authModalEl.open) authModalEl.setAttribute("data-open", "true");
+      requestAnimationFrame(() => {
+        if (authView === view && !view.closing && authModalEl.open) authModalEl.setAttribute("data-open", "true");
+      });
     });
   } else {
     authModalEl.setAttribute("data-open", "true");
+    syncMobileOverlayState();
   }
 }
 
 function closeAuthModal() {
-  if (!authModalEl.open) return;
+  const view = authView;
+  if (!view || view.closing || !authModalEl.open) {
+    syncMobileOverlayState();
+    return;
+  }
+  view.closing = true;
   authModalEl.setAttribute("data-open", "false");
+  syncMobileOverlayState();
   clearTimeout(authCloseTimer);
-  authCloseTimer = setTimeout(() => {
-    if (authModalEl.getAttribute("data-open") === "false" && authModalEl.open) {
-      authModalEl.close();
-    }
-  }, 170);
+  const finishClose = () => {
+    if (authView !== view || !authModalEl.open) return;
+    clearTimeout(authCloseTimer);
+    authModalEl.close();
+    syncMobileOverlayState();
+  };
+  const transitions = state.mobileAppMode ? authModalEl.getAnimations({ subtree: true }).filter(({ effect }) =>
+    effect?.target === authDialogEl || effect?.target === authModalEl
+  ) : [];
+  authCloseTimer = setTimeout(finishClose, transitions.length ? 480 : state.mobileAppMode ? 420 : 170);
+  if (transitions.length) Promise.allSettled(transitions.map((tr) => tr.finished)).then(finishClose);
 }
 
-document.getElementById("btn-auth").addEventListener("click", openAuthModal);
+document.getElementById("btn-auth").addEventListener("click", (e) => openAuthModal(e.currentTarget));
 document.getElementById("btn-auth-close").addEventListener("click", () => closeAuthModal());
 document.getElementById("btn-auth-cancel").addEventListener("click", () => closeAuthModal());
+authFields.addEventListener("input", (event) => {
+  if (!authView || authView.closing) return;
+  authView.revision++;
+  clearAuthFormError(event.target);
+  if (authView.attempted) setAuthFieldError(event.target, missingAuthFieldMessage(event.target));
+});
+authDialogEl.addEventListener("invalid", (event) => {
+  if (!authView || authView.closing || authSubmit.disabled || !event.target.validity.valueMissing) return;
+  authView.attempted = true;
+  // Let native validation focus the first missing field; present every field's
+  // own error, but clear the old server result and give tactile feedback once.
+  if (event.target === authDialogEl.querySelector("input:invalid")) {
+    clearAuthFormError();
+    showTactileError(authFields, tactileActivation(authSubmit));
+  }
+  setAuthFieldError(event.target, missingAuthFieldMessage(event.target));
+}, true);
 authDialogEl.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!secureLogin || authSubmit.disabled) return;
+  if (!secureLogin || authSubmit.disabled || !authView || authView.closing) return;
+  const view = authView;
+  const revision = view.revision;
+  view.attempted = true;
+  const touch = tactileActivation(event.submitter);
   const credentials = Object.fromEntries(new FormData(authDialogEl));
-  authError.textContent = "";
+  clearAuthFormError();
+  for (const input of authInputs) setAuthFieldError(input);
   authSubmit.disabled = true;
+  authStatus.textContent = bilingual("正在登录…", "Signing in…");
   try {
     const { status } = await login(credentials);
     if (status === 'success') {
-      authDialogEl.reset();
-      await refreshDashboard().catch(() => {});
-      closeAuthModal();
-    } else {
-      if (!authModalEl.open || authModalEl.getAttribute("data-open") !== "true") return;
-      authOtpField.hidden = false;
-      authOtp.disabled = false;
-      if (status === '2fa_invalid') authError.textContent = bilingual("验证码无效", "Invalid two-factor code");
-      authOtp.focus();
+      if (authView === view && !view.closing && authModalEl.open) {
+        if (touch && authModalEl.dataset.open === "true") vibrateTap();
+        authDialogEl.reset();
+      }
+      const loggedIn = await refreshDashboard().catch(() => false);
+      if (authView === view || loggedIn) closeAuthModal();
+      return;
     }
-  } catch {
-    if (authModalEl.open && authModalEl.getAttribute("data-open") === "true") {
-      authError.textContent = bilingual("登录失败，请确认账号和密码后重试。", "Sign-in failed. Check your credentials and try again.");
+    // Input events also invalidate edit-and-revert; comparing values covers
+    // autofill changes that did not emit input. Neither check gates the session cookie.
+    if (authView !== view || view.closing || !authModalEl.open || view.revision !== revision
+      || authInputs.some(input => !input.disabled && input.value !== credentials[input.name])) return;
+
+    switch (status) {
+      case "2fa_required":
+      case "2fa_invalid":
+        authOtpField.hidden = false;
+        authOtp.disabled = false;
+        if (status === "2fa_invalid") {
+          authError.textContent = bilingual("验证码无效。", "Invalid two-factor code.");
+          describeAuthError(authOtp, authError.id);
+          showTactileError(authFields, touch);
+        }
+        authOtp.focus();
+        break;
+      case "invalid_credentials":
+        authError.textContent = bilingual("用户名或密码不正确。", "The username or password is incorrect.");
+        describeAuthError(authUser, authError.id);
+        describeAuthError(authPass, authError.id);
+        showTactileError(authFields, touch);
+        break;
+      case "network_error":
+        authError.textContent = bilingual("无法连接服务器，请检查网络后重试。", "Could not reach the server. Check your connection and try again.");
+        break;
+      case "timeout":
+        authError.textContent = bilingual("登录请求超时，请重试。", "The sign-in request timed out. Try again.");
+        break;
+      case "rate_limited":
+        authError.textContent = bilingual("登录请求过多，请稍后重试。", "Too many sign-in requests. Try again later.");
+        break;
+      case "password_disabled":
+        authError.textContent = bilingual("此站点已禁用密码登录。", "This site has disabled password sign-in.");
+        break;
+      default:
+        authError.textContent = bilingual("服务器暂时无法处理登录，请稍后重试。", "The server could not complete sign-in. Try again later.");
     }
   } finally {
+    authStatus.textContent = "";
     authSubmit.disabled = false;
   }
 });
@@ -6231,13 +7410,14 @@ authModalEl.addEventListener("cancel", (e) => {
   }
 });
 authModalEl.addEventListener("close", () => {
+  if (authModalEl.open) return;
+  authView = null;
   authModalEl.setAttribute("data-open", "false");
   authModalEl.returnValue = "";
-  authDialogEl.reset();
-  authOtp.disabled = true;
-  authOtpField.hidden = true;
-  authError.textContent = "";
-  if (state.loggedIn) document.getElementById("btn-admin").focus();
+  resetAuthForm();
+  syncMobileOverlayState();
+  if (state.loggedIn && !state.mobileAppMode && !authModalEl.hasAttribute("aria-modal")
+    && !hasNativeSheet() && !openIOSSheet()) document.getElementById("btn-admin").focus();
 });
 let authPressedOutside = false;
 authModalEl.addEventListener("pointerdown", (e) => {
@@ -6251,48 +7431,1201 @@ authModalEl.addEventListener("pointerup", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
+  if (e.key === "Tab" && !e.defaultPrevented && state.mobileAppMode) handleMobilePopoverTab(e);
+  // Native dialogs own the top layer and handle Escape through their cancel event.
+  if (e.key === "Escape" && !e.defaultPrevented && !hasNativeSheet()) {
+    const sheet = openIOSSheet();
+    if (sheet) {
+      e.preventDefault();
+      if (sheet === authModalEl) closeAuthModal();
+      else if (sheet === detailModalEl) dismissDetailModal();
+      else setDrawerOpen(false);
+      return;
+    }
+    if (!hasOpenInlinePopover() && closeMapTooltip()) {
+      e.preventDefault();
+      renderMapMarkers();
+      return;
+    }
     if (state.probeMenuOpen) {
-      const menu = document.getElementById("probe-status-menu");
-      const restoreFocus = menu && menu.contains(document.activeElement);
       state.probeMenuOpen = false;
       renderProbeStatus();
-      if (restoreFocus) document.getElementById("probe-status-trigger")?.focus();
     }
     if (state.sortMenuOpen) {
       state.sortMenuOpen = false;
-      renderSortSelect();
+      const menu = document.getElementById("sort-select-menu");
+      renderSortSelect({ restoreFocus: menu.contains(document.activeElement) });
     }
     if (state.viewOptionsOpen) {
       state.viewOptionsOpen = false;
-      renderViewOptionsMenu();
+      const menu = document.getElementById("view-options-menu");
+      renderViewOptionsMenu({ restoreFocus: menu.contains(document.activeElement) });
     }
   }
 });
 
 document.addEventListener("click", (e) => {
   const probeRoot = document.getElementById("probe-status-root");
-  if (state.probeMenuOpen && probeRoot && !probeRoot.contains(e.target)) {
+  const probeMenu = document.getElementById("probe-status-menu");
+  if (state.probeMenuOpen && probeRoot && !probeRoot.contains(e.target) && (!probeMenu || !probeMenu.contains(e.target))) {
     state.probeMenuOpen = false;
     renderProbeStatus();
   }
   const sortRoot = document.getElementById("sort-select-root");
-  if (state.sortMenuOpen && sortRoot && !sortRoot.contains(e.target)) {
+  const sortMenu = document.getElementById("sort-select-menu");
+  if (state.sortMenuOpen && sortRoot && !sortRoot.contains(e.target) && (!sortMenu || !sortMenu.contains(e.target))) {
     state.sortMenuOpen = false;
     renderSortSelect();
   }
   const viewRoot = document.getElementById("view-tabs-root");
-  if (state.viewOptionsOpen && viewRoot && !viewRoot.contains(e.target)) {
+  const viewMenu = document.getElementById("view-options-menu");
+  if (state.viewOptionsOpen && viewRoot && !viewRoot.contains(e.target) && (!viewMenu || !viewMenu.contains(e.target))) {
     state.viewOptionsOpen = false;
     renderViewOptionsMenu();
   }
-  const mapTooltip = document.getElementById("map-tooltip");
-  if (state.pinnedClusterKey && !mapTooltip.contains(e.target)) {
-    state.pinnedClusterKey = null;
-    mapTooltip.classList.add("hidden");
-    drawWorldMapCanvas();
-  }
 });
+
+// ---- Progressive Single-Row Navbar Fitter (ResizeObserver, zero wrapping on desktop & mobile) ----
+let navbarFitRaf = 0;
+
+function measureAndFitNavbar() {
+  const header = document.querySelector(".km-navbar");
+  const controls = header?.querySelector(".km-navbar-controls");
+  if (!header || !controls || header.clientWidth <= 0) return;
+
+  const probeRoot = document.getElementById("probe-status-root");
+  const levels = state.mobileAppMode ? [2, 3] : [0, 1, 2, 3];
+  const prevLevel = header.getAttribute("data-nav-compact") || "0";
+  const headerRect = header.getBoundingClientRect();
+  const headerStyle = getComputedStyle(header);
+  const padRight = parseFloat(headerStyle.paddingRight) || 0;
+  const innerRight = headerRect.right - padRight;
+
+  let chosen = levels[levels.length - 1];
+  for (const level of levels) {
+    header.setAttribute("data-nav-compact", String(level));
+    const cr = controls.getBoundingClientRect();
+    const headerFits =
+      header.scrollWidth <= header.clientWidth + 1 &&
+      controls.scrollWidth <= controls.clientWidth + 1 &&
+      cr.right <= innerRight + 0.5;
+    let probeClear = true;
+    if (probeRoot && !probeRoot.classList.contains("hidden") && probeRoot.offsetWidth > 0) {
+      const pr = probeRoot.getBoundingClientRect();
+      probeClear = pr.right + 6 <= cr.left;
+    }
+    if (headerFits && probeClear) {
+      chosen = level;
+      break;
+    }
+  }
+  header.setAttribute("data-nav-compact", String(chosen));
+  if (String(chosen) !== prevLevel && state.probeMenuOpen && !state.mobileAppMode) {
+    clampMenuInViewport(probeRoot, document.getElementById("probe-status-menu"), "bottom-start");
+  }
+}
+
+function scheduleNavbarFit() {
+  if (navbarFitRaf) return;
+  navbarFitRaf = requestAnimationFrame(() => {
+    navbarFitRaf = 0;
+    measureAndFitNavbar();
+  });
+}
+
+function initNavbarAdaptiveFit() {
+  const header = document.querySelector(".km-navbar");
+  if (!header || typeof ResizeObserver !== "function") {
+    scheduleNavbarFit();
+    return;
+  }
+  const ro = new ResizeObserver(() => scheduleNavbarFit());
+  ro.observe(header);
+  const controls = header.querySelector(".km-navbar-controls");
+  if (controls) ro.observe(controls);
+  const probeRoot = document.getElementById("probe-status-root");
+  if (probeRoot) ro.observe(probeRoot);
+  scheduleNavbarFit();
+}
+
+// ---- Strict Mobile Touch App Shell (Bottom Dock, View Tabs, Portaled Bottom Sheets & Swipe Dismiss) ----
+const MOBILE_APP_MQ = "(pointer: coarse) and (max-width: 767px)";
+const mobileAppMedia = window.matchMedia ? window.matchMedia(MOBILE_APP_MQ) : null;
+const MOBILE_PORTAL_MENUS = [
+  { menuId: "probe-status-menu", homeId: "probe-status-root", triggerId: "probe-status-trigger" },
+  { menuId: "view-options-menu", homeId: "view-tabs-root", triggerId: "btn-view-options" },
+  { menuId: "sort-select-menu", homeId: "sort-select-root", triggerId: "sort-select-trigger" },
+];
+let dockHiddenByScroll = false;
+let dockHideSettleTimer = 0;
+let bottomPullRevealed = false;
+let inlinePopoverWasOpen = false;
+let inlinePopoverOpenScrollY = 0;
+
+const isIOSSafariBrowser = (() => {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const isIOS = /iP(hone|od|ad)/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/.test(ua);
+  return isIOS && isSafari;
+})();
+
+let iosViewportProbes = null;
+function ensureIOSViewportProbes() {
+  if (!isIOSSafariBrowser) return null;
+  if (iosViewportProbes) return iosViewportProbes;
+  const makeProbe = (unit) => {
+    const el = document.createElement("div");
+    el.setAttribute("aria-hidden", "true");
+    el.style.cssText = `position:fixed;top:0;left:0;width:0;height:100${unit};pointer-events:none;visibility:hidden;contain:strict;`;
+    document.body.appendChild(el);
+    return el;
+  };
+  iosViewportProbes = {
+    svh: makeProbe("svh"),
+    lvh: makeProbe("lvh"),
+    dvh: makeProbe("dvh"),
+  };
+  return iosViewportProbes;
+}
+
+function readIOSSafariBarState() {
+  const probes = ensureIOSViewportProbes();
+  if (!probes) return { collapsible: false, collapsed: false };
+  const svh = probes.svh.getBoundingClientRect().height;
+  const lvh = probes.lvh.getBoundingClientRect().height;
+  const dvh = probes.dvh.getBoundingClientRect().height;
+  const span = lvh - svh;
+  if (span < 12) return { collapsible: false, collapsed: false };
+  const currentH = Math.max(window.innerHeight || 0, dvh);
+  const threshold = Math.min(8, span * 0.2);
+  return { collapsible: true, collapsed: currentH > svh + threshold };
+}
+
+function computeIOSSheetBleed() {
+  const probes = ensureIOSViewportProbes();
+  const svh = probes ? probes.svh.getBoundingClientRect().height : (window.innerHeight || 0);
+  const lvh = probes ? probes.lvh.getBoundingClientRect().height : (window.innerHeight || 0);
+  const ih = window.innerHeight || svh;
+  const barDelta = Math.max(0, lvh - ih);
+  const extra = Math.max(0, (window.screen?.height || 0) - ih - 44);
+  return Math.round(Math.min(130, Math.max(barDelta + 44, Math.min(extra, 112))));
+}
+
+function syncIOSSheetGeometry(dialogEl) {
+  if (!dialogEl || !state.mobileAppMode || !isIOSSafariBrowser) return;
+  const ih = Math.round(window.innerHeight || 0);
+  const vv = window.visualViewport;
+  const vvH = vv ? Math.round(vv.height) : ih;
+  const keyboardOpen = Boolean(vv && ih - vvH > 100);
+  const top = keyboardOpen
+    ? Math.max(0, Math.round(vv.pageTop || 0))
+    : Math.max(0, Math.round(window.scrollY || 0));
+  const vh = keyboardOpen ? vvH : ih;
+  const bleed = keyboardOpen ? 0 : computeIOSSheetBleed();
+  dialogEl.style.setProperty("--sg-ios-sheet-top", `${top}px`);
+  dialogEl.style.setProperty("--sg-ios-sheet-vh", `${vh}px`);
+  dialogEl.style.setProperty("--sg-ios-sheet-bleed", `${bleed}px`);
+}
+
+const sheetDialogs = [managedDrawerEl, detailModalEl, authModalEl];
+const iosSheetInvokers = new WeakMap();
+const iosSheetFocus = new WeakMap();
+let pendingSheetFocus = null;
+
+function openIOSSheet() {
+  // These absolute-positioned siblings stack in DOM order, with login above detail.
+  return sheetDialogs.findLast(dialog => dialog.open && dialog.hasAttribute("aria-modal"));
+}
+
+function hasNativeSheet() {
+  return sheetDialogs.some(dialog => dialog.matches(":modal"));
+}
+
+function syncStageBackgroundInert() {
+  const stage = document.getElementById("sg-stage");
+  const sheet = openIOSSheet();
+  const native = hasNativeSheet();
+  const loading = stage.dataset.loaderActive === "true";
+  for (const region of stage.querySelectorAll(":scope > :is(header, main, footer, nav, #mobile-sheet-host)")) {
+    region.inert = loading || Boolean(sheet);
+  }
+  for (const dialog of sheetDialogs) {
+    dialog.inert = dialog.open && dialog.hasAttribute("aria-modal") && (native || dialog !== sheet);
+  }
+  if (native) return;
+  if (sheet) {
+    if (!sheet.contains(document.activeElement)) {
+      iosSheetFocus.get(sheet)?.focus({ preventScroll: true });
+      if (!sheet.contains(document.activeElement)) {
+        sheet.querySelector("[autofocus]").focus({ preventScroll: true });
+      }
+    }
+  } else if (!loading && pendingSheetFocus) {
+    const target = pendingSheetFocus;
+    pendingSheetFocus = null;
+    target.focus({ preventScroll: true });
+  }
+}
+
+function openNativeSheetDialog(dialogEl, invoker = document.activeElement) {
+  closeAllInlineSheets();
+  const currentSheet = openIOSSheet();
+  if (currentSheet?.contains(document.activeElement)) {
+    iosSheetFocus.set(currentSheet, document.activeElement);
+  }
+  if (state.mobileAppMode && isIOSSafariBrowser) {
+    syncIOSSheetGeometry(dialogEl);
+    iosSheetInvokers.set(dialogEl, invoker);
+    dialogEl.setAttribute("aria-modal", "true");
+    dialogEl.show();
+    syncStageBackgroundInert();
+    return;
+  }
+  dialogEl.showModal();
+  syncStageBackgroundInert();
+}
+
+function hasOpenInlinePopover() {
+  return Boolean(state.probeMenuOpen || state.viewOptionsOpen || state.sortMenuOpen);
+}
+
+function closeAllInlineSheets() {
+  let changed = false;
+  if (state.probeMenuOpen) { state.probeMenuOpen = false; renderProbeStatus(); changed = true; }
+  if (state.viewOptionsOpen) { state.viewOptionsOpen = false; renderViewOptionsMenu(); changed = true; }
+  if (state.sortMenuOpen) { state.sortMenuOpen = false; renderSortSelect(); changed = true; }
+  return changed;
+}
+
+function handleMobilePopoverTab(e) {
+  if (!hasOpenInlinePopover()) return;
+  const active = document.activeElement;
+  for (const { menuId, triggerId } of MOBILE_PORTAL_MENUS) {
+    const menu = document.getElementById(menuId);
+    if (menu.dataset.open !== "true") continue;
+    const trigger = document.getElementById(triggerId);
+    if (active !== trigger && !menu.contains(active)) return;
+    const entry = menuId === "sort-select-menu" ? sortEntryOption(menu) : menu.querySelector("button:enabled");
+    if (active === trigger && !e.shiftKey && entry) {
+      e.preventDefault();
+      entry.focus({ preventScroll: true });
+      return;
+    }
+    if (active !== trigger && menuId !== "sort-select-menu") {
+      const items = [...menu.querySelectorAll("button:enabled, input:enabled:not([tabindex='-1'])")];
+      if (active !== (e.shiftKey ? items[0] : items.at(-1))) return;
+    }
+    // Resume sequential focus from the trigger's DOM location, not the portal.
+    closeAllInlineSheets();
+    trigger.focus({ preventScroll: true });
+    return;
+  }
+}
+
+function syncMobileDockVisibility({ fast = false, instant = false } = {}) {
+  const dock = document.getElementById("mobile-dock");
+  if (!dock) return;
+  const nextHidden = String(dockHiddenByScroll);
+  const nextEdge = String(Boolean(fast && !dockHiddenByScroll));
+  const hiddenChanged = dock.getAttribute("data-dock-hidden") !== nextHidden;
+  clearTimeout(dockHideSettleTimer);
+
+  if (instant && dockHiddenByScroll) {
+    dock.setAttribute("data-dock-revealed", "true");
+    dock.setAttribute("data-dock-edge", "false");
+    dock.setAttribute("data-dock-hidden", "true");
+    dock.setAttribute("data-dock-settled-hidden", "true");
+    return;
+  }
+
+  const surface = dock.querySelector(".sg-mobile-dock-surface") || dock;
+  if (!dockHiddenByScroll && dock.hasAttribute("data-dock-settled-hidden")) {
+    // Restore visibility & backdrop-filter and commit the hidden start frame before fading in.
+    dock.removeAttribute("data-dock-settled-hidden");
+    void surface.offsetWidth;
+  }
+  if (hiddenChanged && dock.getAttribute("data-dock-revealed") !== "true") {
+    // Detach any still-running initial reveal animation and commit base styles before toggling
+    // data-dock-hidden, otherwise WebKit skips the CSS transition and snaps directly to the end state.
+    dock.setAttribute("data-dock-revealed", "true");
+    void surface.offsetWidth;
+  }
+  if (dock.getAttribute("data-dock-edge") !== nextEdge) {
+    dock.setAttribute("data-dock-edge", nextEdge);
+  }
+  if (hiddenChanged) {
+    dock.setAttribute("data-dock-hidden", nextHidden);
+    if (dockHiddenByScroll) {
+      // Generous fallback after full exit fade so Android Chrome never chops a delayed transition mid-flight.
+      dockHideSettleTimer = setTimeout(() => {
+        if (dockHiddenByScroll && dock.getAttribute("data-dock-hidden") === "true") {
+          dock.setAttribute("data-dock-settled-hidden", "true");
+        }
+      }, 650);
+    }
+  }
+}
+
+function syncMobileOverlayState() {
+  const backdrop = document.getElementById("mobile-sheet-backdrop");
+  const inlinePopoverOpen = Boolean(state.mobileAppMode && hasOpenInlinePopover());
+  if (inlinePopoverOpen && !inlinePopoverWasOpen) {
+    inlinePopoverOpenScrollY = window.scrollY || 0;
+  }
+  inlinePopoverWasOpen = inlinePopoverOpen;
+  if (backdrop) {
+    backdrop.setAttribute("data-open", String(inlinePopoverOpen));
+  }
+  syncMobileDockVisibility();
+}
+
+function portalMobileMenus(toMobileHost) {
+  const host = document.getElementById("mobile-sheet-host");
+  if (!host) return;
+  for (const { menuId, homeId } of MOBILE_PORTAL_MENUS) {
+    const menu = document.getElementById(menuId);
+    const home = document.getElementById(homeId);
+    if (!menu || !home) continue;
+    menu.style.left = "";
+    menu.style.top = "";
+    menu.style.right = "";
+    menu.style.bottom = "";
+    menu.style.transform = "";
+    menu.style.transition = "";
+    delete menu.dataset.side;
+    delete menu.dataset.align;
+    const parent = toMobileHost ? host : home;
+    if (menu.parentElement !== parent) {
+      const focused = menu.contains(document.activeElement) ? document.activeElement : null;
+      parent.appendChild(menu);
+      focused?.focus({ preventScroll: true });
+    }
+  }
+}
+
+function setMobileTab(nextTab) {
+  const resolved = nextTab === "overview" && state.hasHero ? "overview" : "nodes";
+  const changed = state.mobileTab !== resolved;
+  state.mobileTab = resolved;
+  const stage = document.getElementById("sg-stage");
+  stage?.setAttribute("data-mobile-tab", resolved);
+
+  const dockNodes = document.getElementById("dock-tab-nodes");
+  const dockOverview = document.getElementById("dock-tab-overview");
+  if (dockNodes) {
+    if (resolved === "nodes") dockNodes.setAttribute("aria-current", "page");
+    else dockNodes.removeAttribute("aria-current");
+  }
+  if (dockOverview) {
+    if (resolved === "overview") dockOverview.setAttribute("aria-current", "page");
+    else dockOverview.removeAttribute("aria-current");
+  }
+  dockHiddenByScroll = false;
+  syncMobileDockVisibility();
+
+  if (changed) {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  if (resolved === "overview") {
+    requestAnimationFrame(() => {
+      renderMapMarkers();
+      drawNetSlatsChartCanvas();
+    });
+  }
+}
+
+function syncMobileAppMode() {
+  const isMobile = Boolean(mobileAppMedia && mobileAppMedia.matches);
+  const changed = state.mobileAppMode !== isMobile;
+  const prevWordmark = Boolean(state.settings.show_hero_wordmark);
+  state.mobileAppMode = isMobile;
+  applyDisplayPreferences();
+  const stage = document.getElementById("sg-stage");
+  stage?.setAttribute("data-mobile-app", String(isMobile));
+  if (isIOSSafariBrowser) stage?.setAttribute("data-ios-safari", "true");
+  else stage?.removeAttribute("data-ios-safari");
+  stage?.setAttribute("data-mobile-tab", state.mobileTab);
+  stage?.setAttribute("data-mobile-overview", state.settings.mobile_overview_inline ? "inline" : "tab");
+  syncHeroWordmarkControl();
+
+  portalMobileMenus(isMobile);
+  const wordmarkWrap = document.getElementById("hero-wordmark-wrap");
+  if (wordmarkWrap) {
+    wordmarkWrap.dataset.overlap = String(isMobile ? true : state.hasHero);
+  }
+  if (!prevWordmark && state.settings.show_hero_wordmark) {
+    renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
+  }
+  if (changed) {
+    overviewCarousel.lastLayoutSig = "";
+    renderOverviewLayout();
+    syncOverviewMergeLabel();
+  }
+  if (changed && !isMobile) {
+    dockHiddenByScroll = false;
+    requestAnimationFrame(() => {
+      renderMapMarkers();
+      drawNetSlatsChartCanvas();
+    });
+  }
+  if (state.probeMenuOpen) clampMenuInViewport(document.getElementById("probe-status-root"), document.getElementById("probe-status-menu"), "bottom-start");
+  if (state.viewOptionsOpen) clampMenuInViewport(document.getElementById("view-tabs-root"), document.getElementById("view-options-menu"));
+  if (changed) renderSortSelect();
+  else if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
+  syncMobileOverlayState();
+  scheduleNavbarFit();
+}
+
+function attachSheetSwipeDismiss(panelEl, { getScrollEl, modalEl, onClose }) {
+  if (!panelEl) return;
+
+  // iOS UISheetPresentationController-inspired state machine:
+  // - Touch events with passive: false on touchmove intercept downward pull at scrollTop <= 0
+  //   on the very first frame (preventing Safari/Chrome inner rubber-banding & pull-to-refresh).
+  // - Supports continuous scroll-to-top -> pull-to-dismiss handoff within one unbroken gesture.
+  // - Computes release velocity over a rolling 100ms window and evaluates projected landing
+  //   position (WWDC Fluid Interfaces), cancelling dismiss if the user flicks back upward.
+  const reducedMotionMedia = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  let mode = "idle"; // "idle" | "pending" | "scroll" | "drag" | "ignore"
+  let activeTouchId = null;
+  let activePointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastY = 0;
+  let dragOriginY = 0;
+  let currentDy = 0;
+  let startedOnHandleOrHead = false;
+  let startedAtTop = false;
+  let lockedScrollEl = null;
+  let scrollAncestors = [];
+  let samples = [];
+  let settleTimer = 0;
+
+  const isHeadInteractive = (target) =>
+    Boolean(target?.closest?.("button, a, input, select, textarea, [role='switch'], [role='slider'], .sg-tactile-label"));
+  const isNativeRangeOrInput = (target) =>
+    Boolean(target?.closest?.("input[type='range'], select, textarea, [role='slider']"));
+
+  const collectScrollAncestors = (target, rootScrollEl) => {
+    const list = [];
+    let el = target instanceof Element ? target : null;
+    while (el && el !== panelEl) {
+      const style = getComputedStyle(el);
+      const oy = style.overflowY;
+      if ((oy === "auto" || oy === "scroll" || oy === "overlay") && el.scrollHeight > el.clientHeight + 1) {
+        list.push(el);
+      }
+      if (el === rootScrollEl) break;
+      el = el.parentElement;
+    }
+    if (rootScrollEl && !list.includes(rootScrollEl)) {
+      list.push(rootScrollEl);
+    }
+    return list;
+  };
+
+  const allScrollAncestorsAtTop = () =>
+    scrollAncestors.every((el) => el.scrollTop <= 1);
+
+  const unlockScrollEl = () => {
+    if (lockedScrollEl) {
+      lockedScrollEl.style.overflowY = "";
+      lockedScrollEl = null;
+    }
+  };
+
+  const setBackdropProgress = (dy) => {
+    const sheetH = Math.max(200, panelEl.offsetHeight || 500);
+    const progress = Math.max(0, Math.min(1, dy / (sheetH * 0.9)));
+    const opacity = (1 - progress).toFixed(3);
+    modalEl.setAttribute("data-dragging", "true");
+    modalEl.style.setProperty("--sg-sheet-backdrop", opacity);
+  };
+
+  const clearBackdropDrag = () => {
+    modalEl.removeAttribute("data-dragging");
+    modalEl.style.removeProperty("--sg-sheet-backdrop");
+  };
+
+  const clearSettleTimer = () => {
+    if (settleTimer) {
+      clearTimeout(settleTimer);
+      settleTimer = 0;
+    }
+  };
+
+  const scheduleTransitionCleanup = (durationMs) => {
+    clearSettleTimer();
+    const cleanup = () => {
+      clearSettleTimer();
+      panelEl.removeEventListener("transitionend", onEnd);
+      if (mode !== "drag") {
+        panelEl.style.transition = "";
+      }
+    };
+    const onEnd = (ev) => {
+      if (ev.target === panelEl && ev.propertyName === "transform") cleanup();
+    };
+    panelEl.addEventListener("transitionend", onEnd);
+    settleTimer = setTimeout(cleanup, durationMs + 90);
+  };
+
+  const pushSample = (y, now) => {
+    samples.push({ y, t: now });
+    while (samples.length > 2 && now - samples[0].t > 100) {
+      samples.shift();
+    }
+  };
+
+  const computeReleaseVelocity = (endTime) => {
+    const recent = samples.filter((s) => endTime - s.t <= 100);
+    if (recent.length < 2) return 0;
+    const last = recent[recent.length - 1];
+    if (endTime - last.t > 80) return 0;
+    // Walk backwards across the final consistent movement direction so a quick
+    // direction reversal (e.g. pulling down then flicking back up to cancel)
+    // is never masked by earlier samples in the opposite direction.
+    let anchor = recent[recent.length - 2];
+    const finalSign = Math.sign(last.y - anchor.y);
+    for (let i = recent.length - 2; i >= 0; i--) {
+      const prev = recent[i];
+      if (last.t - prev.t > 80) break;
+      const stepSign = Math.sign(recent[i + 1].y - prev.y);
+      if (finalSign !== 0 && stepSign !== 0 && stepSign !== finalSign) break;
+      anchor = prev;
+    }
+    const dt = last.t - anchor.t;
+    return dt > 0 ? (last.y - anchor.y) / dt : 0;
+  };
+
+  const enterDragMode = (originY, now, scrollEl, lockInnerScroll) => {
+    clearSettleTimer();
+    mode = "drag";
+    dragOriginY = originY;
+    currentDy = 0;
+    samples = [{ y: originY, t: now }];
+    panelEl.style.transition = "none";
+    if (lockInnerScroll && scrollEl && lockedScrollEl !== scrollEl) {
+      scrollEl.scrollTop = 0;
+      scrollEl.style.overflowY = "hidden";
+      lockedScrollEl = scrollEl;
+    }
+    setBackdropProgress(0);
+  };
+
+  const applyDragPosition = (clientY, now) => {
+    pushSample(clientY, now);
+    const rawDy = clientY - dragOriginY;
+    currentDy = Math.max(0, rawDy);
+    panelEl.style.transform = `translate3d(0, ${currentDy}px, 0)`;
+    setBackdropProgress(currentDy);
+  };
+
+  const finalizeGesture = (cancelled = false) => {
+    const wasDragging = mode === "drag";
+    mode = "idle";
+    activeTouchId = null;
+    activePointerId = null;
+    unlockScrollEl();
+    if (!wasDragging) {
+      samples = [];
+      return;
+    }
+
+    const endTime = performance.now();
+    const velocityY = cancelled ? 0 : computeReleaseVelocity(endTime);
+    const sheetH = Math.max(200, panelEl.offsetHeight || 500);
+    const projectedY = currentDy + velocityY * 220;
+    const distanceThreshold = Math.min(180, sheetH * 0.34);
+    const projectedThreshold = Math.min(260, sheetH * 0.42);
+    const flickingUp = velocityY < -0.25;
+    const shouldDismiss = !cancelled && !flickingUp && (
+      (velocityY >= 0.55 && currentDy >= 24) ||
+      currentDy >= distanceThreshold ||
+      (velocityY > 0.15 && currentDy >= 36 && projectedY >= projectedThreshold)
+    );
+
+    const isReduced = Boolean(reducedMotionMedia?.matches);
+    clearBackdropDrag();
+
+    if (shouldDismiss) {
+      const remaining = Math.max(0, sheetH - currentDy);
+      const speed = Math.max(0.65, velocityY);
+      const exitMs = isReduced ? 1 : Math.round(Math.max(180, Math.min(340, (remaining / speed) * 0.75)));
+      panelEl.style.transition = `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1)`;
+      panelEl.style.transform = "";
+      scheduleTransitionCleanup(exitMs);
+      onClose();
+    } else {
+      const snapMs = isReduced ? 1 : 360;
+      if (currentDy > 0) {
+        panelEl.style.transition = `transform ${snapMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+        panelEl.style.transform = "";
+        scheduleTransitionCleanup(snapMs);
+      } else {
+        panelEl.style.transition = "";
+        panelEl.style.transform = "";
+      }
+    }
+    currentDy = 0;
+    samples = [];
+  };
+
+  // --- Primary Touch Handler (iOS Safari + Android Chrome) ---
+  panelEl.addEventListener("touchstart", (e) => {
+    if (!state.mobileAppMode) return;
+    if (e.touches.length !== 1) {
+      if (mode === "drag") finalizeGesture(true);
+      return;
+    }
+    const target = e.target;
+    if (isNativeRangeOrInput(target)) return;
+    const touch = e.touches[0];
+    const onHandle = Boolean(target?.closest?.(".sg-sheet-handle-bar"));
+    const onDragHead = Boolean(target?.closest?.(".sg-sheet-drag-head")) && !isHeadInteractive(target);
+    const scrollEl = getScrollEl ? getScrollEl() : panelEl;
+
+    activeTouchId = touch.identifier;
+    startX = touch.clientX;
+    startY = touch.clientY;
+    lastX = touch.clientX;
+    lastY = touch.clientY;
+    dragOriginY = touch.clientY;
+    currentDy = 0;
+    startedOnHandleOrHead = onHandle || onDragHead;
+    scrollAncestors = startedOnHandleOrHead ? [] : collectScrollAncestors(target, scrollEl);
+    startedAtTop = startedOnHandleOrHead || allScrollAncestorsAtTop();
+    samples = [];
+
+    if (onHandle) {
+      enterDragMode(touch.clientY, performance.now(), scrollEl, false);
+    } else {
+      mode = "pending";
+    }
+  }, { passive: true });
+
+  panelEl.addEventListener("touchmove", (e) => {
+    if (activeTouchId === null || !state.mobileAppMode || mode === "idle" || mode === "ignore") return;
+    if (e.touches.length > 1) {
+      finalizeGesture(true);
+      return;
+    }
+    let touch = null;
+    for (let i = 0; i < e.touches.length; i++) {
+      if (e.touches[i].identifier === activeTouchId) {
+        touch = e.touches[i];
+        break;
+      }
+    }
+    if (!touch) return;
+
+    const now = performance.now();
+    const clientX = touch.clientX;
+    const clientY = touch.clientY;
+    const dx = clientX - startX;
+    const dy = clientY - startY;
+    const stepX = clientX - lastX;
+    const stepY = clientY - lastY;
+    lastX = clientX;
+    lastY = clientY;
+    const scrollEl = getScrollEl ? getScrollEl() : panelEl;
+
+    if (mode === "pending") {
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        mode = "ignore";
+        return;
+      }
+      if (Math.abs(dy) < 1.5) return;
+
+      if (dy > 0 && dy >= Math.abs(dx) && (startedOnHandleOrHead || (startedAtTop && allScrollAncestorsAtTop()))) {
+        // Intercept on the very first downward move frame before Safari/Chrome commits native rubber-band scroll.
+        if (e.cancelable) e.preventDefault();
+        enterDragMode(clientY, now, scrollEl, !e.cancelable);
+        return;
+      }
+      if (startedOnHandleOrHead) {
+        // Upward drag on the header does nothing (no bottom gap).
+        mode = "ignore";
+        return;
+      }
+      mode = "scroll";
+    }
+
+    if (mode === "scroll") {
+      // Continuous iOS handoff: user scrolled back up to scrollTop <= 0 and keeps dragging down.
+      if (stepY > 0 && Math.abs(stepY) >= Math.abs(stepX) && allScrollAncestorsAtTop()) {
+        if (e.cancelable) e.preventDefault();
+        enterDragMode(clientY, now, scrollEl, !e.cancelable);
+      }
+      return;
+    }
+
+    if (mode === "drag") {
+      if (e.cancelable) e.preventDefault();
+      applyDragPosition(clientY, now);
+    }
+  }, { passive: false });
+
+  const onTouchEnd = (e) => {
+    if (activeTouchId === null) return;
+    let ended = false;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === activeTouchId) {
+        ended = true;
+        break;
+      }
+    }
+    if (!ended) return;
+    finalizeGesture(e.type === "touchcancel");
+  };
+
+  panelEl.addEventListener("touchend", onTouchEnd, { passive: true });
+  panelEl.addEventListener("touchcancel", onTouchEnd, { passive: true });
+
+  // --- Secondary Non-Touch Pointer Fallback (Stylus / Mouse drag in narrow touch-emulated viewports) ---
+  panelEl.addEventListener("pointerdown", (e) => {
+    if (!state.mobileAppMode || e.pointerType === "touch") return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const target = e.target;
+    if (isNativeRangeOrInput(target)) return;
+    const onHandle = Boolean(target?.closest?.(".sg-sheet-handle-bar"));
+    const onDragHead = Boolean(target?.closest?.(".sg-sheet-drag-head")) && !isHeadInteractive(target);
+    const scrollEl = getScrollEl ? getScrollEl() : panelEl;
+    scrollAncestors = (onHandle || onDragHead) ? [] : collectScrollAncestors(target, scrollEl);
+    const atTop = onHandle || onDragHead || allScrollAncestorsAtTop();
+    if (!onHandle && !onDragHead && (!atTop || isHeadInteractive(target))) return;
+
+    activePointerId = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    startedOnHandleOrHead = onHandle || onDragHead;
+    startedAtTop = atTop;
+    if (onHandle) {
+      enterDragMode(e.clientY, performance.now(), scrollEl, false);
+    } else {
+      mode = "pending";
+    }
+  });
+
+  panelEl.addEventListener("pointermove", (e) => {
+    if (activePointerId !== e.pointerId || e.pointerType === "touch" || !state.mobileAppMode) return;
+    const now = performance.now();
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    const scrollEl = getScrollEl ? getScrollEl() : panelEl;
+    if (mode === "pending") {
+      if (dy > 6 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+        if (!startedOnHandleOrHead && !allScrollAncestorsAtTop()) {
+          activePointerId = null;
+          mode = "idle";
+          return;
+        }
+        enterDragMode(e.clientY, now, scrollEl, false);
+      } else if (Math.abs(dx) > 10 || dy < -6) {
+        activePointerId = null;
+        mode = "idle";
+        return;
+      } else {
+        return;
+      }
+    }
+    if (mode === "drag") {
+      applyDragPosition(e.clientY, now);
+    }
+  });
+
+  const onPointerEnd = (e) => {
+    if (activePointerId !== e.pointerId || e.pointerType === "touch") return;
+    finalizeGesture(e.type === "pointercancel");
+  };
+  panelEl.addEventListener("pointerup", onPointerEnd);
+  panelEl.addEventListener("pointercancel", onPointerEnd);
+}
+
+function initMobileAppShell() {
+  syncMobileAppMode();
+  if (mobileAppMedia?.addEventListener) {
+    mobileAppMedia.addEventListener("change", syncMobileAppMode);
+  }
+  if (narrowOverviewMedia?.addEventListener) {
+    narrowOverviewMedia.addEventListener("change", () => {
+      overviewCarousel.lastLayoutSig = "";
+      renderOverviewLayout();
+      requestAnimationFrame(() => {
+        renderMapMarkers();
+        drawNetSlatsChartCanvas();
+      });
+    });
+  }
+
+  const backdropEl = document.getElementById("mobile-sheet-backdrop");
+  if (backdropEl) {
+    let bdTouchId = null;
+    let bdStartX = 0;
+    let bdStartY = 0;
+    let bdSwiped = false;
+    backdropEl.addEventListener("touchstart", (e) => {
+      if (e.touches.length !== 1) return;
+      bdTouchId = e.touches[0].identifier;
+      bdStartX = e.touches[0].clientX;
+      bdStartY = e.touches[0].clientY;
+      bdSwiped = false;
+    }, { passive: true });
+    backdropEl.addEventListener("touchmove", (e) => {
+      if (bdTouchId === null || bdSwiped) return;
+      for (let i = 0; i < e.touches.length; i++) {
+        if (e.touches[i].identifier === bdTouchId) {
+          const dx = e.touches[i].clientX - bdStartX;
+          const dy = e.touches[i].clientY - bdStartY;
+          if (Math.hypot(dx, dy) > 8) {
+            bdSwiped = true;
+            closeAllInlineSheets();
+          }
+          break;
+        }
+      }
+    }, { passive: true });
+    const resetBdTouch = () => { bdTouchId = null; };
+    backdropEl.addEventListener("touchend", resetBdTouch, { passive: true });
+    backdropEl.addEventListener("touchcancel", resetBdTouch, { passive: true });
+    backdropEl.addEventListener("wheel", () => {
+      if (hasOpenInlinePopover()) closeAllInlineSheets();
+    }, { passive: true });
+    backdropEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (bdSwiped) {
+        bdSwiped = false;
+        return;
+      }
+      closeAllInlineSheets();
+    });
+  }
+
+  document.getElementById("dock-tab-nodes")?.addEventListener("click", () => {
+    closeAllInlineSheets();
+    if (state.settings.mobile_overview_inline) {
+      const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+      window.scrollTo({ top: 0, behavior: reducedMotion ? "instant" : "smooth" });
+      return;
+    }
+    setMobileTab("nodes");
+  });
+  document.getElementById("dock-tab-overview")?.addEventListener("click", () => {
+    closeAllInlineSheets();
+    setMobileTab("overview");
+  });
+  document.getElementById("dock-btn-managed")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAllInlineSheets();
+    setDrawerOpen(!state.drawerOpen, e.currentTarget);
+  });
+  document.getElementById("dock-btn-auth")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAllInlineSheets();
+    openAuthModal(e.currentTarget);
+  });
+
+  // Mark initial reveal animation done cleanly so CSS keyframes never contend with scroll transitions on iOS Safari.
+  const mobileDockEl = document.getElementById("mobile-dock");
+  const mobileDockSurfaceEl = mobileDockEl?.querySelector(".sg-mobile-dock-surface") || mobileDockEl;
+  mobileDockEl?.addEventListener("animationend", (e) => {
+    if (e.animationName === "sg-dock-reveal-in") {
+      mobileDockEl.setAttribute("data-dock-revealed", "true");
+    }
+  });
+  mobileDockEl?.addEventListener("transitionend", (e) => {
+    if (e.target !== mobileDockSurfaceEl) return;
+    if (e.propertyName === "transform" && mobileDockEl.getAttribute("data-dock-edge") === "true") {
+      mobileDockEl.setAttribute("data-dock-edge", "false");
+    }
+    if (e.propertyName === "opacity" && dockHiddenByScroll && mobileDockEl.getAttribute("data-dock-hidden") === "true") {
+      clearTimeout(dockHideSettleTimer);
+      requestAnimationFrame(() => {
+        if (dockHiddenByScroll && mobileDockEl.getAttribute("data-dock-hidden") === "true") {
+          mobileDockEl.setAttribute("data-dock-settled-hidden", "true");
+        }
+      });
+    }
+  });
+
+  // Helper: evaluate iOS Safari address-bar collapse state (shown when expanded, hidden when collapsed/collapsing).
+  const getScrollBounds = () => {
+    const vh = window.innerHeight || 0;
+    const maxScrollY = Math.max(0, document.documentElement.scrollHeight - vh);
+    const rawY = window.scrollY || 0;
+    const y = Math.max(0, Math.min(maxScrollY, rawY));
+    return { vh, maxScrollY, rawY, y };
+  };
+
+  const syncIOSSafariBarDock = ({ instant = false } = {}) => {
+    if (!state.mobileAppMode) return false;
+    const bar = readIOSSafariBarState();
+    if (!bar.collapsible) return false;
+    const { maxScrollY, y } = getScrollBounds();
+    const atBottom = maxScrollY > 40 && y >= maxScrollY - 20;
+    if (!atBottom && y < maxScrollY - 48) {
+      bottomPullRevealed = false;
+    }
+    let nextHidden;
+    if (maxScrollY <= 40) {
+      nextHidden = false;
+    } else if (bar.collapsed) {
+      nextHidden = !(atBottom && bottomPullRevealed);
+    } else if (atBottom && dockHiddenByScroll && !bottomPullRevealed) {
+      // Unified bottom rule: do not auto-show just from reaching the bottom; require an intentional bottom pull.
+      nextHidden = true;
+    } else {
+      nextHidden = false;
+    }
+    if (dockHiddenByScroll !== nextHidden || (instant && nextHidden)) {
+      dockHiddenByScroll = nextHidden;
+      syncMobileDockVisibility({ fast: !nextHidden && y <= 40, instant });
+    }
+    return true;
+  };
+
+  if (isIOSSafariBrowser) {
+    const probes = ensureIOSViewportProbes();
+    const syncOpenIOSSheets = () => {
+      for (const dlg of sheetDialogs) {
+        if (dlg?.open) syncIOSSheetGeometry(dlg);
+      }
+    };
+    for (const dlg of sheetDialogs) {
+      dlg?.addEventListener("touchmove", (e) => {
+        if (state.mobileAppMode && e.target === dlg && e.cancelable) {
+          e.preventDefault();
+        }
+      }, { passive: false });
+      dlg?.addEventListener("close", () => {
+        if (dlg.open) return;
+        if (!dlg.hasAttribute("aria-modal")) {
+          syncStageBackgroundInert();
+          return;
+        }
+        dlg.removeAttribute("aria-modal");
+        dlg.style.removeProperty("--sg-ios-sheet-top");
+        dlg.style.removeProperty("--sg-ios-sheet-vh");
+        dlg.style.removeProperty("--sg-ios-sheet-bleed");
+        const invoker = iosSheetInvokers.get(dlg);
+        iosSheetInvokers.delete(dlg);
+        iosSheetFocus.delete(dlg);
+        if (!openIOSSheet()) {
+          if (invoker?.isConnected && invoker.getClientRects().length) {
+            pendingSheetFocus = invoker;
+          } else if (dlg === authModalEl && state.loggedIn) {
+            pendingSheetFocus = document.getElementById(state.mobileAppMode ? "dock-btn-admin" : "btn-admin");
+          } else {
+            pendingSheetFocus = document.getElementById("search-input");
+          }
+        }
+        syncStageBackgroundInert();
+      });
+    }
+    if (probes && typeof ResizeObserver === "function") {
+      const barRo = new ResizeObserver(() => {
+        syncIOSSafariBarDock();
+        syncOpenIOSSheets();
+      });
+      barRo.observe(probes.dvh);
+    }
+    window.addEventListener("resize", () => {
+      syncIOSSafariBarDock();
+      syncOpenIOSSheets();
+    }, { passive: true });
+    window.visualViewport?.addEventListener("resize", () => {
+      syncIOSSafariBarDock();
+      syncOpenIOSSheets();
+    }, { passive: true });
+    window.visualViewport?.addEventListener("scroll", () => {
+      syncOpenIOSSheets();
+    }, { passive: true });
+    window.addEventListener("scroll", () => {
+      if (openIOSSheet()) syncOpenIOSSheets();
+    }, { passive: true });
+    // If Safari is already in collapsed state on initial load, keep dock hidden immediately without flashing.
+    syncIOSSafariBarDock({ instant: true });
+  }
+
+  // Unified bottom-pull reveal (Android & iOS): arriving at the bottom keeps the dock hidden;
+  // pulling downward again while already at the bottom reveals the dock cleanly.
+  let bottomPullTouchId = null;
+  let bottomPullStartY = 0;
+  let bottomPullStartX = 0;
+  window.addEventListener("touchstart", (e) => {
+    if (!state.mobileAppMode || !dockHiddenByScroll || e.touches.length !== 1) {
+      bottomPullTouchId = null;
+      return;
+    }
+    if (state.drawerOpen || state.selectedNodeId || authModalEl?.open) {
+      bottomPullTouchId = null;
+      return;
+    }
+    const { maxScrollY, y } = getScrollBounds();
+    if (maxScrollY > 40 && y >= maxScrollY - 20) {
+      bottomPullTouchId = e.touches[0].identifier;
+      bottomPullStartY = e.touches[0].clientY;
+      bottomPullStartX = e.touches[0].clientX;
+    } else {
+      bottomPullTouchId = null;
+    }
+  }, { passive: true });
+  window.addEventListener("touchmove", (e) => {
+    if (bottomPullTouchId === null || !state.mobileAppMode || !dockHiddenByScroll) return;
+    const touch = Array.from(e.touches).find((t) => t.identifier === bottomPullTouchId);
+    if (!touch) return;
+    const pullDownIntent = bottomPullStartY - touch.clientY;
+    const driftX = Math.abs(touch.clientX - bottomPullStartX);
+    if (pullDownIntent > 28 && pullDownIntent > driftX * 1.2) {
+      bottomPullTouchId = null;
+      bottomPullRevealed = true;
+      dockHiddenByScroll = false;
+      syncMobileDockVisibility({ fast: true });
+    }
+  }, { passive: true });
+  const resetBottomPull = () => { bottomPullTouchId = null; };
+  window.addEventListener("touchend", resetBottomPull, { passive: true });
+  window.addEventListener("touchcancel", resetBottomPull, { passive: true });
+
+  // Smart scroll hide/show for Mobile Floating App Dock
+  let lastScrollY = Math.max(0, window.scrollY || 0);
+  let lastViewportH = window.innerHeight || 0;
+  let scrollAccum = 0;
+  let scrollRaf = 0;
+  let lastDockShowAt = 0;
+  window.addEventListener("scroll", () => {
+    if (!state.mobileAppMode || openIOSSheet()) return;
+    if (hasOpenInlinePopover()) {
+      const active = document.activeElement;
+      const focusedInsidePopover = active.closest("#mobile-sheet-host");
+      if (!focusedInsidePopover && Math.abs((window.scrollY || 0) - inlinePopoverOpenScrollY) > 6) {
+        closeAllInlineSheets();
+      }
+    }
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      const { vh, maxScrollY, rawY, y } = getScrollBounds();
+      const delta = y - lastScrollY;
+      lastScrollY = y;
+
+      if (maxScrollY <= 40) {
+        bottomPullRevealed = false;
+        scrollAccum = 0;
+        if (dockHiddenByScroll) {
+          dockHiddenByScroll = false;
+          syncMobileDockVisibility({ fast: false });
+        }
+        return;
+      }
+
+      const atBottom = y >= maxScrollY - 20;
+      if (y < maxScrollY - 48) {
+        bottomPullRevealed = false;
+      }
+
+      // iOS Safari: drive visibility from address-bar collapse state (+ unified bottom rule).
+      if (isIOSSafariBrowser && readIOSSafariBarState().collapsible) {
+        if (atBottom && delta > 0 && !bottomPullRevealed && !dockHiddenByScroll) {
+          dockHiddenByScroll = true;
+          syncMobileDockVisibility({ fast: false });
+          return;
+        }
+        syncIOSSafariBarDock();
+        return;
+      }
+
+      // Android / non-collapsible mobile browsers: ignore toolbar height jumps.
+      if (Math.abs(vh - lastViewportH) > 10) {
+        lastViewportH = vh;
+        scrollAccum = 0;
+        if (y <= 40 && dockHiddenByScroll) {
+          dockHiddenByScroll = false;
+          lastDockShowAt = performance.now();
+          syncMobileDockVisibility({ fast: true });
+        }
+        return;
+      }
+
+      // Top edge: bring dock back smoothly.
+      if (y <= 40) {
+        scrollAccum = 0;
+        if (dockHiddenByScroll) {
+          dockHiddenByScroll = false;
+          lastDockShowAt = performance.now();
+          syncMobileDockVisibility({ fast: true });
+        }
+        return;
+      }
+
+      // Unified bottom rule: reaching the bottom does NOT show the dock (wait for a second pull at bottom).
+      if (atBottom) {
+        scrollAccum = 0;
+        if (delta > 0 && !bottomPullRevealed && !dockHiddenByScroll) {
+          dockHiddenByScroll = true;
+          syncMobileDockVisibility({ fast: false });
+        }
+        return;
+      }
+
+      // Ignore rubber-band overscroll outside [0, maxScrollY].
+      if (rawY < 0 || rawY > maxScrollY) {
+        scrollAccum = 0;
+        return;
+      }
+
+      if ((delta > 0 && scrollAccum < 0) || (delta < 0 && scrollAccum > 0)) {
+        scrollAccum = 0;
+      }
+      scrollAccum += delta;
+      const now = performance.now();
+      if (scrollAccum > 18 && y > 56 && !dockHiddenByScroll && now - lastDockShowAt > 180) {
+        dockHiddenByScroll = true;
+        scrollAccum = 0;
+        syncMobileDockVisibility({ fast: false });
+      } else if (scrollAccum < -14 && dockHiddenByScroll) {
+        dockHiddenByScroll = false;
+        scrollAccum = 0;
+        lastDockShowAt = now;
+        syncMobileDockVisibility({ fast: false });
+      }
+    });
+  }, { passive: true });
+
+  // Swipe-down dismiss for the 3 mobile Bottom Sheets (bottom-dock & full-content sheets).
+  // Non-bottom controls (#probe-status-menu, #view-options-menu, #sort-select-menu) stay anchored in-place as iOS popovers.
+  attachSheetSwipeDismiss(managedDrawerPanelEl, {
+    modalEl: managedDrawerEl,
+    getScrollEl: () => managedDrawerPanelEl?.querySelector(".sg-scroll-thin"),
+    onClose: () => setDrawerOpen(false),
+  });
+  attachSheetSwipeDismiss(detailCardEl, {
+    modalEl: detailModalEl,
+    getScrollEl: () => getDetailScrollEl(),
+    onClose: () => dismissDetailModal(),
+  });
+  attachSheetSwipeDismiss(authDialogEl, {
+    modalEl: authModalEl,
+    getScrollEl: () => authDialogEl,
+    onClose: () => closeAuthModal(),
+  });
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", () => {
+      if (!state.mobileAppMode) return;
+      if (state.probeMenuOpen) clampMenuInViewport(document.getElementById("probe-status-root"), document.getElementById("probe-status-menu"), "bottom-start");
+      if (state.viewOptionsOpen) clampMenuInViewport(document.getElementById("view-tabs-root"), document.getElementById("view-options-menu"));
+      if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
+    });
+  }
+}
+
+initMobileAppShell();
+initNavbarAdaptiveFit();
 
 // rAF-throttled resize to avoid redundant canvas re-rasterization
 let resizeRaf = 0;
@@ -6300,7 +8633,7 @@ window.addEventListener("resize", () => {
   if (resizeRaf) return;
   resizeRaf = requestAnimationFrame(() => {
     resizeRaf = 0;
-    drawWorldMapCanvas();
+    renderMapMarkers();
     drawNetSlatsChartCanvas();
     if (state.selectedNodeId) {
       drawDetailSlatsChartCanvas();
@@ -6309,6 +8642,10 @@ window.addEventListener("resize", () => {
     if (state.probeMenuOpen) clampMenuInViewport(document.getElementById("probe-status-root"), document.getElementById("probe-status-menu"), "bottom-start");
     if (state.viewOptionsOpen) clampMenuInViewport(document.getElementById("view-tabs-root"), document.getElementById("view-options-menu"));
     if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
+    if (isOverviewCarouselActive()) {
+      const selectedIndex = getSelectedOverviewSlideIndex();
+      scrollOverviewCarouselTo(selectedIndex >= 0 ? selectedIndex : overviewCarousel.activeIndex, { instant: true });
+    }
   });
 });
 
@@ -6317,12 +8654,6 @@ window.addEventListener("resize", () => {
 // Exact tuned Shuffle params: shuffleDirection="up", animationMode="random", duration=0.9s,
 // maxDelay=0.45s, scrambleCharset="qertyuiopasdfhjklzxcvbn", motionBlur=true,
 // shuffleTimes=2, ease="expo.out", triggerOnHover=false (keeps System font & smoky ink)
-const heroWordmarkCtrl = {
-  runId: 0,
-  holdTimer: 0,
-  rafId: 0,
-};
-
 function getConfiguredHeroTitle() {
   const raw = (state.settings.hero_title || "").trim();
   return raw || "Komari Pane";
@@ -6778,6 +9109,10 @@ function runHeroShuffleTransition(fromText, toText, runId, holdBeforeMorphMs = 0
 function initHeroWordmarkShuffle({ startLeadMs = 0 } = {}) {
   const runId = clearHeroWordmarkTimers();
   const targetTitle = getConfiguredHeroTitle();
+  if (!state.settings.show_hero_wordmark) {
+    renderStaticHeroWordmark(targetTitle, false);
+    return;
+  }
   const offlineCount = state.nodes.filter((n) => !n.online).length;
 
   if (offlineCount > 0) {
@@ -6785,6 +9120,18 @@ function initHeroWordmarkShuffle({ startLeadMs = 0 } = {}) {
   } else {
     runHeroShuffleTransition(null, targetTitle, runId, 0, { startLeadMs });
   }
+}
+
+// Bind hero wordmark visibility toggle (desktop & mobile, all visitors)
+const swHeroWordmark = document.getElementById("sw-hero-wordmark");
+if (swHeroWordmark) {
+  swHeroWordmark.addEventListener("click", () => {
+    const nextVal = !state.settings.show_hero_wordmark;
+    setDisplayPreferences({ show_hero_wordmark: nextVal });
+    if (nextVal) {
+      requestAnimationFrame(() => initHeroWordmarkShuffle());
+    }
+  });
 }
 
 // Bind custom hero_title input (editable only when logged in) & replay button inside Managed Settings Drawer
@@ -6844,7 +9191,7 @@ function updateMapClockAndTerminator() {
     state.settings.show_world_map &&
     state.settings.show_solar_terminator
   ) {
-    drawWorldMapCanvas();
+    renderMapMarkers();
   }
   lastTerminatorMinute = minBucket;
 }
@@ -6869,9 +9216,7 @@ function emptyNodesMessage() {
 
 function setMapOverlapMode(mode) {
   state.mapOverlapMode = mode;
-  state.pinnedClusterKey = null;
-  state.hoveredClusterKey = null;
-  document.getElementById("map-tooltip").classList.add("hidden");
+  closeMapTooltip();
 }
 
 function storePreferences(changes) {
@@ -6965,6 +9310,7 @@ async function refreshDashboard() {
     loading_effect: normalizeEffect(settings.loading_effect ?? 'drive'),
   };
   siteDisplayDefaults = readSiteDisplayDefaults(settings);
+  siteMobileWordmarkDefault = readSiteMobileWordmarkDefault(settings);
   applyDisplayPreferences();
   featuredPingTaskOrder = readFeaturedPingTaskOrder(settings.featured_ping_tasks);
   cacheLoadingEffect(state.settings.loading_effect);
@@ -6980,7 +9326,7 @@ async function refreshDashboard() {
     detailNodesReady = true;
   }
   renderAll();
-  if (state.privateSite) return;
+  if (state.privateSite) return loggedIn;
   syncDetailRoute();
   void loadPingNodeIds().then(ids => {
     if (version !== dashboardVersion) return;
@@ -7038,6 +9384,7 @@ async function refreshDashboard() {
     intervalMs: normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) * 1000,
     pauseWhenHidden: true,
   });
+  return loggedIn;
 }
 
 bindTooltips(document.getElementById('sg-tooltip'));
@@ -7143,7 +9490,7 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('load
         renderSummary();
         renderEventFeed();
         renderNodes();
-        drawWorldMapCanvas();
+        renderMapMarkers();
       },
       onOpenDetailLoadingPreview: () => {
         const previewNode = ensurePreviewNode();

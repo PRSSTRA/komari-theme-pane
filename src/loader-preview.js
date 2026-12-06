@@ -72,7 +72,7 @@ export function mountLoaderPreview({
 
       <button type="button" data-slot="toggle" data-variant="outline" data-preview-opaque aria-pressed="false" class="rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-input text-muted-foreground hover:text-foreground aria-pressed:text-foreground inline-flex h-8 shrink-0 items-center whitespace-nowrap px-2.5 text-xs font-medium">低透明</button>
 
-      <button type="button" data-slot="button" data-variant="outline" data-preview-lang class="${actionBtnCls} mono-num min-w-[36px]">中</button>
+      <button type="button" data-slot="button" data-variant="outline" data-preview-lang class="${actionBtnCls} min-w-[36px]">中</button>
 
       <div data-slot="tabs-list" data-variant="default" role="group" aria-label="模拟加载速度" class="inline-flex h-8 items-center gap-0.5 rounded-lg bg-muted p-[3px]">
         <button type="button" data-slot="tabs-trigger" data-preview-speed="fast" class="${tabBtnCls}">极快 80ms</button>
