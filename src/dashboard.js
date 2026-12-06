@@ -4065,6 +4065,18 @@ function renderHeader() {
   scheduleNavbarFit();
 }
 
+function syncGroupTabsFade(container) {
+  if (!container) return;
+  const maxScroll = container.scrollWidth - container.clientWidth;
+  if (maxScroll <= 2) {
+    container.removeAttribute("data-fade-left");
+    container.removeAttribute("data-fade-right");
+    return;
+  }
+  container.setAttribute("data-fade-left", String(container.scrollLeft > 4));
+  container.setAttribute("data-fade-right", String(container.scrollLeft < maxScroll - 4));
+}
+
 function renderGroups() {
   const counts = Object.assign(Object.create(null), { ALL: state.nodes.length });
   state.nodes.forEach((n) => {
@@ -4088,18 +4100,29 @@ function renderGroups() {
     state.group = "ALL";
   }
   const groups = ["ALL", ...presentGroups];
+  const firstCustomIdx = groups.findIndex((g, idx) => idx > 0 && !CONTINENT_ORDER.includes(g));
+  const hasContinents = groups.some((g) => CONTINENT_ORDER.includes(g));
 
   const container = document.getElementById("group-tabs");
+  if (!container.dataset.fadeBound) {
+    container.dataset.fadeBound = "1";
+    container.addEventListener("scroll", () => syncGroupTabsFade(container), { passive: true });
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => syncGroupTabsFade(container)).observe(container);
+    }
+  }
   const groupSig = JSON.stringify([state.lang, groups.map(g => [g, counts[g]])]);
   if (container.dataset.sig !== groupSig) {
     container.dataset.sig = groupSig;
     container.innerHTML = groups.map((g, idx) => {
       const label = formatGroupLabel(g);
-      const spanAll = idx === 0 && groups.length % 2 === 1;
-      return `
-        <button type="button" role="tab" data-slot="tabs-trigger" data-group="${escapeHtml(g)}" data-span-all="${spanAll}" class="${TABS_TRIGGER_BASE_CLASS} shrink-0 px-2.5 text-xs font-medium">
+      const divider = hasContinents && idx === firstCustomIdx
+        ? `<span role="separator" aria-orientation="vertical" class="sg-group-divider" aria-hidden="true"></span>`
+        : "";
+      return `${divider}
+        <button type="button" role="tab" data-slot="tabs-trigger" data-group="${escapeHtml(g)}" class="${TABS_TRIGGER_BASE_CLASS} shrink-0 px-2.5 text-xs font-medium">
           <span>${escapeHtml(label)}</span>
-          <span class="mono-num text-[11px] opacity-65">${counts[g]}</span>
+          <span class="mono-num shrink-0 text-[11px] opacity-65">${counts[g]}</span>
         </button>
       `;
     }).join("");
@@ -4107,9 +4130,11 @@ function renderGroups() {
     container.querySelectorAll("[data-group]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.group = btn.getAttribute("data-group");
+        btn.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
         renderAll();
       });
     });
+    requestAnimationFrame(() => syncGroupTabsFade(container));
   }
 
   container.querySelectorAll("[data-group]").forEach((btn) => {
@@ -4153,7 +4178,7 @@ function renderCardGrid(list) {
         const showBilling = state.loggedIn && state.settings.show_pricing && (Boolean(n.price) || n.expireDays !== null);
 
         return `
-          <article data-slot="card" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-node-card bg-card hover:bg-card/80 relative flex cursor-pointer flex-col rounded-lg ${compact ? "gap-3 p-4" : "gap-4 p-5"} ${!n.online ? "opacity-65" : ""}">
+          <article data-slot="card" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-node-card bg-card hover:bg-card/80 relative flex cursor-pointer flex-col rounded-lg ${compact ? "gap-3 p-4" : "gap-4 p-5"} ${!n.online ? "sg-node-offline" : ""}">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
@@ -4227,16 +4252,15 @@ function renderTableView(list) {
     { min: 76, track: "minmax(76px, 0.80fr)" },
     { min: 76, track: "minmax(76px, 0.80fr)" },
     { min: 76, track: "minmax(76px, 0.80fr)" },
-    { min: 104, track: "minmax(104px, 0.96fr)" },
+    { min: 112, track: "minmax(112px, 1.00fr)" },
   ];
-  if (state.settings.show_total_traffic) cols.push({ min: 96, track: "minmax(96px, 0.88fr)" });
+  if (state.settings.show_total_traffic) cols.push({ min: 104, track: "minmax(104px, 0.92fr)" });
   if (state.settings.show_traffic_bar) cols.push({ min: 98, track: "minmax(98px, 0.90fr)" });
   if (state.settings.show_load_temp) cols.push({ min: 82, track: "minmax(82px, 0.72fr)" });
   cols.push(showBillingCol ? { min: 108, track: "minmax(108px, 0.80fr)" } : { min: 78, track: "minmax(78px, 0.56fr)" });
 
   const gridCols = cols.map((c) => c.track).join(" ");
   const minTableWidth = cols.reduce((acc, c) => acc + c.min, 24);
-  const dirLegend = `<span class="ml-1 mono-num text-[10px] font-normal"><span style="color: var(--foreground);">↑</span><span style="color: var(--sg-subtle-fg);">/↓</span></span>`;
 
   return `
     <div class="px-4 pb-4 pt-1">
@@ -4250,8 +4274,8 @@ function renderTableView(list) {
                 <div role="columnheader" class="min-w-0 px-2.5">CPU</div>
                 <div role="columnheader" class="min-w-0 px-2.5">${en ? "RAM" : "内存"}</div>
                 <div role="columnheader" class="min-w-0 px-2.5">${en ? "Disk" : "磁盘"}</div>
-                <div role="columnheader" class="min-w-0 whitespace-nowrap px-2.5">${en ? "Live Speed" : "实时速率"}${dirLegend}</div>
-                ${state.settings.show_total_traffic ? `<div role="columnheader" class="min-w-0 whitespace-nowrap px-2.5">${en ? "Total Traffic" : "累计流量"}${dirLegend}</div>` : ""}
+                <div role="columnheader" class="min-w-0 whitespace-nowrap px-2.5">${en ? "Live Speed" : "实时速率"}</div>
+                ${state.settings.show_total_traffic ? `<div role="columnheader" class="min-w-0 whitespace-nowrap px-2.5">${en ? "Total Traffic" : "累计流量"}</div>` : ""}
                 ${state.settings.show_traffic_bar ? `<div role="columnheader" class="min-w-0 px-2.5">${en ? "Monthly Quota" : "月流量"}</div>` : ""}
                 ${state.settings.show_load_temp ? `<div role="columnheader" class="min-w-0 px-2.5">${en ? "Load / Temp" : "负载 / 温度"}</div>` : ""}
                 <div role="columnheader" class="min-w-0 px-2.5 text-right">${showBillingCol ? (en ? "Uptime / Billing" : "在线 / 费用") : (en ? "Uptime" : "在线时长")}</div>
@@ -4278,7 +4302,7 @@ function renderTableView(list) {
                   `;
 
                   return `
-                    <div data-slot="table-row" role="row" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-ui-table-row sg-table-row sg-table-grid cursor-pointer items-center ${compact ? "py-1.5" : roomy ? "py-2.5" : "py-2"} ${!n.online ? "opacity-60" : ""}">
+                    <div data-slot="table-row" role="row" data-node="${escapeHtml(n.uuid)}" tabindex="0" class="km-ui-table-row sg-table-row sg-table-grid cursor-pointer items-center ${compact ? "py-1.5" : roomy ? "py-2.5" : "py-2"} ${!n.online ? "sg-node-offline" : ""}">
                       <div role="cell" class="min-w-0 px-2.5">
                         <div class="flex items-center gap-2">
                           <span data-m-dot class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: ${dotColor};"></span>
@@ -4302,10 +4326,12 @@ function renderTableView(list) {
                       </div>
                       <div role="cell" class="min-w-0 px-2.5 mono-num whitespace-nowrap">
                         <div class="sg-rate-line">
+                          <span class="sg-dir-arrow" aria-hidden="true">↑</span>
                           <span data-m-up>${upParts.value}</span>
                           <span data-m-up-unit style="color: var(--sg-subtle-fg);">${upParts.unit}</span>
                         </div>
                         <div class="sg-rate-line" style="color: var(--muted-foreground);">
+                          <span class="sg-dir-arrow" aria-hidden="true">↓</span>
                           <span data-m-down>${downParts.value}</span>
                           <span data-m-down-unit style="color: var(--sg-subtle-fg);">${downParts.unit}</span>
                         </div>
@@ -4313,10 +4339,12 @@ function renderTableView(list) {
                       ${state.settings.show_total_traffic ? `
                         <div role="cell" class="min-w-0 px-2.5 mono-num whitespace-nowrap">
                           <div class="sg-traffic-line">
+                            <span class="sg-dir-arrow" aria-hidden="true">↑</span>
                             <span data-m-totup>${totUpParts.value}</span>
                             <span data-m-totup-unit style="color: var(--sg-subtle-fg);">${totUpParts.unit}</span>
                           </div>
                           <div class="sg-traffic-line" style="color: var(--muted-foreground);">
+                            <span class="sg-dir-arrow" aria-hidden="true">↓</span>
                             <span data-m-totdown>${totDownParts.value}</span>
                             <span data-m-totdown-unit style="color: var(--sg-subtle-fg);">${totDownParts.unit}</span>
                           </div>

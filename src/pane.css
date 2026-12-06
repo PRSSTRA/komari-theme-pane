@@ -129,6 +129,8 @@ html[data-theme-switching="true"] *::after {
 }
 
 :root.dark {
+  /* Lift subtle text contrast in dark mode while keeping clear hierarchy below --muted-foreground (0.72). */
+  --sg-subtle-fg: oklch(0.67 0 0);
   /* Match field borders to the Soft Rim control hairline (--glass-edge) in dark mode. */
   --field-edge: var(--glass-edge);
   --sg-subpane-edge: var(--glass-inner);
@@ -795,22 +797,42 @@ html:not(.dark) .sg-flag {
   border-radius: max(0px, calc(var(--radius) - var(--km-tab-inset)));
 }
 
+.sg-group-divider {
+  width: 1px;
+  height: 14px;
+  flex-shrink: 0;
+  margin-inline: 3px;
+  background-color: var(--border);
+  opacity: 0.9;
+}
+#group-tabs[data-fade-right="true"]:not([data-fade-left="true"]) {
+  -webkit-mask-image: linear-gradient(to right, black 0%, black calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, black 0%, black calc(100% - 28px), transparent 100%);
+}
+#group-tabs[data-fade-left="true"]:not([data-fade-right="true"]) {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 28px, black 100%);
+  mask-image: linear-gradient(to right, transparent 0%, black 28px, black 100%);
+}
+#group-tabs[data-fade-left="true"][data-fade-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 24px, black calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, black 24px, black calc(100% - 24px), transparent 100%);
+}
+
 @media (max-width: 639px) {
   #group-tabs[data-slot="tabs-list"] {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
     width: 100%;
-    height: auto;
-    gap: 4px;
-    --km-tab-inset: 4px;
-    overflow: visible;
+    height: 38px;
+    gap: 2px;
+    --km-tab-inset: 3px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
   }
   #group-tabs [data-slot="tabs-trigger"] {
-    height: 30px;
-    width: 100%;
-  }
-  #group-tabs [data-slot="tabs-trigger"][data-span-all="true"] {
-    grid-column: span 2 / span 2;
+    height: 100%;
+    padding-inline: 0.625rem;
   }
 }
 
@@ -942,12 +964,28 @@ html:not(.dark) .sg-flag {
     background-color: var(--hover-faint);
   }
 }
-/* Compact flush-left value + unit rows in Table View (↑/↓ direction unified in column headers; Grid locks columns against width drift) */
+/* Inline directional prefix + value + unit rows in Table View */
 .sg-rate-line,
 .sg-traffic-line {
   display: flex;
   align-items: baseline;
   gap: 4px;
+}
+.sg-dir-arrow {
+  font-size: 0.6875rem;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+/* Keep offline nodes visually distinct without crushing dark-mode text contrast. */
+.sg-node-offline {
+  opacity: 0.78;
+}
+.dark .sg-node-offline {
+  opacity: 0.85;
+}
+.sg-node-offline .sg-flag {
+  filter: saturate(0.45);
 }
 
 .sg-event-row {
@@ -1531,27 +1569,25 @@ button:disabled + .sg-tactile-label {
     white-space: nowrap;
   }
 
-  /* Symmetrical 2-column Group Tabs grid matching narrow desktop layout */
+  /* Single-row horizontal scrollable group tabs in mobile app mode. */
   #sg-stage[data-mobile-app="true"] #toolbar-section > div:first-child {
     width: 100%;
     align-self: stretch;
   }
   #sg-stage[data-mobile-app="true"] #group-tabs[data-slot="tabs-list"] {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
     width: 100%;
-    height: auto;
-    gap: 4px;
-    --km-tab-inset: 4px;
-    overflow: visible;
+    height: 40px;
+    gap: 2px;
+    --km-tab-inset: 3px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
   }
   #sg-stage[data-mobile-app="true"] #group-tabs [data-slot="tabs-trigger"] {
-    height: 34px;
-    width: 100%;
-    min-width: 0;
-  }
-  #sg-stage[data-mobile-app="true"] #group-tabs [data-slot="tabs-trigger"][data-span-all="true"] {
-    grid-column: span 2 / span 2;
+    height: 100%;
+    padding-inline: 0.6875rem;
   }
 
   /* One-Handed Mobile 2x2 Toolbar Grid:
