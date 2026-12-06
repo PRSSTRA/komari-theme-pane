@@ -40,11 +40,10 @@ export function bindTooltips(tip) {
     if (tip.matches(':popover-open')) tip.hidePopover();
   }
 
-  const coarseTouchMedia = window.matchMedia ? window.matchMedia('(hover: none) and (pointer: coarse)') : null;
   let lastPointerType = '';
 
   function enter(event, target = event.target) {
-    if (coarseTouchMedia?.matches || (event.type === 'focusin' && lastPointerType === 'touch')) return;
+    if (event.type === 'focusin' && lastPointerType === 'touch') return;
     const next = target.closest('[title], [data-tooltip]');
     if (next === trigger) return;
     hide();

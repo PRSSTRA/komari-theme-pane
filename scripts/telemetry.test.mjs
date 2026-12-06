@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { normalizeRefreshInterval, watchTelemetry } from '../src/komari.js';
 import { loadNodeHistory } from '../src/history.js';
+import { liveNetworkWindowSize, sampleLiveNetworkWindow } from '../src/live-network.js';
 
 test('a blank interval inherits the default; an explicit zero pauses', () => {
   assert.equal(normalizeRefreshInterval(' \t '), 2);
@@ -140,4 +141,58 @@ test('legacy Ping without a reported interval plots recorded times without inven
   assert.equal(ping.values[4], null);
   assert.equal(ping.buckets.starts[5], start + 1_200_000);
   assert.equal(ping.buckets.ends[5], ping.buckets.starts[5]);
+});
+
+test('live network charts keep shared endpoints and scale inputs at different plot widths', () => {
+  const frames = Array.from({ length: 50 }, (_, i) => {
+    const up = i === 0 ? 10_000 : i === 11 ? 100 : i === 49 ? 20 : 1;
+    return { time: `frame ${i}`, up, down: 4, byNode: new Map([['node', { up, down: 2 }]]) };
+  });
+  const windowFrames = liveNetworkWindowSize(320);
+  const overview = sampleLiveNetworkWindow(frames, windowFrames, 35);
+  const detail = sampleLiveNetworkWindow(frames, windowFrames, 18, 'node');
+  for (const chart of [overview, detail]) {
+    assert.equal(chart.startLabel, 'frame 8');
+    assert.equal(chart.times[0], 'frame 8');
+    assert.equal(chart.endLabel, 'frame 49');
+    assert.equal(chart.times.at(-1), 'frame 49');
+    assert.equal(chart.upSamples.at(-1), 20);
+    assert.ok(!chart.upSamples.includes(100)); // The in-window peak falls between drawn columns.
+    assert.equal(chart.upMax, 120);
+  }
+  assert.equal(overview.downMax, 6);
+  assert.equal(detail.downMax, 4);
+
+  const resizedWindow = liveNetworkWindowSize(256);
+  const resizedOverview = sampleLiveNetworkWindow(frames, resizedWindow, 27);
+  const resizedDetail = sampleLiveNetworkWindow(frames, resizedWindow, 18, 'node');
+  for (const chart of [resizedOverview, resizedDetail]) {
+    assert.equal(chart.times[0], 'frame 16');
+    assert.equal(chart.times.at(-1), 'frame 49');
+    assert.equal(chart.upMax, 25); // The narrowing window no longer includes the peak.
+  }
+});
+
+test('live network charts right-align partial history and keep missing node samples missing', () => {
+  const frames = Array.from({ length: 4 }, (_, i) => {
+    const rates = { up: 1 + i, down: 2 + i };
+    const byNode = i < 3 ? new Map([['node', rates]]) : new Map();
+    return { time: `frame ${i}`, ...rates, byNode };
+  });
+  const windowFrames = liveNetworkWindowSize(320);
+  const overview = sampleLiveNetworkWindow(frames, windowFrames, 35);
+  assert.deepEqual(overview.times.slice(-5), ['', 'frame 0', 'frame 1', 'frame 2', 'frame 3']);
+  const detail = sampleLiveNetworkWindow(frames, windowFrames, 18, 'node');
+  assert.deepEqual(detail.times.slice(-3), ['', 'frame 0', 'frame 3']);
+  assert.deepEqual(detail.upSamples.slice(-3), [null, 1, null]);
+  assert.equal(detail.startLabel, 'frame 0');
+  assert.equal(detail.endLabel, 'frame 3');
+
+  const first = sampleLiveNetworkWindow(frames.slice(0, 1), windowFrames, 18, 'node');
+  assert.equal(first.startLabel, '');
+  assert.equal(first.endLabel, 'frame 0');
+  assert.deepEqual(first.upSamples.slice(-2), [null, 1]);
+  const empty = sampleLiveNetworkWindow([], windowFrames, 18);
+  assert.equal(empty.endLabel, '');
+  assert.equal(empty.upSamples.at(-1), null);
 });

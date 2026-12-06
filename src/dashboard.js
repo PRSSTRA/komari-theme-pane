@@ -19,6 +19,7 @@ import {
   normalizeRefreshInterval,
 } from './komari.js';
 import { loadNodeHistory } from './history.js';
+import { liveNetworkWindowSize, sampleLiveNetworkWindow } from './live-network.js';
 import { continentForRegion } from './country-continents.js';
 import {
   createGlobalLoader,
@@ -2459,51 +2460,16 @@ function fmtRateTick(mbps) {
   return `${gb >= 10 ? Math.round(gb) : gb.toFixed(1)}G`;
 }
 
-function calcRateCeiling(arr) {
-  const peak = arr.reduce((max, v) => (Number.isFinite(v) && v > max ? v : max), 0);
-  if (peak < 1) {
-    const kbPeak = Math.max(10, peak * 1024);
-    const kbStep = kbPeak >= 500 ? 200 : kbPeak >= 200 ? 100 : kbPeak >= 80 ? 50 : kbPeak >= 20 ? 20 : 10;
-    return (Math.ceil((kbPeak * 1.15) / kbStep) * kbStep) / 1024;
-  }
-  const rawMax = Math.max(2, peak);
-  const step = rawMax >= 800 ? 200 : rawMax >= 400 ? 100 : rawMax >= 200 ? 50 : rawMax >= 80 ? 20 : rawMax >= 30 ? 10 : rawMax >= 10 ? 5 : 2;
-  return Math.ceil((rawMax * 1.15) / step) * step;
-}
-
 const netTelemetry = {
   hoveredKind: null,
   hoveredCol: -1,
   frames: [],
 };
 
-function liveNetworkColumns(width) {
-  return Math.max(18, Math.ceil((width + 2.5) / 8) + 1);
-}
-
-function liveNetworkWindow(cols, nodeId = null, windowCols = cols) {
-  const { frames } = netTelemetry;
-  const count = Math.min(windowCols, frames.length);
-  const first = frames.length - count;
-  // Keep both ends of the time window when the detail grid has fewer columns.
-  const visibleCols = count > 1 ? Math.max(2, Math.min(cols, count, Math.ceil(count * cols / windowCols))) : count;
-  const upSamples = Array(cols).fill(null);
-  const downSamples = Array(cols).fill(null);
-  const times = Array(cols).fill("");
-  for (let i = 0; i < visibleCols; i++) {
-    const offset = visibleCols > 1 ? Math.round(i * (count - 1) / (visibleCols - 1)) : 0;
-    const frame = frames[first + offset];
-    const column = cols - visibleCols + i;
-    const rates = nodeId === null ? frame : frame.byNode.get(nodeId);
-    times[column] = frame.time;
-    upSamples[column] = rates?.up ?? null;
-    downSamples[column] = rates?.down ?? null;
-  }
-  return {
-    upSamples, downSamples, times,
-    startLabel: count > 1 ? frames[first].time : "",
-    endLabel: frames.at(-1)?.time ?? "",
-  };
+function positionLiveNetworkTimeRow(row, baselineY, rightInset) {
+  if (!row) return;
+  row.style.top = `${Math.round(baselineY + 7)}px`;
+  row.style.insetInlineEnd = `${rightInset}px`;
 }
 
 let netUnifiedMeta = null;
@@ -2623,10 +2589,9 @@ function drawNetSlatsChartCanvas() {
   const plotCols = Math.max(12, cols - tickCols);
   const guideEndX = Math.max(0, originX + plotCols * pitchX - gapX + 4);
 
-  const { upSamples, downSamples, times, startLabel, endLabel } = liveNetworkWindow(plotCols);
-
-  const upMax = calcRateCeiling(upSamples);
-  const downMax = calcRateCeiling(downSamples);
+  const windowFrames = liveNetworkWindowSize(W);
+  const { upSamples, downSamples, times, startLabel, endLabel, upMax, downMax } =
+    sampleLiveNetworkWindow(netTelemetry.frames, windowFrames, plotCols);
 
   netUnifiedMeta = {
     cols,
@@ -2752,7 +2717,8 @@ function drawNetSlatsChartCanvas() {
   const safeUpMidTop = Math.max(safeUpMaxTop + 13, upBarMidY - 11);
   if (upYMaxRow) upYMaxRow.style.top = `${safeUpMaxTop}px`;
   if (upYMidRow) upYMidRow.style.top = `${safeUpMidTop}px`;
-  if (upXRow) upXRow.style.top = `${Math.round(upBaseLineY + 7)}px`;
+  const timeRightInset = W - guideEndX;
+  positionLiveNetworkTimeRow(upXRow, upBaseLineY, timeRightInset);
 
   const downHeader = document.getElementById("net-down-header");
   const downYMaxRow = document.getElementById("net-down-ymax-row");
@@ -2764,7 +2730,7 @@ function drawNetSlatsChartCanvas() {
   if (downHeader) downHeader.style.top = `${downHeaderY}px`;
   if (downYMaxRow) downYMaxRow.style.top = `${safeDownMaxTop}px`;
   if (downYMidRow) downYMidRow.style.top = `${safeDownMidTop}px`;
-  if (downXRow) downXRow.style.top = `${Math.round(downBaseLineY + 7)}px`;
+  positionLiveNetworkTimeRow(downXRow, downBaseLineY, timeRightInset);
 
   const setTxt = (id, txt) => {
     const el = document.getElementById(id);
@@ -2818,7 +2784,7 @@ function renderSummary({ draw = true } = {}) {
         <div id="net-up-ymid-row" class="pointer-events-none absolute inset-x-0 z-10 px-4 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="net-up-ymid"></span>
         </div>
-        <div id="net-up-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between px-4 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
+        <div id="net-up-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-4 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="net-up-xstart"></span>
           <span id="net-up-xend"></span>
         </div>
@@ -2834,7 +2800,7 @@ function renderSummary({ draw = true } = {}) {
         <div id="net-down-ymid-row" class="pointer-events-none absolute inset-x-0 z-10 px-4 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="net-down-ymid"></span>
         </div>
-        <div id="net-down-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between px-4 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
+        <div id="net-down-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-4 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="net-down-xstart"></span>
           <span id="net-down-xend"></span>
         </div>
@@ -4083,6 +4049,19 @@ function syncGroupTabsFade(container) {
   container.setAttribute("data-fade-right", String(container.scrollLeft < maxScroll - 4));
 }
 
+function revealGroupTab(container, tab) {
+  if (container.scrollWidth <= container.clientWidth) return;
+  const { left, right } = tab.getBoundingClientRect();
+  const start = container.getBoundingClientRect().left + container.clientLeft;
+  const end = start + container.clientWidth;
+  if ((left >= start && right <= end) || (left <= start && right >= end)) return;
+  const fromStart = left - start;
+  const fromEnd = right - end;
+  const delta = Math.abs(fromStart) < Math.abs(fromEnd) ? fromStart : fromEnd;
+  const smooth = window.matchMedia("(prefers-reduced-motion: no-preference)").matches;
+  container.scrollBy({ left: delta, behavior: smooth ? "smooth" : "instant" });
+}
+
 function renderGroups() {
   const counts = Object.assign(Object.create(null), { ALL: state.nodes.length });
   state.nodes.forEach((n) => {
@@ -4136,7 +4115,7 @@ function renderGroups() {
     container.querySelectorAll("[data-group]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.group = btn.getAttribute("data-group");
-        btn.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
+        revealGroupTab(container, btn);
         renderAll();
       });
     });
@@ -4196,7 +4175,7 @@ function renderCardGrid(list) {
               ${renderNodeBadge(`
                 <span data-m-dot aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style="background: ${dotColor};"></span>
                 <span data-m-uptime>${n.online ? formatUptime(n.uptimeSec) : t("offline")}</span>
-              `, { classes: "mono-num" })}
+              `, { classes: n.online ? "mono-num" : "mono-num km-node-badge-offline" })}
             </div>
 
             <div class="grid ${compact ? "grid-cols-3 gap-2.5" : roomy ? "grid-cols-1 gap-2.5" : "grid-cols-1 gap-2"}">
@@ -5590,12 +5569,11 @@ function drawDetailNetSlatsCanvas() {
   const guideEndX = Math.max(0, originX + plotCols * pitchX - gapX + 4);
 
   const homeWidth = document.getElementById("network-traffic-cell")?.offsetWidth || W;
-  const { upSamples, downSamples, times, startLabel, endLabel } = liveNetworkWindow(plotCols, node.uuid, liveNetworkColumns(homeWidth));
+  const windowFrames = liveNetworkWindowSize(homeWidth);
+  const { upSamples, downSamples, times, startLabel, endLabel, upMax, downMax } =
+    sampleLiveNetworkWindow(netTelemetry.frames, windowFrames, plotCols, node.uuid);
   const isDark = state.theme === "dark";
   const grid = SLAT_GRID[state.theme];
-
-  const upMax = calcRateCeiling(upSamples);
-  const downMax = calcRateCeiling(downSamples);
 
   detailNetMeta = {
     cols, plotCols, upBaseRow, downBaseRow, splitRow, originX, originY, pitchX, pitchY, slatW,
@@ -5693,11 +5671,12 @@ function drawDetailNetSlatsCanvas() {
   const safeDownMidTop = Math.max(safeDownMaxTop + 13, downBarMidY - 11);
   setPos("dnet-up-ymax-row", safeUpMaxTop);
   setPos("dnet-up-ymid-row", safeUpMidTop);
-  setPos("dnet-up-x-row", Math.round(upBaseLineY + 7));
+  const timeRightInset = W - guideEndX;
+  positionLiveNetworkTimeRow(document.getElementById("dnet-up-x-row"), upBaseLineY, timeRightInset);
   setPos("dnet-down-header", downHeaderY);
   setPos("dnet-down-ymax-row", safeDownMaxTop);
   setPos("dnet-down-ymid-row", safeDownMidTop);
-  setPos("dnet-down-x-row", Math.round(downBaseLineY + 7));
+  positionLiveNetworkTimeRow(document.getElementById("dnet-down-x-row"), downBaseLineY, timeRightInset);
   setTxt("dnet-up-ymax", fmtRateTick(upMax));
   setTxt("dnet-up-ymid", fmtRateTick(upMax * 0.5));
   setTxt("dnet-up-xstart", startLabel);
@@ -6049,7 +6028,7 @@ function renderDetailModal({ readoutsOnly = false, invoker } = {}) {
 
         <div id="dnet-up-ymax-row" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);"><span id="dnet-up-ymax"></span></div>
         <div id="dnet-up-ymid-row" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);"><span id="dnet-up-ymid"></span></div>
-        <div id="dnet-up-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between px-3.5 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
+        <div id="dnet-up-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-3.5 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="dnet-up-xstart"></span>
           <span id="dnet-up-xend"></span>
         </div>
@@ -6061,7 +6040,7 @@ function renderDetailModal({ readoutsOnly = false, invoker } = {}) {
 
         <div id="dnet-down-ymax-row" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);"><span id="dnet-down-ymax"></span></div>
         <div id="dnet-down-ymid-row" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight" style="color: var(--sg-tick-fg); text-shadow: var(--sg-tick-shadow);"><span id="dnet-down-ymid"></span></div>
-        <div id="dnet-down-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between px-3.5 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
+        <div id="dnet-down-x-row" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-3.5 mono-num text-[9px] leading-none" style="color: var(--sg-subtle-fg); text-shadow: var(--sg-tick-shadow);">
           <span id="dnet-down-xstart"></span>
           <span id="dnet-down-xend"></span>
         </div>

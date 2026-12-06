@@ -1,0 +1,52 @@
+export function liveNetworkWindowSize(width) {
+  return Math.max(18, Math.ceil((width + 2.5) / 8) + 1);
+}
+
+function calcRateCeiling(peak) {
+  if (peak < 1) {
+    const kbPeak = Math.max(10, peak * 1024);
+    const kbStep = kbPeak >= 500 ? 200 : kbPeak >= 200 ? 100 : kbPeak >= 80 ? 50 : kbPeak >= 20 ? 20 : 10;
+    return (Math.ceil((kbPeak * 1.15) / kbStep) * kbStep) / 1024;
+  }
+  const rawMax = Math.max(2, peak);
+  const step = rawMax >= 800 ? 200 : rawMax >= 400 ? 100 : rawMax >= 200 ? 50 : rawMax >= 80 ? 20 : rawMax >= 30 ? 10 : rawMax >= 10 ? 5 : 2;
+  return Math.ceil((rawMax * 1.15) / step) * step;
+}
+
+export function sampleLiveNetworkWindow(frames, windowFrames, plotCols, nodeId = null) {
+  const count = Math.min(windowFrames, frames.length);
+  const first = frames.length - count;
+  // Right-align partial history and keep both ends when compressing the window.
+  const visibleCols = count > 1 ? Math.max(2, Math.min(plotCols, count, Math.ceil(count * plotCols / windowFrames))) : count;
+  const firstCol = plotCols - visibleCols;
+  const upSamples = Array(plotCols).fill(null);
+  const downSamples = Array(plotCols).fill(null);
+  const times = Array(plotCols).fill("");
+  let sample = 0;
+  let nextOffset = 0;
+  let upPeak = 0;
+  let downPeak = 0;
+  for (let offset = 0; offset < count; offset++) {
+    const frame = frames[first + offset];
+    const rates = nodeId === null ? frame : frame.byNode.get(nodeId);
+    const up = rates?.up ?? null;
+    const down = rates?.down ?? null;
+    // Base the scale on the entire window, not on the columns that fit the canvas.
+    if (Number.isFinite(up) && up > upPeak) upPeak = up;
+    if (Number.isFinite(down) && down > downPeak) downPeak = down;
+    if (offset === nextOffset) {
+      const column = firstCol + sample++;
+      upSamples[column] = up;
+      downSamples[column] = down;
+      times[column] = frame.time;
+      if (sample < visibleCols) nextOffset = Math.round(sample * (count - 1) / (visibleCols - 1));
+    }
+  }
+  return {
+    upSamples, downSamples, times,
+    upMax: calcRateCeiling(upPeak),
+    downMax: calcRateCeiling(downPeak),
+    startLabel: count > 1 ? frames[first].time : "",
+    endLabel: frames.at(-1)?.time ?? "",
+  };
+}
