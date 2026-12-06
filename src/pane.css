@@ -860,6 +860,12 @@ html:not(.dark) .sg-flag {
 #hero-wordmark-wrap[data-overlap="false"] {
   margin-bottom: 0.25rem;
 }
+#sg-stage[data-hero-wordmark="false"] #hero-wordmark-wrap {
+  display: none;
+}
+#sg-stage[data-hero-wordmark="false"] .km-main {
+  padding-top: 1rem;
+}
 .sg-hero-wordmark {
   position: relative;
   font-size: var(--sg-wordmark-size, clamp(1.3rem, 5.8vw, 4.15rem));

@@ -67,6 +67,7 @@ const defaultPreferences = {
   show_traffic_bar: false,
   show_load_temp: false,
   reduce_transparency: false,
+  show_hero_wordmark: true,
   mobile_overview_inline: true,
 };
 
@@ -111,6 +112,7 @@ function readDisplayOverrides({ displayOverrides, settings }) {
 
 let displayOverrides = readDisplayOverrides(preferences);
 let siteDisplayDefaults = {};
+let siteMobileWordmarkDefault = false;
 let telemetryCtrl = null;
 
 function readSiteDisplayDefaults(settings) {
@@ -122,12 +124,26 @@ function readSiteDisplayDefaults(settings) {
     show_summary_bar: settings.default_show_network,
     show_event_feed: settings.default_show_events,
     show_solar_terminator: settings.default_show_terminator,
+    show_hero_wordmark: settings.default_show_wordmark,
     mobile_overview_inline: settings.default_mobile_overview_inline,
   });
 }
 
+function readSiteMobileWordmarkDefault(settings) {
+  return typeof settings?.default_mobile_show_wordmark === "boolean"
+    ? settings.default_mobile_show_wordmark
+    : false;
+}
+
 function applyDisplayPreferences() {
   Object.assign(state.settings, defaultPreferences, siteDisplayDefaults, displayOverrides);
+  if (!Object.hasOwn(displayOverrides, "show_hero_wordmark")) {
+    state.settings.show_hero_wordmark = state.mobileAppMode
+      ? siteMobileWordmarkDefault
+      : (Object.hasOwn(siteDisplayDefaults, "show_hero_wordmark")
+        ? siteDisplayDefaults.show_hero_wordmark
+        : defaultPreferences.show_hero_wordmark);
+  }
   const intervalMs = normalizeRefreshInterval(state.settings.refresh_interval, DEFAULT_REFRESH_SECONDS) * 1000;
   if (telemetryCtrl) {
     telemetryCtrl.setIntervalMs(intervalMs);
@@ -331,17 +347,17 @@ const SORT_OPTIONS = [
   {
     value: "weight",
     key: "sortWeight",
-    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg>`,
+    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="M11 4h10"/><path d="M11 8h7"/><path d="M11 12h4"/></svg>`,
   },
   {
     value: "cpu",
     key: "sortCpu",
-    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/></svg>`,
+    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>`,
   },
   {
     value: "ram",
     key: "sortRam",
-    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="10" rx="2"/><path d="M7 16v3m5-3v3m5-3v3M7 10v2m4-2v2m4-2v2"/></svg>`,
+    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="10" rx="2"/><path d="M7 16v3m5-3v3m5-3v3M8 10v2m4-2v2m4-2v2"/></svg>`,
   },
   {
     value: "net",
@@ -351,7 +367,7 @@ const SORT_OPTIONS = [
   {
     value: "traffic",
     key: "sortTraffic",
-    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>`,
+    icon: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/></svg>`,
   },
 ];
 
@@ -2419,7 +2435,7 @@ function renderEventFeed() {
           listClass: "inline-flex h-9 shrink-0",
           attr: "data-evfilter",
           options: [
-            ["all", "", `<svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>`],
+            ["all", "", `<svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>`],
             ["alert", "", `<svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.27 4.99 2.84 18a2 2 0 0 0 1.74 3h14.84a2 2 0 0 0 1.74-3L13.73 4.99a2 2 0 0 0-3.46 0ZM12 9v4m0 4h.01"/></svg>`],
           ],
         })}
@@ -3357,7 +3373,7 @@ function renderSortSelect({ restoreFocus = false } = {}) {
           <span data-sort-icon class="inline-flex items-center">${opt.icon}</span>
           <span>${t(opt.key)}</span>
         </span>
-        <svg data-sort-check class="h-3.5 w-3.5 shrink-0 transition-opacity duration-150" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
+        <svg data-sort-check class="h-3.5 w-3.5 shrink-0 transition-opacity duration-150" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
       </button>
     `).join("")}`;
 
@@ -3392,8 +3408,8 @@ function renderSortSelect({ restoreFocus = false } = {}) {
 
 const VIEW_OPTION_ICONS = {
   show_offline_first: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
-  show_total_traffic: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>`,
-  show_traffic_bar: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="9" width="20" height="6" rx="3"/><path d="M6 12h7"/></svg>`,
+  show_total_traffic: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/></svg>`,
+  show_traffic_bar: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h7v8H6a4 4 0 0 1 0-8Z" fill="currentColor" stroke="none"/><rect x="2" y="8" width="20" height="8" rx="4"/></svg>`,
   show_tags: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".75" fill="currentColor"/></svg>`,
   show_load_temp: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></svg>`,
   show_pricing: `<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>`,
@@ -3669,13 +3685,44 @@ function renderSiteNotice(notice) {
   bar.classList.toggle("flex", visible);
 }
 
+const heroWordmarkCtrl = {
+  runId: 0,
+  holdTimer: 0,
+  rafId: 0,
+};
+
+function syncHeroWordmarkControl() {
+  const show = Boolean(state.settings.show_hero_wordmark);
+  document.getElementById("sg-stage")?.setAttribute("data-hero-wordmark", String(show));
+  const wrap = document.getElementById("hero-wordmark-wrap");
+  if (wrap) wrap.hidden = !show;
+  if (!show) clearHeroWordmarkTimers();
+
+  const sw = document.getElementById("sw-hero-wordmark");
+  if (sw) {
+    sw.setAttribute("aria-checked", String(show));
+    sw.toggleAttribute("data-checked", show);
+  }
+  const editor = document.getElementById("hero-title-editor");
+  if (editor) {
+    editor.classList.toggle("hidden", !state.loggedIn);
+    editor.classList.toggle("flex", state.loggedIn);
+    editor.classList.toggle("pointer-events-none", !show);
+    editor.classList.toggle("opacity-45", !show);
+    editor.inert = !show;
+  }
+}
+
 function syncOverviewMergeLabel() {
   const el = document.getElementById("drawer-overview-merge-label");
   if (!el) return;
   const isZh = state.lang === "zh-CN";
-  el.textContent = state.mobileAppMode
+  const isMobile = Boolean(state.mobileAppMode);
+  el.textContent = isMobile
     ? (isZh ? "合并概览与节点" : "Merge Overview & Nodes")
     : (isZh ? "窄屏合并概览" : "Merge Narrow Overview");
+  document.getElementById("drawer-overview-merge-icon-narrow")?.classList.toggle("hidden", isMobile);
+  document.getElementById("drawer-overview-merge-icon-mobile")?.classList.toggle("hidden", !isMobile);
 }
 
 function renderHeader() {
@@ -3732,7 +3779,8 @@ function renderHeader() {
     managedBtn.setAttribute("title", titleTxt);
     managedBtn.setAttribute("aria-label", titleTxt);
   }
-  document.getElementById("btn-reset-display").textContent = bilingual("恢复站点默认", "Restore site defaults");
+  const resetDisplayLabel = document.getElementById("btn-reset-display-label");
+  if (resetDisplayLabel) resetDisplayLabel.textContent = bilingual("恢复站点默认", "Restore site defaults");
 
   const authBtn = document.getElementById("btn-auth");
   const adminLink = document.getElementById("btn-admin");
@@ -3757,11 +3805,8 @@ function renderHeader() {
   setSimpleTxt("btn-auth-cancel", isZh ? "取消" : "Cancel");
   setSimpleTxt("auth-submit-label", isZh ? "登录" : "Sign in");
 
-  // Only show custom hero_title & pinned_nodes fields inside Theme Drawer when logged in
-  const heroField = document.getElementById("hero-title-field");
-  if (heroField) {
-    heroField.classList.toggle("hidden", !state.loggedIn);
-  }
+  // Sync Hero Wordmark visibility switch (all visitors) & custom title editor (logged-in admins only)
+  syncHeroWordmarkControl();
   const pinnedField = document.getElementById("pinned-nodes-field");
   if (pinnedField) {
     pinnedField.classList.toggle("hidden", !state.loggedIn);
@@ -3840,7 +3885,7 @@ function renderHeader() {
   });
 
   const heroLbl = document.getElementById("drawer-hero-label");
-  if (heroLbl) heroLbl.textContent = isZh ? "顶部自定义标语" : "Hero Wordmark";
+  if (heroLbl) heroLbl.textContent = isZh ? "顶部标语" : "Hero Wordmark";
 
   // Render Panel-Grouped Managed Settings Cards once per language, then patch switches & tabs in-place for smooth animations
   const swContainer = document.getElementById("managed-switches");
@@ -3857,7 +3902,8 @@ function renderHeader() {
       <div class="border rounded-md p-3.5">
         <div class="flex items-center justify-between gap-3">
           <span class="inline-flex items-center gap-1.5 text-xs font-semibold tracking-tight" style="color: var(--foreground);">
-            <svg class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>
+            <svg id="drawer-overview-merge-icon-narrow" aria-hidden="true" class="h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="4" width="11" height="11" rx="2"/><path d="M1.3 4.2h.2a1.3 1.3 0 0 1 1.3 1.3v8a1.3 1.3 0 0 1-1.3 1.3h-.2"/><path d="M22.7 4.2h-.2a1.3 1.3 0 0 0-1.3 1.3v8a1.3 1.3 0 0 0 1.3 1.3h.2"/><path d="M6.5 19.5h.01"/><path d="M10.3 19.5h3.4"/><path d="M17.5 19.5h.01"/></svg>
+            <svg id="drawer-overview-merge-icon-mobile" aria-hidden="true" class="hidden h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="3" width="11" height="8" rx="1.8"/><path d="M1.3 3.2h.2a1.3 1.3 0 0 1 1.3 1.3v5a1.3 1.3 0 0 1-1.3 1.3h-.2"/><path d="M22.7 3.2h-.2a1.3 1.3 0 0 0-1.3 1.3v5a1.3 1.3 0 0 0 1.3 1.3h.2"/><rect x="3" y="15" width="18" height="6" rx="1.8"/></svg>
             <span id="drawer-overview-merge-label"></span>
           </span>
           ${swHtml("mobile_overview_inline", "drawer-overview-merge-label")}
@@ -6057,7 +6103,7 @@ function renderDetailModal({ readoutsOnly = false, invoker } = {}) {
           </button>
           <span id="detail-copy-status" role="status" class="sr-only"></span>
           <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" aria-label="${bilingual("关闭", "Close")}" autofocus class="sg-touch-close rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center">
-            <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
       </div>
@@ -7020,6 +7066,7 @@ if (mediaDark && mediaDark.addEventListener) {
 document.getElementById("btn-view-card").addEventListener("click", () => setDisplayPreferences({ view: "card" }));
 document.getElementById("btn-view-table").addEventListener("click", () => setDisplayPreferences({ view: "table" }));
 document.getElementById("btn-reset-display").addEventListener("click", () => {
+  const prevWordmark = Boolean(state.settings.show_hero_wordmark);
   displayOverrides = {};
   setMapOverlapMode("cluster");
   overviewCarousel.userInteracted = false;
@@ -7029,6 +7076,9 @@ document.getElementById("btn-reset-display").addEventListener("click", () => {
   applyDisplayPreferences();
   storePreferences({ displayOverrides, mapOverlapMode: state.mapOverlapMode });
   renderAll();
+  if (!prevWordmark && state.settings.show_hero_wordmark) {
+    requestAnimationFrame(() => initHeroWordmarkShuffle());
+  }
 });
 document.getElementById("btn-lang").addEventListener("click", () => {
   state.lang = state.lang === "zh-CN" ? "en" : "zh-CN";
@@ -7788,18 +7838,24 @@ function setMobileTab(nextTab) {
 function syncMobileAppMode() {
   const isMobile = Boolean(mobileAppMedia && mobileAppMedia.matches);
   const changed = state.mobileAppMode !== isMobile;
+  const prevWordmark = Boolean(state.settings.show_hero_wordmark);
   state.mobileAppMode = isMobile;
+  applyDisplayPreferences();
   const stage = document.getElementById("sg-stage");
   stage?.setAttribute("data-mobile-app", String(isMobile));
   if (isIOSSafariBrowser) stage?.setAttribute("data-ios-safari", "true");
   else stage?.removeAttribute("data-ios-safari");
   stage?.setAttribute("data-mobile-tab", state.mobileTab);
   stage?.setAttribute("data-mobile-overview", state.settings.mobile_overview_inline ? "inline" : "tab");
+  syncHeroWordmarkControl();
 
   portalMobileMenus(isMobile);
   const wordmarkWrap = document.getElementById("hero-wordmark-wrap");
   if (wordmarkWrap) {
     wordmarkWrap.dataset.overlap = String(isMobile ? true : state.hasHero);
+  }
+  if (!prevWordmark && state.settings.show_hero_wordmark) {
+    renderStaticHeroWordmark(getConfiguredHeroTitle(), false);
   }
   if (changed) {
     overviewCarousel.lastLayoutSig = "";
@@ -8598,12 +8654,6 @@ window.addEventListener("resize", () => {
 // Exact tuned Shuffle params: shuffleDirection="up", animationMode="random", duration=0.9s,
 // maxDelay=0.45s, scrambleCharset="qertyuiopasdfhjklzxcvbn", motionBlur=true,
 // shuffleTimes=2, ease="expo.out", triggerOnHover=false (keeps System font & smoky ink)
-const heroWordmarkCtrl = {
-  runId: 0,
-  holdTimer: 0,
-  rafId: 0,
-};
-
 function getConfiguredHeroTitle() {
   const raw = (state.settings.hero_title || "").trim();
   return raw || "Komari Pane";
@@ -9059,6 +9109,10 @@ function runHeroShuffleTransition(fromText, toText, runId, holdBeforeMorphMs = 0
 function initHeroWordmarkShuffle({ startLeadMs = 0 } = {}) {
   const runId = clearHeroWordmarkTimers();
   const targetTitle = getConfiguredHeroTitle();
+  if (!state.settings.show_hero_wordmark) {
+    renderStaticHeroWordmark(targetTitle, false);
+    return;
+  }
   const offlineCount = state.nodes.filter((n) => !n.online).length;
 
   if (offlineCount > 0) {
@@ -9066,6 +9120,18 @@ function initHeroWordmarkShuffle({ startLeadMs = 0 } = {}) {
   } else {
     runHeroShuffleTransition(null, targetTitle, runId, 0, { startLeadMs });
   }
+}
+
+// Bind hero wordmark visibility toggle (desktop & mobile, all visitors)
+const swHeroWordmark = document.getElementById("sw-hero-wordmark");
+if (swHeroWordmark) {
+  swHeroWordmark.addEventListener("click", () => {
+    const nextVal = !state.settings.show_hero_wordmark;
+    setDisplayPreferences({ show_hero_wordmark: nextVal });
+    if (nextVal) {
+      requestAnimationFrame(() => initHeroWordmarkShuffle());
+    }
+  });
 }
 
 // Bind custom hero_title input (editable only when logged in) & replay button inside Managed Settings Drawer
@@ -9244,6 +9310,7 @@ async function refreshDashboard() {
     loading_effect: normalizeEffect(settings.loading_effect ?? 'drive'),
   };
   siteDisplayDefaults = readSiteDisplayDefaults(settings);
+  siteMobileWordmarkDefault = readSiteMobileWordmarkDefault(settings);
   applyDisplayPreferences();
   featuredPingTaskOrder = readFeaturedPingTaskOrder(settings.featured_ping_tasks);
   cacheLoadingEffect(state.settings.loading_effect);
