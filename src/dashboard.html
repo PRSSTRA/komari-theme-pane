@@ -128,22 +128,22 @@
 
     <!-- Unified Server List Block (Fluid full-width Solid Glass Panel: Options Toolbar + Node Cards/Table seamlessly merged without separator) -->
     <section id="nodes-panel" data-slot="panel" class="glass-panel relative isolate z-20 flex w-full flex-col rounded-lg">
-      <!-- Integrated Filter & View Toolbar Header (no bottom separator; monotonic narrow-down: icon-only first at <md, then wrap) -->
-      <div id="toolbar-section" class="relative z-20 flex flex-col gap-2.5 px-4 pt-3.5 pb-3 xl:flex-row xl:items-center xl:justify-between">
+      <!-- Desktop flex lines fill in order: group tray, search, then the action group. -->
+      <div id="toolbar-section" class="relative z-20 flex flex-col gap-2.5 px-4 pt-3.5 pb-3 md:flex-row md:flex-wrap md:items-center">
         <!-- Group Tabs inside Solid Glass recessed tray (single-row on sm+, symmetrical 2-col grid on <sm) -->
-        <div class="w-full min-w-0 sm:w-auto sm:max-w-full sm:self-start">
+        <div class="w-full min-w-0 sm:w-auto sm:max-w-full sm:self-start md:grow md:self-auto">
           <div id="group-tabs" data-slot="tabs-list" data-variant="default" role="tablist" class="inline-flex items-center gap-0.5 rounded-lg bg-muted p-[3px] sg-scroll-none h-9 max-w-full flex-nowrap overflow-x-auto"></div>
         </div>
 
-        <div class="sg-toolbar-controls flex w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 xl:w-auto xl:flex-nowrap xl:justify-end">
-          <!-- Solid Glass InputGroup (fills available width on medium/narrow screens) -->
-          <div data-slot="input-group" class="rounded-lg border transition-colors flex h-9 min-w-[180px] flex-1 items-center gap-2 px-3 xl:w-56 xl:flex-initial">
+        <!-- Keep the controls wrapper for narrow layouts; on desktop let search and actions wrap separately. -->
+        <div class="sg-toolbar-controls flex w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 md:contents">
+          <div data-slot="input-group" class="rounded-lg border transition-colors flex h-9 min-w-[180px] flex-1 items-center gap-2 px-3 md:w-56 md:min-w-0 md:max-w-full md:flex-none">
             <svg class="h-3.5 w-3.5 shrink-0" style="color: var(--sg-subtle-fg);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
             <input data-slot="input-group-control" id="search-input" type="text" placeholder="搜索节点、地区、CPU、标签…" class="w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" />
           </div>
 
-          <!-- Action Controls Group (min-w-0 flex-wrap allows Sort to wrap cleanly on ultra-narrow viewports) -->
-          <div class="sg-toolbar-actions flex max-w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
+          <!-- Keep actions together unless they exceed the full toolbar width. -->
+          <div class="sg-toolbar-actions flex max-w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 md:w-max">
             <!-- Solid Glass Outline Toggle -->
             <button id="btn-online-only" type="button" data-tactile="tap" data-slot="toggle" data-variant="outline" aria-pressed="false" class="group/online-filter rounded-lg cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-input text-muted-foreground hover:text-foreground aria-pressed:text-foreground inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium">
               <span aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px] bg-(--sg-success) group-aria-pressed/online-filter:hidden"></span>
