@@ -987,6 +987,10 @@ html:not(.dark) .sg-flag {
 .sg-node-offline .sg-flag {
   filter: saturate(0.45);
 }
+.sg-node-offline .km-node-badge {
+  color: var(--sg-danger);
+  border-color: color-mix(in oklch, var(--sg-danger) 28%, transparent);
+}
 
 .sg-event-row {
   transition: background-color 110ms ease;

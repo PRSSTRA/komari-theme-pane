@@ -40,7 +40,11 @@ export function bindTooltips(tip) {
     if (tip.matches(':popover-open')) tip.hidePopover();
   }
 
+  const coarseTouchMedia = window.matchMedia ? window.matchMedia('(hover: none) and (pointer: coarse)') : null;
+  let lastPointerType = '';
+
   function enter(event, target = event.target) {
+    if (coarseTouchMedia?.matches || (event.type === 'focusin' && lastPointerType === 'touch')) return;
     const next = target.closest('[title], [data-tooltip]');
     if (next === trigger) return;
     hide();
@@ -66,6 +70,7 @@ export function bindTooltips(tip) {
   }
 
   document.addEventListener('pointerover', event => {
+    lastPointerType = event.pointerType;
     if (event.pointerType === 'touch') return;
     document.documentElement.toggleAttribute('data-pointer-hover', true);
     enter(event, hoverTarget(event.target));
@@ -76,9 +81,13 @@ export function bindTooltips(tip) {
   });
   document.addEventListener('focusout', hide);
   document.addEventListener('pointerdown', event => {
+    lastPointerType = event.pointerType;
     if (event.pointerType === 'touch') document.documentElement.removeAttribute('data-pointer-hover');
     hide();
   });
   document.addEventListener('scroll', hide, true);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
+  document.addEventListener('keydown', event => {
+    lastPointerType = 'keyboard';
+    if (event.key === 'Escape') hide();
+  });
 }
