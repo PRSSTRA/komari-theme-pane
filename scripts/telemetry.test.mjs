@@ -55,6 +55,256 @@ test('hiding the page during a stalled WebSocket handshake still allows recovery
   assert.deepEqual(snapshots.map(snapshot => snapshot.online), [['node']]);
 });
 
+function loadSeries(metric_key, interval_seconds, points, entity_id = 'node') {
+  return { entity_id, metric_key, interval_seconds, downsampled: true, points };
+}
+
+function metricResponse(series) {
+  return Response.json({ jsonrpc: '2.0', id: 1, result: { series } });
+}
+
+const loadRecordsUrl = '/api/records/load?uuid=node&hours=1&load_type=all';
+
+function loadRecordsResponse(records) {
+  return Response.json({ status: 'success', data: { records } });
+}
+
+function metricStoreRecord(time, fields = {}) {
+  return { client: 'node', time: new Date(time).toISOString(), cpu: 60, ram: 40, ram_total: 0,
+    traffic_up: 0, traffic_down: 0, ...fields };
+}
+
+for (const [scenario, width, hasBucket] of [
+  ['complete minute rollups', 60_000, () => true],
+  ['one missing minute', 60_000, i => i !== 29],
+  ['a missing minute shorter than the narrow column pitch', 60_000, i => i !== 28],
+  ['two missing minutes between each record', 60_000, i => i % 3 === 0],
+  ['continuous five-minute rollups with a partially visible first bucket', 300_000, () => true],
+]) {
+  test(`1h load history: ${scenario}`, async (t) => {
+    const base = Date.UTC(2026, 0, 1, 11);
+    const start = base + 90_000;
+    const end = start + 3_600_000;
+    t.mock.timers.enable({ apis: ['Date'], now: end });
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (url === loadRecordsUrl) return loadRecordsResponse([metricStoreRecord(base)]);
+      assert.equal(url, '/api/rpc2');
+      const { method, params } = JSON.parse(init.body);
+      assert.equal(method, 'public:queryMetrics');
+      assert.deepEqual(params.metric_keys, ['cpu.usage', 'memory.used']);
+      assert.equal(params.entity_id, 'node');
+      assert.equal(params.aggregation, 'avg');
+      assert.equal(params.fill_empty, false);
+      assert.equal(params.max_points, 60);
+      assert.deepEqual([Date.parse(params.start), Date.parse(params.end)], [start, end]);
+      const points = value => {
+        const result = [];
+        // Komari floors the scan start to the backing tier, not the display window.
+        for (let time = Math.floor(start / width) * width; time <= end; time += width) {
+          const i = (time - base) / width;
+          if (hasBucket(i)) result.push({ time: new Date(time).toISOString(), value: value(i) });
+        }
+        return result;
+      };
+      return metricResponse([
+        loadSeries('cpu.usage', width / 1000, points(i => i === 4 ? null : i === 6 ? 0 : 30 + i)),
+        loadSeries('memory.used', width / 1000, points(i => i === 5 ? null : i === 6 ? 0 : 40)),
+      ]);
+    });
+
+    const history = await loadNodeHistory('node', 1, 'load');
+    for (const cols of [36, 84, 180]) {
+      const { cpu, ram, buckets } = history.sample(cols, 100);
+      for (let column = 0; column < cols; column++) {
+        const center = start + (column + 0.5) * 3_600_000 / cols;
+        const i = Math.floor((center - base) / width);
+        const index = buckets.columns[column];
+        if (!hasBucket(i)) {
+          assert.equal(index, -1, `${cols} columns: missing bucket ${i}`);
+          continue;
+        }
+        assert.notEqual(index, -1, `${cols} columns: observed bucket ${i}`);
+        assert.deepEqual([cpu[index], ram[index]], [
+          i === 4 ? null : i === 6 ? 0 : 30 + i, i === 5 ? null : i === 6 ? 0 : 40,
+        ]);
+        assert.deepEqual([buckets.starts[index], buckets.ends[index]], [
+          Math.max(start, base + i * width), Math.min(end, base + (i + 1) * width),
+        ], `${cols} columns: hover range for bucket ${i}`);
+      }
+    }
+  });
+}
+
+test('1h load history excludes buckets starting at the right edge and leaves unobserved columns unmapped', async (t) => {
+  const end = Date.UTC(2026, 0, 1, 12);
+  const start = end - 3_600_000;
+  t.mock.timers.enable({ apis: ['Date'], now: end });
+  const points = [[start - 60_000, 99], [start, 0], [start + 60_000, 40], [end, 99]]
+    .map(([time, value]) => ({ time: new Date(time).toISOString(), value }));
+  t.mock.method(globalThis, 'fetch', async url => url === loadRecordsUrl
+    ? loadRecordsResponse([metricStoreRecord(start)])
+    : metricResponse([
+      loadSeries('cpu.usage', 60, null),
+      loadSeries('memory.used', 60, points),
+    ]));
+  const history = await loadNodeHistory('node', 1, 'load');
+  const { buckets, cpu, ram } = history.sample(60);
+  const index = buckets.columns[0];
+  assert.notEqual(index, -1);
+  assert.deepEqual([cpu[index], ram[index]], [null, 0]);
+  assert.deepEqual([buckets.starts[index], buckets.ends[index]], [start, start + 60_000]);
+  assert.ok(buckets.columns.slice(1).every(bucket => bucket === -1));
+  assert.ok(!ram.includes(99));
+  assert.deepEqual(history.sample(60, 100).ram, [0, 40]);
+});
+
+for (const [mode, stride, drift, version] of [
+  ['dense non-UTC legacy minute ticks with jitter', 1, 4_500],
+  ['sparse non-UTC legacy minute ticks', 3, 0],
+  ['non-UTC 1.2.5 ticks with traffic fields', 1, 4_500, '1.2.5'],
+]) {
+  test(`1h load history: ${mode}`, async (t) => {
+    const start = Date.UTC(2026, 0, 1, 11);
+    const end = start + 3_600_000;
+    t.mock.timers.enable({ apis: ['Date'], now: end });
+    const records = [];
+    for (let i = 0; i < 60; i += stride) {
+      const time = start + i * 60_000 + 23_000 + (i % 2 ? drift : -drift);
+      records.push(version ? metricStoreRecord(time, { cpu: 20 + i, ram_total: 80 })
+        : { time: new Date(time).toISOString(), cpu: 20 + i, ram: 40, ram_total: 80 });
+    }
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      if (version && url === '/api/version') return Response.json({ status: 'success', data: { version } });
+      assert.equal(url, loadRecordsUrl);
+      return loadRecordsResponse(records);
+    });
+    const history = await loadNodeHistory('node', 1, 'load');
+    for (const cols of [36, 84, 180]) {
+      const { cpu, ram, buckets } = history.sample(cols, 100);
+      for (let c = 0; c < cols; c++) {
+        const time = start + (c + 0.5) * 3_600_000 / cols;
+        const observed = records.findIndex(record => Date.parse(record.time) > time);
+        const until = observed < 0 ? -1 : Date.parse(records[observed].time);
+        const from = stride === 1 && observed > 0 ? Date.parse(records[observed - 1].time) : until - 60_000;
+        const index = buckets.columns[c];
+        if (observed < 0 || time < from) {
+          assert.equal(index, -1);
+        } else {
+          assert.deepEqual([cpu[index], ram[index]], [20 + observed * stride, 50]);
+          assert.deepEqual([buckets.starts[index], buckets.ends[index]], [Math.max(start, from), until]);
+        }
+      }
+    }
+  });
+}
+
+test('1h load history uses dense 1.2.7 REST buckets and their historical RAM capacity', async (t) => {
+  const gib = 2 ** 30;
+  const start = Date.UTC(2026, 0, 1, 11);
+  t.mock.timers.enable({ apis: ['Date'], now: start + 3_600_000 });
+  const records = [];
+  for (let elapsed = 0; elapsed < 3_600_000; elapsed += 5000) {
+    const minute = Math.floor(elapsed / 60_000);
+    if (minute === 29) continue;
+    // Same percentage on either side of a mid-minute capacity change.
+    const total = elapsed < 30 * 60_000 + 30_000 ? 8 * gib : 4 * gib;
+    records.push(metricStoreRecord(start + elapsed, { ram: 0.75 * total, ram_total: total }));
+  }
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/api/version') return Response.json({ status: 'success', data: { version: '1.2.7' } });
+    assert.equal(url, loadRecordsUrl);
+    return loadRecordsResponse(records);
+  });
+  const history = await loadNodeHistory('node', 1, 'load');
+  for (const cols of [36, 84, 180]) {
+    const { cpu, ram, buckets } = history.sample(cols, 4 * gib);
+    for (let c = 0; c < cols; c++) {
+      const minute = Math.floor((c + 0.5) * 60 / cols);
+      const index = buckets.columns[c];
+      if (minute === 29) {
+        assert.equal(index, -1);
+      } else {
+        assert.deepEqual([cpu[index], ram[index]], [60, 75], `${cols} columns: minute ${minute}`);
+      }
+    }
+  }
+});
+
+test('1h load history keeps the actual missing UTC minute when POST RPC is blocked', async (t) => {
+  const start = Date.UTC(2026, 0, 1, 11);
+  t.mock.timers.enable({ apis: ['Date'], now: start + 3_600_000 });
+  const records = Array.from({ length: 60 }, (_, i) => i !== 29
+    ? metricStoreRecord(start + i * 60_000, { cpu: i === 18 ? 0 : 60, ram: i === 18 ? 0 : 40 })
+    : null).filter(Boolean);
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/api/rpc2') return new Response(null, { status: 403 });
+    if (url === '/api/version') return Response.json({ status: 'success', data: { version: '1.6.2' } });
+    assert.equal(url, loadRecordsUrl);
+    return loadRecordsResponse(records);
+  });
+  const { cpu, ram, buckets } = (await loadNodeHistory('node', 1, 'load')).sample(180, 100);
+  for (let c = 0; c < buckets.columns.length; c++) {
+    const i = Math.floor(c / 3);
+    const index = buckets.columns[c];
+    if (i === 29) {
+      assert.equal(index, -1);
+    } else {
+      assert.deepEqual([cpu[index], ram[index]], i === 18 ? [0, 0] : [60, 40]);
+      assert.equal(buckets.starts[index], start + i * 60_000);
+    }
+  }
+});
+
+test('1h load history only requests REST in the absence of metric-store records', async (t) => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, loadRecordsUrl);
+    return loadRecordsResponse(null);
+  });
+  const history = await loadNodeHistory('node', 1, 'load');
+  assert.equal(history.empty, true);
+  assert.ok(history.sample(36).buckets.columns.every(index => index === -1));
+});
+
+test('1h load history cancels an in-flight metrics request', async (t) => {
+  const controller = new AbortController();
+  const started = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', (url, { signal }) => {
+    if (url === loadRecordsUrl) return loadRecordsResponse([metricStoreRecord(Date.now() - 60_000)]);
+    assert.equal(url, '/api/rpc2');
+    started.resolve();
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  });
+  const pending = loadNodeHistory('node', 1, 'load', controller.signal);
+  await started.promise;
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+});
+
+test('1h load history preserves the original REST denial', async (t) => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, loadRecordsUrl);
+    return new Response(null, { status: 403 });
+  });
+  await assert.rejects(loadNodeHistory('node', 1, 'load'), /HTTP 403/);
+});
+
+test('longer load history still covers multi-minute rollups in 6h and 24h views', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1, 12) });
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const hours = Number(new URL(url, 'https://pane.test').searchParams.get('hours'));
+    const start = Date.now() - hours * 3_600_000;
+    const records = [20, 30, 40].map((cpu, i) => ({
+      cpu, ram: cpu, ram_total: 100, time: new Date(start + i * 300_000).toISOString(),
+    }));
+    return Response.json({ status: 'success', data: { records } });
+  });
+  for (const hours of [6, 24]) {
+    const { cpu, ram, buckets } = (await loadNodeHistory('node', hours, 'load')).sample(30 * hours);
+    assert.deepEqual([...buckets.columns.slice(0, 4)].map(index => [cpu[index], ram[index]]),
+      [[20, 20], [20, 20], [30, 30], [30, 30]]);
+  }
+});
+
 test('Ping history leaves missing minute buckets empty even at regular intervals', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1, 12) });
   const start = Date.now() - 3_600_000;
