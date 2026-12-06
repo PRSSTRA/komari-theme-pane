@@ -854,8 +854,29 @@ html:not(.dark) .sg-flag {
   --sg-wordmark-size: clamp(1.3rem, 5.8vw, 4.15rem);
 }
 #hero-wordmark-wrap[data-overlap="true"] {
-  /* Scale card overlap proportionally with the wordmark font size so narrow and mobile screens match widescreen reveal height. */
+  /* Scale card overlap proportionally with the wordmark font size so narrow and mobile screens match widescreen reveal height,
+     and softly dissolve the lower half into the overlapping card edge and across card gaps. */
   margin-bottom: calc(var(--sg-wordmark-size) * -0.3);
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    rgb(0 0 0 / 100%) 0%,
+    rgb(0 0 0 / 100%) 32%,
+    rgb(0 0 0 / 78%) 48%,
+    rgb(0 0 0 / 44%) 62%,
+    rgb(0 0 0 / 16%) 74%,
+    rgb(0 0 0 / 3%) 84%,
+    transparent 90%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    rgb(0 0 0 / 100%) 0%,
+    rgb(0 0 0 / 100%) 32%,
+    rgb(0 0 0 / 78%) 48%,
+    rgb(0 0 0 / 44%) 62%,
+    rgb(0 0 0 / 16%) 74%,
+    rgb(0 0 0 / 3%) 84%,
+    transparent 90%
+  );
 }
 #hero-wordmark-wrap[data-overlap="false"] {
   margin-bottom: 0.25rem;
