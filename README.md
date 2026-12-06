@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/PRSSTRA/komari-theme-pane/releases"><img src="https://img.shields.io/badge/version-v1.0.4-18181b?style=flat-square" alt="Version v1.0.4"></a>
+  <a href="https://github.com/PRSSTRA/komari-theme-pane/releases"><img src="https://img.shields.io/badge/version-v1.0.5-18181b?style=flat-square" alt="Version v1.0.5"></a>
   <a href="https://github.com/deeplethe/solid-glass"><img src="https://img.shields.io/badge/Solid%20Glass-3--Tier%20Materiality-3f3f46?style=flat-square" alt="Solid Glass 3-Tier Materiality"></a>
   <a href="https://github.com/komari-monitor/komari"><img src="https://img.shields.io/badge/Komari%20Monitor-Theme-52525b?style=flat-square" alt="Komari Monitor Theme"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-63ba89?style=flat-square" alt="License MIT"></a>
@@ -30,6 +30,7 @@
 | Dot-Matrix Global Topology | Interactive world map with a live solar terminator, local-timezone clock, cluster/spread overlap strategies, and click-through to node details. |
 | Live Telemetry & Shareable Diagnostics | Dynamic-axis aggregate and per-node network throughput charts, direct node URLs (`/instance/<uuid>`) with refresh persistence and one-click link copy, CPU/RAM load history, and multi-track Ping latency with packet-loss markers. |
 | Multi-View Layout & Two-Tier Settings | Card and table views, Compact / Standard / Roomy densities, group/search/online filtering and sorting, site-wide managed defaults in Komari Admin, and visitor-local browser overrides with one-click reset. |
+| Mobile Touch Support | Adaptive mobile layout with a floating bottom navigation bar, swipeable overview carousel, bottom sheets, and a mobile-default hidden hero wordmark (toggleable on both desktop and mobile). |
 
 ## Screenshots
 
@@ -38,10 +39,19 @@
 | ![Table view in light theme](./docs/table-view-en.png) | ![Theme settings drawer](./docs/theme-settings-en.png) |
 | **Node Details: Load & Network** | **Node Details: Multi-Track Ping** |
 | ![Node load and network history](./docs/detail-load-en.png) | ![Node multi-track Ping latency](./docs/detail-ping-en.png) |
+| **Mobile Home & Overview Carousel** | **Mobile Bottom Sheets: Details & Theme Settings** |
+| ![Mobile home view in dark and light themes](./docs/mobile-home-en.png) | ![Mobile node details and theme settings bottom sheets](./docs/mobile-sheet-en.png) |
 
 ## Quick Install
 
-1. Download the packaged release archive `komari-theme-pane-<version>.zip` (for example, `komari-theme-pane-1.0.4.zip`) from [GitHub Releases](https://github.com/PRSSTRA/komari-theme-pane/releases).
+### Option 1: Komari Theme Store (Recommended)
+
+1. Sign in to your Komari Monitor admin panel and open **Theme Management**.
+2. Find **Pane** in the Komari Theme Store, install it, and activate it.
+
+### Option 2: Manual Upload from GitHub Releases
+
+1. Download the packaged release archive `komari-theme-pane-<version>.zip` (for example, `komari-theme-pane-1.0.5.zip`) from [GitHub Releases](https://github.com/PRSSTRA/komari-theme-pane/releases).
    Do not download GitHub's auto-generated `Source code (zip)` or `Source code (tar.gz)` archives, and do not extract the ZIP.
 2. Sign in to your Komari Monitor admin panel and open **Theme Management**.
 3. Upload the ZIP archive and activate **Pane**.
@@ -50,7 +60,7 @@
 
 1. Open your Komari Monitor homepage after activating **Pane** to view live telemetry across the topology map, network panel, live events, and server list.
 2. Click the top-left **Probe Status** pill to inspect online/high-load/offline counts, trigger an immediate refresh, switch between `1s / 2s / 5s / 10s / Pause`, or enter a custom `1–60s` interval.
-3. Click **Theme** in the top-right bar to adjust local display preferences (view, density, refresh interval, panel visibility, and reduced transparency), or restore site defaults in one click.
+3. Click **Theme** in the top-right bar (or in the mobile bottom dock) to adjust local display preferences (hero wordmark, overview merge, view, density, refresh interval, panel visibility, and reduced transparency), or restore site defaults in one click.
 4. For site-wide defaults, configure **Pane Theme Settings** in Komari Admin; signed-in admins can also edit the hero wordmark, pinned servers, and loading animation directly inside the dashboard **Theme** drawer.
 
 ## Configuration
@@ -69,6 +79,9 @@ Site-wide defaults are managed through `komari-theme.json` in Komari Admin. Visi
 | `default_show_network` | `switch` | `true` | Show the network and traffic panel by default. |
 | `default_show_events` | `switch` | `true` | Show the live events panel by default. |
 | `default_show_terminator` | `switch` | `true` | Show the solar day–night terminator on the map by default. |
+| `default_mobile_overview_inline` | `switch` | `true` | Merge overview and nodes into one Home view on mobile and collapse narrow desktop overview into a carousel by default. |
+| `default_show_wordmark` | `switch` | `true` | Show the homepage hero wordmark on desktop by default. |
+| `default_mobile_show_wordmark` | `switch` | `false` | Show the homepage hero wordmark on mobile by default (hidden when `false`). |
 | `default_refresh_interval` | `number` | `2` | Default live telemetry polling interval in seconds (`1–60`), or `0` to pause by default. |
 | `loading_effect` | `select` | `drive` | Global loading sweep style (`drive`, `blade`, `radar`, `ripple`, `chart`, or `telemetry`). |
 
@@ -89,7 +102,7 @@ npm run verify
 npm run package
 ```
 
-`npm run package` outputs `temp/komari-theme-pane-<version>.zip` (for example, `temp/komari-theme-pane-1.0.4.zip`), ready to upload in Komari Admin.
+`npm run package` outputs `temp/komari-theme-pane-<version>.zip` (for example, `temp/komari-theme-pane-1.0.5.zip`), ready to upload in Komari Admin.
 
 To run the local dev server proxied against a reachable Komari instance:
 
