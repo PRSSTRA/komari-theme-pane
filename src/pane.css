@@ -227,6 +227,17 @@ html[data-theme-switching="true"] *::after {
   backdrop-filter: var(--glass-blur);
 }
 
+/* Keyboard-only readout for the focused canvas marker, not a pointer hit layer. */
+.sg-map-keyboard {
+  opacity: 0;
+  pointer-events: none;
+}
+.sg-map-keyboard:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--focus-line);
+  outline-offset: -2px;
+}
+
 /* Detail chart panels and readout shells sit on their parent glass without a second lift. */
 :is(#detail-chart-card, #detail-net-cell, .sg-spec-shell, .sg-table-shell) {
   box-shadow:

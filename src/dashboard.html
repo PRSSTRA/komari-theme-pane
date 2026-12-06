@@ -87,7 +87,7 @@
             <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h2 class="sg-panel-title">
                 <svg class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-                <span class="sg-panel-text" data-i18n="mapTitle">全球节点分布</span>
+                <span id="world-map-title" class="sg-panel-text" data-i18n="mapTitle">全球节点分布</span>
               </h2>
               <span id="map-clock" class="sg-panel-meta mono-num inline-flex items-center gap-1 whitespace-nowrap text-[11px]" style="color: var(--muted-foreground);">
                 <span id="map-clock-offset" class="sg-panel-text" style="color: var(--sg-subtle-fg);"></span>
@@ -102,7 +102,12 @@
           </div>
 
           <div id="map-viewport" class="relative w-full overflow-hidden rounded-lg" style="aspect-ratio: 1024 / 473; max-height: 400px;">
-            <canvas id="world-map-canvas" tabindex="0" role="img" aria-label="全球节点分布" class="absolute inset-0 block h-full w-full outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--focus-line)"></canvas>
+            <canvas id="world-map-canvas" tabindex="-1" role="img" aria-labelledby="world-map-title" class="absolute inset-0 block h-full w-full outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--focus-line)"></canvas>
+            <button id="map-keyboard-target" type="button" hidden class="sg-map-keyboard bg-popover absolute bottom-2 left-2 z-10 max-w-[calc(100%-16px)] rounded-lg px-2.5 py-1.5 text-left text-xs"
+              aria-labelledby="world-map-title map-keyboard-label" aria-describedby="map-keyboard-help" aria-controls="map-tooltip" aria-expanded="false">
+              <span id="map-keyboard-label" class="block truncate font-medium" aria-live="polite" aria-atomic="true"></span>
+              <span id="map-keyboard-help" class="block text-muted-foreground" data-i18n="mapKeyboardHelp">方向键切换标记，回车打开。</span>
+            </button>
             <!-- Hover / Click Popover inside map viewport (bounded & scrollable on narrow viewports) -->
             <div id="map-tooltip" class="bg-popover sg-scroll-thin absolute z-20 hidden w-56 max-w-[calc(100%-16px)] max-h-[calc(100%-16px)] overflow-y-auto rounded-lg px-2.5 py-2 text-[11px]"></div>
           </div>
@@ -165,7 +170,7 @@
                   <span class="hidden md:inline" data-i18n="tableView">列表</span>
                 </button>
               </div>
-              <button id="btn-view-options" type="button" data-slot="button" data-variant="outline" class="sg-view-options-trigger rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-9 w-9 shrink-0 items-center justify-center" aria-haspopup="dialog" aria-expanded="false" aria-label="显示项设置" title="显示项设置">
+              <button id="btn-view-options" type="button" data-slot="button" data-variant="outline" class="sg-view-options-trigger rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-9 w-9 shrink-0 items-center justify-center" aria-haspopup="dialog" aria-controls="view-options-menu" aria-expanded="false" aria-label="显示项设置" title="显示项设置">
                 <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 7 2 2 4-4"/><path d="m3 17 2 2 4-4"/><path d="M13 7h8"/><path d="M13 12h8"/><path d="M13 17h8"/></svg>
               </button>
               <div id="view-options-menu" data-slot="menubar-content" data-open="false" role="dialog" aria-label="显示项设置" class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 w-64 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs">
@@ -175,14 +180,14 @@
 
             <!-- Solid Glass Custom Select (Sort placed to the right of Card/Table switcher, wraps cleanly when needed) -->
             <div id="sort-select-root" class="relative flex shrink-0 items-center">
-              <button id="sort-select-trigger" type="button" data-slot="select-trigger" aria-haspopup="listbox" aria-expanded="false" class="rounded-lg border transition-colors aria-expanded:bg-muted focus-visible:outline-none inline-flex h-9 min-w-[104px] shrink-0 items-center justify-between gap-2 whitespace-nowrap px-3 text-xs font-medium md:min-w-[116px]" style="color: var(--foreground);">
+              <button id="sort-select-trigger" type="button" data-slot="select-trigger" aria-haspopup="listbox" aria-controls="sort-select-menu" aria-expanded="false" class="rounded-lg border transition-colors aria-expanded:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) inline-flex h-9 min-w-[104px] shrink-0 items-center justify-between gap-2 whitespace-nowrap px-3 text-xs font-medium md:min-w-[116px]" style="color: var(--foreground);">
                 <span class="inline-flex min-w-0 items-center gap-1.5">
                   <span id="sort-select-icon" class="inline-flex shrink-0 items-center" style="color: var(--muted-foreground);"></span>
                   <span id="sort-select-label" class="sg-control-label">默认</span>
                 </span>
                 <svg class="sg-sort-chevron h-3.5 w-3.5 shrink-0" style="color: var(--muted-foreground);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
               </button>
-              <div id="sort-select-menu" data-slot="menubar-content" data-open="false" role="listbox" class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 min-w-[152px] max-w-[calc(100vw-24px)] space-y-1 rounded-lg p-1.5 text-xs">
+              <div id="sort-select-menu" data-slot="menubar-content" data-open="false" role="listbox" aria-label="排序" class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 min-w-[152px] max-w-[calc(100vw-24px)] space-y-1 rounded-lg p-1.5 text-xs">
                 <!-- Populated by JS -->
               </div>
             </div>

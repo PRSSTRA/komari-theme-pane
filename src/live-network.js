@@ -16,14 +16,16 @@ function calcRateCeiling(peak) {
 export function sampleLiveNetworkWindow(frames, windowFrames, plotCols, nodeId = null) {
   const count = Math.min(windowFrames, frames.length);
   const first = frames.length - count;
-  // Right-align partial history and keep both ends when compressing the window.
-  const visibleCols = count > 1 ? Math.max(2, Math.min(plotCols, count, Math.ceil(count * plotCols / windowFrames))) : count;
+  // The observed frames occupy the trailing slots of the full window, even
+  // before it fills. Keep a one-to-one mapping if no compression is needed.
+  const visibleCols = Math.min(plotCols, windowFrames);
   const firstCol = plotCols - visibleCols;
   const upSamples = Array(plotCols).fill(null);
   const downSamples = Array(plotCols).fill(null);
-  const times = Array(plotCols).fill("");
-  let sample = 0;
-  let nextOffset = 0;
+  const upTimes = Array(plotCols).fill("");
+  const downTimes = Array(plotCols).fill("");
+  const columnScale = windowFrames > 1 ? (visibleCols - 1) / (windowFrames - 1) : 0;
+  const firstSlot = windowFrames - count;
   let upPeak = 0;
   let downPeak = 0;
   for (let offset = 0; offset < count; offset++) {
@@ -31,19 +33,21 @@ export function sampleLiveNetworkWindow(frames, windowFrames, plotCols, nodeId =
     const rates = nodeId === null ? frame : frame.byNode.get(nodeId);
     const up = rates?.up ?? null;
     const down = rates?.down ?? null;
-    // Base the scale on the entire window, not on the columns that fit the canvas.
-    if (Number.isFinite(up) && up > upPeak) upPeak = up;
-    if (Number.isFinite(down) && down > downPeak) downPeak = down;
-    if (offset === nextOffset) {
-      const column = firstCol + sample++;
-      upSamples[column] = up;
-      downSamples[column] = down;
-      times[column] = frame.time;
-      if (sample < visibleCols) nextOffset = Math.round(sample * (count - 1) / (visibleCols - 1));
+    const col = firstCol + Math.round((firstSlot + offset) * columnScale);
+    // Ties use the newer reading; a missing sample never displaces a real zero.
+    if (Number.isFinite(up) && (upSamples[col] === null || up >= upSamples[col])) {
+      upSamples[col] = up;
+      upTimes[col] = frame.time;
+      upPeak = Math.max(upPeak, up);
+    }
+    if (Number.isFinite(down) && (downSamples[col] === null || down >= downSamples[col])) {
+      downSamples[col] = down;
+      downTimes[col] = frame.time;
+      downPeak = Math.max(downPeak, down);
     }
   }
   return {
-    upSamples, downSamples, times,
+    upSamples, downSamples, upTimes, downTimes,
     upMax: calcRateCeiling(upPeak),
     downMax: calcRateCeiling(downPeak),
     startLabel: count > 1 ? frames[first].time : "",

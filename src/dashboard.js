@@ -272,6 +272,8 @@ const I18N = {
     onlyOnline: "仅看在线",
     all: "全部",
     mapTitle: "全球节点分布",
+    mapKeyboardHelp: "方向键切换标记，回车打开。",
+    sortLabel: "排序",
     networkTitle: "网络与流量",
     eventsTitle: "实时事件",
     eventsAll: "全部",
@@ -300,6 +302,8 @@ const I18N = {
     onlyOnline: "Online only",
     all: "All",
     mapTitle: "Global Topology",
+    mapKeyboardHelp: "Arrow keys to browse markers, Enter to open.",
+    sortLabel: "Sort",
     networkTitle: "Network & Traffic",
     eventsTitle: "Live Events",
     eventsAll: "All",
@@ -1009,6 +1013,10 @@ function ensurePatternWavesField(width, height, isLight, showTerminator) {
 const mapCanvas = document.getElementById("world-map-canvas");
 const mapViewport = document.getElementById("map-viewport");
 const mapTooltip = document.getElementById("map-tooltip");
+const mapKeyboardTarget = document.getElementById("map-keyboard-target");
+const mapKeyboardLabel = document.getElementById("map-keyboard-label");
+let mapKeyboardNodeId = null;
+let mapKeyboardIndex = 0;
 const mapTooltipMarkup = document.createElement("div");
 const mapTip = {
   selection: null,
@@ -1097,11 +1105,34 @@ function buildMapClusters(filteredIds) {
   }));
 }
 
+function syncMapKeyboardTarget(clusters) {
+  const focused = document.activeElement === mapKeyboardTarget;
+  const index = clusters.findIndex(cluster => cluster.nodes.some(node => node.uuid === mapKeyboardNodeId));
+  mapKeyboardIndex = Math.max(0, index);
+  const cluster = clusters[mapKeyboardIndex];
+  if (cluster && index < 0) mapKeyboardNodeId = cluster.nodes[0].uuid;
+  const hidden = !cluster && !focused;
+  if (mapKeyboardTarget.hidden !== hidden) mapKeyboardTarget.hidden = hidden;
+  const tabIndex = cluster ? 0 : -1;
+  if (mapKeyboardTarget.tabIndex !== tabIndex) {
+    mapKeyboardTarget.tabIndex = tabIndex;
+    mapKeyboardTarget.setAttribute("aria-disabled", String(!cluster));
+  }
+  const node = cluster?.nodes[0];
+  const name = cluster?.nodes.length > 1
+    ? bilingual(`${node.name} 等 ${cluster.nodes.length} 个节点`, `${cluster.nodes.length} nearby nodes including ${node.name}`)
+    : node?.name;
+  const label = cluster ? `${mapKeyboardIndex + 1}/${clusters.length} · ${name}` : bilingual("无地图节点", "No map nodes");
+  if (mapKeyboardLabel.textContent !== label) mapKeyboardLabel.textContent = label;
+  return focused && mapKeyboardTarget.matches(":focus-visible") ? cluster : null;
+}
+
 function renderMapMarkers() {
   const canvas = mapCanvas;
   const rect = state.settings.show_world_map && mapViewport.getBoundingClientRect();
   if (!rect || rect.width < 10 || rect.height < 10) {
     pwCache.serverHitList = [];
+    syncMapKeyboardTarget([]);
     closeMapTooltip();
     return;
   }
@@ -1180,6 +1211,7 @@ function renderMapMarkers() {
   }
   pwCache.serverHitList = hitList;
   const selectedClusters = refreshMapSelection(clusters);
+  const keyboardCluster = syncMapKeyboardTarget(clusters);
 
   // Base map square palette calibrated to the Zinc (hue 286) glass preset
   const dayBaseRgb = isLight ? [102, 102, 116] : [192, 192, 206];
@@ -1201,7 +1233,7 @@ function renderMapMarkers() {
       const srv = serverCellMap.get(idx);
       if (srv) {
         const emph = emphasis[idx];
-        const highlighted = selectedClusters?.includes(srv.cluster);
+        const highlighted = srv.cluster === keyboardCluster || selectedClusters?.includes(srv.cluster);
         const boost = highlighted ? 0.22 : 0.0;
         // In light mode keep semantic green/amber/red pure even directly on the deep-ink terminator
         const mixT = Math.min(1, (isLight ? 0 : emph * 0.08) + boost);
@@ -1316,10 +1348,10 @@ function renderMapMarkers() {
     }
   }
 
-  // Draw crisp grid-aligned square focus ring around hovered/pinned server or cluster
-  if (selectedClusters) {
+  // Draw the same cell-aligned ring for pointer selection and keyboard focus.
+  if (selectedClusters || keyboardCluster) {
     for (const hit of hitList) {
-      if (!selectedClusters.includes(hit.cluster)) continue;
+      if (hit.cluster !== keyboardCluster && !selectedClusters?.includes(hit.cluster)) continue;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       const half = 0.5 * span;
       for (const cell of hit.cells) {
@@ -1385,16 +1417,18 @@ function clearMapHoverTimer() {
   mapTip.hoverTimer = 0;
 }
 
-function closeMapTooltip({ restoreFocus = false } = {}) {
+function closeMapTooltip(focusTarget) {
   if (!mapTip.selection) return false;
+  if (!focusTarget && mapTooltip.contains(document.activeElement)) {
+    focusTarget = mapTip.selection.keyboard ? mapKeyboardTarget : mapCanvas;
+  }
   clearMapHoverTimer();
   mapTip.selection = null;
   mapTip.hoverAnchor = null;
   mapTip.pointer = null;
   mapTip.pointerOverTip = false;
-  if (restoreFocus || mapTooltip.contains(document.activeElement)) {
-    mapCanvas.focus({ preventScroll: true });
-  }
+  mapKeyboardTarget.setAttribute("aria-expanded", "false");
+  focusTarget?.focus({ preventScroll: true });
   mapTooltip.classList.add("hidden");
   mapTooltip.replaceChildren();
   return true;
@@ -1420,11 +1454,11 @@ function refreshMapSelection(clusters) {
   return current;
 }
 
-function openMapDetail(uuid) {
+function openMapDetail(uuid, invoker) {
   // Native dialog remembers the active element; the iOS sheet uses the explicit invoker.
-  if (closeMapTooltip({ restoreFocus: true })) renderMapMarkers();
-  else mapCanvas.focus({ preventScroll: true });
-  openDetailRoute(uuid, mapCanvas);
+  if (closeMapTooltip(invoker)) renderMapMarkers();
+  else invoker.focus({ preventScroll: true });
+  openDetailRoute(uuid, invoker);
 }
 
 function initWorldMapInteractions() {
@@ -1439,6 +1473,46 @@ function initWorldMapInteractions() {
     label.prepend(canvas);
   }
   let pointerDown = null;
+  let focusRaf = 0;
+  const redrawFocus = () => {
+    if (!focusRaf) focusRaf = requestAnimationFrame(() => {
+      focusRaf = 0;
+      renderMapMarkers();
+    });
+  };
+  mapKeyboardTarget.addEventListener("focus", redrawFocus);
+  mapKeyboardTarget.addEventListener("blur", redrawFocus);
+  mapKeyboardTarget.addEventListener("keydown", (e) => {
+    const hits = pwCache.serverHitList;
+    if (!hits.length) return;
+    const last = hits.length - 1;
+    let index;
+    switch (e.key) {
+      case "ArrowLeft":
+      case "ArrowUp": index = Math.max(0, mapKeyboardIndex - 1); break;
+      case "ArrowRight":
+      case "ArrowDown": index = Math.min(last, mapKeyboardIndex + 1); break;
+      case "Home": index = 0; break;
+      case "End": index = last; break;
+      default: return;
+    }
+    e.preventDefault();
+    if (index === mapKeyboardIndex) return;
+    if (mapTip.selection?.keyboard) closeMapTooltip();
+    mapKeyboardNodeId = hits[index].cluster.nodes[0].uuid;
+    renderMapMarkers();
+  });
+  mapKeyboardTarget.addEventListener("click", () => {
+    const cluster = pwCache.serverHitList[mapKeyboardIndex]?.cluster;
+    if (!cluster) return;
+    const same = mapTip.selection?.clusters.length === 1 && mapTip.selection.clusters[0].key === cluster.key;
+    if (!same) closeMapTooltip();
+    clearMapHoverTimer();
+    mapTip.selection = { clusters: [cluster], pinned: true, interactive: true, touchMode: false, keyboard: true };
+    mapKeyboardTarget.setAttribute("aria-expanded", "true");
+    renderMapMarkers();
+    tooltip.querySelector("[data-pick-node]")?.focus({ preventScroll: true });
+  });
 
   const pointInTri = (px, py, ax, ay, bx, by, cx, cy) => {
     const v0x = cx - ax, v0y = cy - ay;
@@ -1526,11 +1600,11 @@ function initWorldMapInteractions() {
     const button = e.target.closest("[data-pick-node]");
     if (!button || !mapTip.selection?.interactive) return;
     e.stopPropagation();
-    openMapDetail(button.dataset.pickNode);
+    openMapDetail(button.dataset.pickNode, mapTip.selection.keyboard ? mapKeyboardTarget : canvas);
   });
 
   document.addEventListener("click", (e) => {
-    if (mapTip.selection?.pinned && !surface.contains(e.target) && !tooltip.contains(e.target)) {
+    if (mapTip.selection?.pinned && !mapKeyboardTarget.contains(e.target) && !surface.contains(e.target) && !tooltip.contains(e.target)) {
       closeMapTooltip();
       renderMapMarkers();
     }
@@ -1620,7 +1694,7 @@ function initWorldMapInteractions() {
 
     if (tactileTap) vibrateTap(10);
     if (!touchMode && hit.nodes.length === 1) {
-      openMapDetail(hit.nodes[0].uuid);
+      openMapDetail(hit.nodes[0].uuid, canvas);
       return;
     }
 
@@ -1657,7 +1731,7 @@ function preserveMapTooltipScroll(scroller, rows, focused) {
   };
 }
 
-function positionMapTooltip({ clusters, interactive, touchMode }) {
+function positionMapTooltip({ clusters, interactive, touchMode, keyboard }) {
   const tooltip = mapTooltip;
   const anchor = clusters[0];
   const { _cxPct: xPct, _cyPct: yPct } = anchor;
@@ -1755,7 +1829,9 @@ function positionMapTooltip({ clusters, interactive, touchMode }) {
   tooltip.style.left = `${Math.round(left)}px`;
   tooltip.style.top = `${Math.round(top)}px`;
   if (focused && focused !== document.activeElement) {
-    (tooltip.contains(focused) ? focused : mapCanvas).focus({ preventScroll: true });
+    const nextFocus = tooltip.contains(focused)
+      ? focused : keyboard ? tooltip.querySelector("[data-pick-node]") : mapCanvas;
+    nextFocus?.focus({ preventScroll: true });
   }
   restoreList?.();
   restoreTip?.();
@@ -2460,11 +2536,8 @@ function fmtRateTick(mbps) {
   return `${gb >= 10 ? Math.round(gb) : gb.toFixed(1)}G`;
 }
 
-const netTelemetry = {
-  hoveredKind: null,
-  hoveredCol: -1,
-  frames: [],
-};
+const netTelemetry = { frames: [] };
+const netUnifiedHover = { clientX: null, clientY: 0, kind: null, col: -1 };
 
 function positionLiveNetworkTimeRow(row, baselineY, rightInset) {
   if (!row) return;
@@ -2516,6 +2589,71 @@ function fadeDetailSlats(ctx, W, H, topEnd, bottomStart, isDark, midBand = null)
   const rightWidth = Math.min(54, W * 0.2);
   fillEasedVignette(ctx, W, 0, W - rightWidth, 0, mask, isDark ? 0.36 : 0.40, W - rightWidth, 0, rightWidth, H);
   ctx.restore();
+}
+
+function liveNetworkWindowForLayout(chartWidth, isOverview = false) {
+  // Split views lay out their single overview column at the hero stage's
+  // content width (the glass panel has only painted borders). The stage stays
+  // in layout on either tab and includes the actual main padding/safe areas.
+  if (state.mobileAppMode && !state.settings.mobile_overview_inline) {
+    return liveNetworkWindowSize(document.getElementById("hero-stage").clientWidth);
+  }
+  const overviewWidth = isOverview ? chartWidth : document.getElementById("network-traffic-cell")?.offsetWidth;
+  return liveNetworkWindowSize(overviewWidth || chartWidth);
+}
+
+function updateLiveNetworkHit(canvas, meta, hover) {
+  let kind = null;
+  let col = -1;
+  if (meta && hover.clientX !== null && document.elementFromPoint(hover.clientX, hover.clientY) === canvas) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (hover.clientX - rect.left) * meta.rectW / rect.width;
+    const y = (hover.clientY - rect.top) * meta.rectH / rect.height;
+    const c = Math.floor((x - meta.hitOriginX) / meta.pitchX);
+    const row = Math.floor((y - meta.originY) / meta.pitchY);
+    if (c >= 0 && c < meta.plotCols) {
+      if (row >= 0 && row <= meta.upBaseRow) kind = "up";
+      else if (row > meta.splitRow && row <= meta.downBaseRow) kind = "down";
+      if (kind) col = c;
+    }
+  }
+  const changed = kind !== hover.kind || col !== hover.col;
+  hover.kind = kind;
+  hover.col = col;
+  return changed;
+}
+
+function bindLiveNetworkHover(canvas, hover, getMeta, draw) {
+  canvas.addEventListener("mousemove", ({ clientX, clientY }) => {
+    hover.clientX = clientX;
+    hover.clientY = clientY;
+    if (updateLiveNetworkHit(canvas, getMeta(), hover)) draw();
+  });
+  canvas.addEventListener("mouseleave", () => {
+    hover.clientX = null;
+    if (hover.kind) draw();
+  });
+}
+
+function showLiveNetworkTip(id, meta, { kind, col }) {
+  const tip = document.getElementById(id);
+  if (!kind) {
+    tip.classList.add("hidden");
+    return;
+  }
+  const isUp = kind === "up";
+  const val = isUp ? meta.upSamples[col] : meta.downSamples[col];
+  const ts = isUp ? meta.upTimes[col] : meta.downTimes[col];
+  const text = `${ts || "—"} · ${isUp ? "↑" : "↓"} ${val === null ? "—" : formatRate(val)}`;
+  if (tip.textContent !== text) tip.textContent = text;
+  tip.classList.remove("hidden");
+  const tipW = tip.offsetWidth;
+  const barCenterX = meta.originX + col * meta.pitchX + meta.slatW * 0.5;
+  const preferredLeft = barCenterX > meta.rectW * 0.58 ? barCenterX - tipW - 6 : barCenterX + 6;
+  tip.style.left = `${Math.round(Math.max(8, Math.min(meta.rectW - tipW - 8, preferredLeft)))}px`;
+  tip.style.top = isUp
+    ? `${Math.max(46, Math.round(meta.upBarTopY - 4))}px`
+    : `${Math.max(meta.downHeaderY + 20, Math.round(meta.downBarTopY - 4))}px`;
 }
 
 function drawNetSlatsChartCanvas() {
@@ -2589,9 +2727,8 @@ function drawNetSlatsChartCanvas() {
   const plotCols = Math.max(12, cols - tickCols);
   const guideEndX = Math.max(0, originX + plotCols * pitchX - gapX + 4);
 
-  const windowFrames = liveNetworkWindowSize(W);
-  const { upSamples, downSamples, times, startLabel, endLabel, upMax, downMax } =
-    sampleLiveNetworkWindow(netTelemetry.frames, windowFrames, plotCols);
+  const { upSamples, downSamples, upTimes, downTimes, startLabel, endLabel, upMax, downMax } =
+    sampleLiveNetworkWindow(netTelemetry.frames, liveNetworkWindowForLayout(W, true), plotCols);
 
   netUnifiedMeta = {
     cols,
@@ -2607,13 +2744,16 @@ function drawNetSlatsChartCanvas() {
     slatW,
     upSamples,
     downSamples,
-    times,
+    upTimes,
+    downTimes,
     upBarTopY,
     downBarTopY,
     downHeaderY,
     rectW: W,
     rectH: H,
+    hitOriginX: originX,
   };
+  updateLiveNetworkHit(canvas, netUnifiedMeta, netUnifiedHover);
 
   const isDark = state.theme === "dark";
   const grid = SLAT_GRID[state.theme];
@@ -2634,8 +2774,8 @@ function drawNetSlatsChartCanvas() {
     const downTopLitRow = downBaseRow - downLitCount + 1;
 
     const isLatest = inPlot && c === plotCols - 1;
-    const isUpHovered = inPlot && netTelemetry.hoveredKind === "up" && netTelemetry.hoveredCol === c;
-    const isDownHovered = inPlot && netTelemetry.hoveredKind === "down" && netTelemetry.hoveredCol === c;
+    const isUpHovered = inPlot && netUnifiedHover.kind === "up" && netUnifiedHover.col === c;
+    const isDownHovered = inPlot && netUnifiedHover.kind === "down" && netUnifiedHover.col === c;
 
     for (let r = 0; r < rows; r++) {
       const isUpHalf = r < splitRow;
@@ -2745,6 +2885,7 @@ function drawNetSlatsChartCanvas() {
   setTxt("net-down-ymid", fmtRateTick(downMax * 0.5));
   setTxt("net-down-xstart", startLabel);
   setTxt("net-down-xend", endLabel);
+  showLiveNetworkTip("net-unified-tip", netUnifiedMeta, netUnifiedHover);
 }
 
 function renderSummary({ draw = true } = {}) {
@@ -2809,59 +2950,7 @@ function renderSummary({ draw = true } = {}) {
       </div>
     `;
 
-    const netCanvas = document.getElementById("net-slats-canvas");
-    const tipEl = document.getElementById("net-unified-tip");
-    if (netCanvas && tipEl) {
-      netCanvas.addEventListener("mousemove", (evt) => {
-        const meta = netUnifiedMeta;
-        if (!meta) return;
-        const r = netCanvas.getBoundingClientRect();
-        if (r.width < 1 || r.height < 1) return;
-        const mx = ((evt.clientX - r.left) * meta.rectW) / r.width;
-        const my = ((evt.clientY - r.top) * meta.rectH) / r.height;
-        const c = Math.floor((mx - meta.originX) / meta.pitchX);
-        const rowIdx = Math.floor((my - meta.originY) / meta.pitchY);
-        const inUp = rowIdx >= 0 && rowIdx <= meta.upBaseRow;
-        const inDown = rowIdx > meta.splitRow && rowIdx <= meta.downBaseRow;
-        if (c >= 0 && c < meta.plotCols && (inUp || inDown)) {
-          const isUp = inUp;
-          const kind = isUp ? "up" : "down";
-          if (netTelemetry.hoveredKind !== kind || netTelemetry.hoveredCol !== c) {
-            netTelemetry.hoveredKind = kind;
-            netTelemetry.hoveredCol = c;
-            drawNetSlatsChartCanvas();
-          }
-          const val = isUp ? meta.upSamples[c] : meta.downSamples[c];
-          const ts = meta.times[c];
-          const arrow = isUp ? "↑" : "↓";
-          tipEl.textContent = `${ts || "—"} · ${arrow} ${val === null ? "—" : formatRate(val)}`;
-          tipEl.style.transform = "none";
-          tipEl.classList.remove("hidden");
-          const tipW = tipEl.offsetWidth || 120;
-          const barCenterX = meta.originX + c * meta.pitchX + meta.slatW * 0.5;
-          const preferredLeft = barCenterX > meta.rectW * 0.58 ? barCenterX - tipW - 6 : barCenterX + 6;
-          const clampedLeft = Math.max(8, Math.min(meta.rectW - tipW - 8, preferredLeft));
-          tipEl.style.left = `${Math.round(clampedLeft)}px`;
-          tipEl.style.top = isUp
-            ? `${Math.max(46, Math.round(meta.upBarTopY - 4))}px`
-            : `${Math.max(meta.downHeaderY + 20, Math.round(meta.downBarTopY - 4))}px`;
-        } else if (netTelemetry.hoveredKind !== null) {
-          netTelemetry.hoveredKind = null;
-          netTelemetry.hoveredCol = -1;
-          tipEl.classList.add("hidden");
-          drawNetSlatsChartCanvas();
-        }
-      });
-
-      netCanvas.addEventListener("mouseleave", () => {
-        if (netTelemetry.hoveredKind !== null) {
-          netTelemetry.hoveredKind = null;
-          netTelemetry.hoveredCol = -1;
-          drawNetSlatsChartCanvas();
-        }
-        tipEl.classList.add("hidden");
-      });
-    }
+    bindLiveNetworkHover(document.getElementById("net-slats-canvas"), netUnifiedHover, () => netUnifiedMeta, drawNetSlatsChartCanvas);
   }
 
   const setTxt = (id, txt) => {
@@ -3053,10 +3142,7 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
     ? `探针状态：${menuTitle}，${online}/${total} 在线，刷新频率 ${rateText}`
     : `Probe status: ${menuTitle}, ${online}/${total} online, refresh ${rateText}`;
   trigger.setAttribute("aria-label", triggerLabel);
-  trigger.setAttribute("aria-expanded", String(state.probeMenuOpen));
-  const restoreFocus = !state.probeMenuOpen && menu.contains(document.activeElement);
-  menu.setAttribute("data-open", String(state.probeMenuOpen));
-  menu.inert = !state.probeMenuOpen;
+  syncInlinePopover(trigger, menu, state.probeMenuOpen, menu.contains(document.activeElement));
 
   if (menu.dataset.langSig !== state.lang) {
     menu.dataset.langSig = state.lang;
@@ -3232,16 +3318,25 @@ function renderProbeStatus({ syncCustomInput = false } = {}) {
 
   if (state.probeMenuOpen) {
     clampMenuInViewport(root, menu, "bottom-start");
-  } else if (restoreFocus) {
-    trigger.focus({ preventScroll: true });
   }
   syncMobileOverlayState();
   if (pillLayoutChanged) scheduleNavbarFit();
 }
 
+function syncInlinePopover(trigger, menu, open, restoreFocus) {
+  trigger.setAttribute("aria-expanded", String(open));
+  menu.setAttribute("data-open", String(open));
+  menu.inert = !open;
+  if (!open && restoreFocus) trigger.focus({ preventScroll: true });
+}
+
+function focusInlinePopoverOnKeyboard(event, open, item) {
+  if (state.mobileAppMode && open && event.detail === 0) item?.focus({ preventScroll: true });
+}
+
 let lastSortMenuSig = "";
 
-function renderSortSelect() {
+function renderSortSelect({ restoreFocus = false } = {}) {
   const currentOpt = SORT_OPTIONS.find((o) => o.value === state.sortBy) || SORT_OPTIONS[0];
   const iconEl = document.getElementById("sort-select-icon");
   if (iconEl) iconEl.innerHTML = currentOpt.icon;
@@ -3249,8 +3344,8 @@ function renderSortSelect() {
 
   const trigger = document.getElementById("sort-select-trigger");
   const menu = document.getElementById("sort-select-menu");
-  trigger.setAttribute("aria-expanded", String(state.sortMenuOpen));
-  menu.setAttribute("data-open", String(state.sortMenuOpen));
+  syncInlinePopover(trigger, menu, state.sortMenuOpen, restoreFocus);
+  menu.setAttribute("aria-label", t("sortLabel"));
 
   const sig = state.lang;
   if (lastSortMenuSig !== sig) {
@@ -3271,7 +3366,7 @@ function renderSortSelect() {
         e.stopPropagation();
         state.sortBy = btn.getAttribute("data-sort-val");
         state.sortMenuOpen = false;
-        renderSortSelect();
+        renderSortSelect({ restoreFocus: e.detail === 0 });
         renderNodes();
       });
     });
@@ -3280,6 +3375,8 @@ function renderSortSelect() {
   menu.querySelectorAll("[data-sort-val]").forEach((btn) => {
     const selected = btn.getAttribute("data-sort-val") === state.sortBy;
     btn.setAttribute("aria-selected", String(selected));
+    if (state.mobileAppMode) btn.tabIndex = selected ? 0 : -1;
+    else btn.removeAttribute("tabindex");
     btn.classList.toggle("glass-chosen", selected);
     const ic = btn.querySelector("[data-sort-icon]");
     if (ic) ic.style.color = selected ? "var(--foreground)" : "var(--muted-foreground)";
@@ -3304,15 +3401,14 @@ const VIEW_OPTION_ICONS = {
 
 let lastViewOptionsSig = "";
 
-function renderViewOptionsMenu() {
+function renderViewOptionsMenu({ restoreFocus = false } = {}) {
   const trigger = document.getElementById("btn-view-options");
   const menu = document.getElementById("view-options-menu");
   if (!trigger || !menu) return;
 
   const isCard = state.settings.view === "card";
   const en = state.lang === "en";
-  trigger.setAttribute("aria-expanded", String(state.viewOptionsOpen));
-  menu.setAttribute("data-open", String(state.viewOptionsOpen));
+  syncInlinePopover(trigger, menu, state.viewOptionsOpen, restoreFocus);
 
   const sig = `${state.settings.view}|${state.lang}|${state.loggedIn}`;
   if (lastViewOptionsSig !== sig) {
@@ -4597,7 +4693,8 @@ function closeDetailModal() {
   detailChartHoverCol = -1;
   detailChartMeta = null;
   detailNetMeta = null;
-  detailNetHover = { kind: null, col: -1 };
+  detailNetHover.clientX = null;
+  detailNetHover.kind = null;
   const modal = document.getElementById("detail-modal");
   if (!modal || !modal.open) {
     syncMobileOverlayState();
@@ -5474,7 +5571,7 @@ function drawDetailSlatsChartCanvas() {
 }
 
 let detailNetMeta = null;
-let detailNetHover = { kind: null, col: -1 };
+const detailNetHover = { clientX: null, clientY: 0, kind: null, col: -1 };
 
 function drawDetailNetSlatsCanvas() {
   const canvas = document.getElementById("detail-net-canvas");
@@ -5568,17 +5665,18 @@ function drawDetailNetSlatsCanvas() {
   const plotCols = Math.max(12, cols - tickCols);
   const guideEndX = Math.max(0, originX + plotCols * pitchX - gapX + 4);
 
-  const homeWidth = document.getElementById("network-traffic-cell")?.offsetWidth || W;
-  const windowFrames = liveNetworkWindowSize(homeWidth);
-  const { upSamples, downSamples, times, startLabel, endLabel, upMax, downMax } =
+  const windowFrames = liveNetworkWindowForLayout(W);
+  const { upSamples, downSamples, upTimes, downTimes, startLabel, endLabel, upMax, downMax } =
     sampleLiveNetworkWindow(netTelemetry.frames, windowFrames, plotCols, node.uuid);
   const isDark = state.theme === "dark";
   const grid = SLAT_GRID[state.theme];
 
   detailNetMeta = {
     cols, plotCols, upBaseRow, downBaseRow, splitRow, originX, originY, pitchX, pitchY, slatW,
-    upSamples, downSamples, times, upBarTopY, downBarTopY, downHeaderY, rectW: W, rectH: H,
+    upSamples, downSamples, upTimes, downTimes, upBarTopY, downBarTopY, downHeaderY, rectW: W, rectH: H,
+    hitOriginX: 0,
   };
+  updateLiveNetworkHit(canvas, detailNetMeta, detailNetHover);
 
   const baseRgb = grid.rgb;
   const gridRgb = baseRgb.join(", ");
@@ -5685,6 +5783,7 @@ function drawDetailNetSlatsCanvas() {
   setTxt("dnet-down-ymid", fmtRateTick(downMax * 0.5));
   setTxt("dnet-down-xstart", startLabel);
   setTxt("dnet-down-xend", endLabel);
+  showLiveNetworkTip("dnet-tip", detailNetMeta, detailNetHover);
 }
 
 function renderDetailSegments(attribute, options, selected, label, { titleTabs = false } = {}) {
@@ -5722,7 +5821,8 @@ function renderDetailModal({ readoutsOnly = false, invoker } = {}) {
     clearTimeout(detailCloseTimer);
     cancelDetailChartTransition();
     detailChartHoverCol = -1;
-    detailNetHover = { kind: null, col: -1 };
+    detailNetHover.clientX = null;
+    detailNetHover.kind = null;
     ensureDetailHistory(node);
   }
   const getLivePingCount = () => detailHistory?.ping?.series?.length;
@@ -6190,57 +6290,7 @@ function renderDetailModal({ readoutsOnly = false, invoker } = {}) {
   }
 
   const dnetCanvas = document.getElementById("detail-net-canvas");
-  const dnetTip = document.getElementById("dnet-tip");
-  if (dnetCanvas && dnetTip) {
-    dnetCanvas.addEventListener("mousemove", (evt) => {
-      const meta = detailNetMeta;
-      if (!meta) {
-        dnetTip.classList.add("hidden");
-        return;
-      }
-      const r = dnetCanvas.getBoundingClientRect();
-      if (r.width < 1 || r.height < 1) return;
-      const mx = ((evt.clientX - r.left) * meta.rectW) / r.width;
-      const my = ((evt.clientY - r.top) * meta.rectH) / r.height;
-      const c = Math.floor(mx / meta.pitchX);
-      const rowIdx = Math.floor((my - meta.originY) / meta.pitchY);
-      const inUp = rowIdx >= 0 && rowIdx <= meta.upBaseRow;
-      const inDown = rowIdx > meta.splitRow && rowIdx <= meta.downBaseRow;
-      if (c >= 0 && c < meta.plotCols && (inUp || inDown)) {
-        const isUp = inUp;
-        const kind = isUp ? "up" : "down";
-        if (detailNetHover.kind !== kind || detailNetHover.col !== c) {
-          detailNetHover = { kind, col: c };
-          drawDetailNetSlatsCanvas();
-        }
-        const val = isUp ? meta.upSamples[c] : meta.downSamples[c];
-        const ts = meta.times[c];
-        const arrow = isUp ? "↑" : "↓";
-        dnetTip.textContent = `${ts || "—"} · ${arrow} ${val == null ? "—" : formatRate(val)}`;
-        dnetTip.style.transform = "none";
-        dnetTip.classList.remove("hidden");
-        const tipW = dnetTip.offsetWidth || 120;
-        const barCenterX = meta.originX + c * meta.pitchX + meta.slatW * 0.5;
-        const preferredLeft = barCenterX > meta.rectW * 0.58 ? barCenterX - tipW - 6 : barCenterX + 6;
-        const clampedLeft = Math.max(8, Math.min(meta.rectW - tipW - 8, preferredLeft));
-        dnetTip.style.left = `${Math.round(clampedLeft)}px`;
-        dnetTip.style.top = isUp
-          ? `${Math.max(46, Math.round(meta.upBarTopY - 4))}px`
-          : `${Math.max(meta.downHeaderY + 20, Math.round(meta.downBarTopY - 4))}px`;
-      } else if (detailNetHover.kind !== null) {
-        detailNetHover = { kind: null, col: -1 };
-        dnetTip.classList.add("hidden");
-        drawDetailNetSlatsCanvas();
-      }
-    });
-    dnetCanvas.addEventListener("mouseleave", () => {
-      if (detailNetHover.kind !== null) {
-        detailNetHover = { kind: null, col: -1 };
-        drawDetailNetSlatsCanvas();
-      }
-      dnetTip.classList.add("hidden");
-    });
-  }
+  if (dnetCanvas) bindLiveNetworkHover(dnetCanvas, detailNetHover, () => detailNetMeta, drawDetailNetSlatsCanvas);
 
   const legendSlotEl = document.getElementById("detail-legend-slot");
 
@@ -7001,9 +7051,7 @@ document.getElementById("probe-status-trigger").addEventListener("click", (e) =>
     if (state.viewOptionsOpen) { state.viewOptionsOpen = false; renderViewOptionsMenu(); }
   }
   renderProbeStatus({ syncCustomInput: state.probeMenuOpen });
-  if (state.mobileAppMode && state.probeMenuOpen && e.detail === 0) {
-    document.getElementById("probe-refresh-now").focus({ preventScroll: true });
-  }
+  focusInlinePopoverOnKeyboard(e, state.probeMenuOpen, document.getElementById("probe-refresh-now"));
 });
 document.getElementById("btn-view-options").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -7013,6 +7061,7 @@ document.getElementById("btn-view-options").addEventListener("click", (e) => {
     if (state.probeMenuOpen) { state.probeMenuOpen = false; renderProbeStatus(); }
   }
   renderViewOptionsMenu();
+  focusInlinePopoverOnKeyboard(e, state.viewOptionsOpen, document.querySelector("#view-options-menu [data-vo-sw]:enabled"));
 });
 document.getElementById("sort-select-trigger").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -7022,6 +7071,27 @@ document.getElementById("sort-select-trigger").addEventListener("click", (e) => 
     if (state.probeMenuOpen) { state.probeMenuOpen = false; renderProbeStatus(); }
   }
   renderSortSelect();
+  focusInlinePopoverOnKeyboard(e, state.sortMenuOpen, sortEntryOption(document.getElementById("sort-select-menu")));
+});
+
+function sortEntryOption(menu) {
+  return menu.querySelector('[aria-selected="true"]') ?? menu.querySelector("[data-sort-val]");
+}
+
+document.getElementById("sort-select-menu").addEventListener("keydown", (e) => {
+  const option = e.target.closest("[data-sort-val]");
+  if (!option) return;
+  const menu = e.currentTarget;
+  let next;
+  switch (e.key) {
+    case "ArrowDown": next = option.nextElementSibling; break;
+    case "ArrowUp": next = option.previousElementSibling; break;
+    case "Home": next = menu.firstElementChild; break;
+    case "End": next = menu.lastElementChild; break;
+    default: return;
+  }
+  e.preventDefault();
+  next?.focus();
 });
 
 // Native <dialog> Right Drawer handlers (Escape via cancel, light-dismiss outside sheet)
@@ -7311,6 +7381,7 @@ authModalEl.addEventListener("pointerup", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Tab" && !e.defaultPrevented && state.mobileAppMode) handleMobilePopoverTab(e);
   // Native dialogs own the top layer and handle Escape through their cancel event.
   if (e.key === "Escape" && !e.defaultPrevented && !hasNativeSheet()) {
     const sheet = openIOSSheet();
@@ -7332,11 +7403,13 @@ document.addEventListener("keydown", (e) => {
     }
     if (state.sortMenuOpen) {
       state.sortMenuOpen = false;
-      renderSortSelect();
+      const menu = document.getElementById("sort-select-menu");
+      renderSortSelect({ restoreFocus: menu.contains(document.activeElement) });
     }
     if (state.viewOptionsOpen) {
       state.viewOptionsOpen = false;
-      renderViewOptionsMenu();
+      const menu = document.getElementById("view-options-menu");
+      renderViewOptionsMenu({ restoreFocus: menu.contains(document.activeElement) });
     }
   }
 });
@@ -7429,9 +7502,9 @@ function initNavbarAdaptiveFit() {
 const MOBILE_APP_MQ = "(pointer: coarse) and (max-width: 767px)";
 const mobileAppMedia = window.matchMedia ? window.matchMedia(MOBILE_APP_MQ) : null;
 const MOBILE_PORTAL_MENUS = [
-  { menuId: "probe-status-menu", homeId: "probe-status-root" },
-  { menuId: "view-options-menu", homeId: "view-tabs-root" },
-  { menuId: "sort-select-menu", homeId: "sort-select-root" },
+  { menuId: "probe-status-menu", homeId: "probe-status-root", triggerId: "probe-status-trigger" },
+  { menuId: "view-options-menu", homeId: "view-tabs-root", triggerId: "btn-view-options" },
+  { menuId: "sort-select-menu", homeId: "sort-select-root", triggerId: "sort-select-trigger" },
 ];
 let dockHiddenByScroll = false;
 let dockHideSettleTimer = 0;
@@ -7575,6 +7648,31 @@ function closeAllInlineSheets() {
   return changed;
 }
 
+function handleMobilePopoverTab(e) {
+  if (!hasOpenInlinePopover()) return;
+  const active = document.activeElement;
+  for (const { menuId, triggerId } of MOBILE_PORTAL_MENUS) {
+    const menu = document.getElementById(menuId);
+    if (menu.dataset.open !== "true") continue;
+    const trigger = document.getElementById(triggerId);
+    if (active !== trigger && !menu.contains(active)) return;
+    const entry = menuId === "sort-select-menu" ? sortEntryOption(menu) : menu.querySelector("button:enabled");
+    if (active === trigger && !e.shiftKey && entry) {
+      e.preventDefault();
+      entry.focus({ preventScroll: true });
+      return;
+    }
+    if (active !== trigger && menuId !== "sort-select-menu") {
+      const items = [...menu.querySelectorAll("button:enabled, input:enabled:not([tabindex='-1'])")];
+      if (active !== (e.shiftKey ? items[0] : items.at(-1))) return;
+    }
+    // Resume sequential focus from the trigger's DOM location, not the portal.
+    closeAllInlineSheets();
+    trigger.focus({ preventScroll: true });
+    return;
+  }
+}
+
 function syncMobileDockVisibility({ fast = false, instant = false } = {}) {
   const dock = document.getElementById("mobile-dock");
   if (!dock) return;
@@ -7647,10 +7745,11 @@ function portalMobileMenus(toMobileHost) {
     menu.style.transition = "";
     delete menu.dataset.side;
     delete menu.dataset.align;
-    if (toMobileHost) {
-      if (menu.parentElement !== host) host.appendChild(menu);
-    } else if (menu.parentElement !== home) {
-      home.appendChild(menu);
+    const parent = toMobileHost ? host : home;
+    if (menu.parentElement !== parent) {
+      const focused = menu.contains(document.activeElement) ? document.activeElement : null;
+      parent.appendChild(menu);
+      focused?.focus({ preventScroll: true });
     }
   }
 }
@@ -7716,7 +7815,8 @@ function syncMobileAppMode() {
   }
   if (state.probeMenuOpen) clampMenuInViewport(document.getElementById("probe-status-root"), document.getElementById("probe-status-menu"), "bottom-start");
   if (state.viewOptionsOpen) clampMenuInViewport(document.getElementById("view-tabs-root"), document.getElementById("view-options-menu"));
-  if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
+  if (changed) renderSortSelect();
+  else if (state.sortMenuOpen) clampMenuInViewport(document.getElementById("sort-select-root"), document.getElementById("sort-select-menu"));
   syncMobileOverlayState();
   scheduleNavbarFit();
 }
@@ -8345,8 +8445,8 @@ function initMobileAppShell() {
     if (!state.mobileAppMode || openIOSSheet()) return;
     if (hasOpenInlinePopover()) {
       const active = document.activeElement;
-      const focusedInsideProbe = active instanceof Element && Boolean(document.getElementById("probe-status-menu")?.contains(active));
-      if (!focusedInsideProbe && Math.abs((window.scrollY || 0) - inlinePopoverOpenScrollY) > 6) {
+      const focusedInsidePopover = active.closest("#mobile-sheet-host");
+      if (!focusedInsidePopover && Math.abs((window.scrollY || 0) - inlinePopoverOpenScrollY) > 6) {
         closeAllInlineSheets();
       }
     }
