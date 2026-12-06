@@ -64,7 +64,7 @@
     <!-- Keep the wordmark and its overlaid overview panels in one stacking context. -->
     <div id="hero-stage" class="relative isolate w-full">
       <!-- Centered Backdrop Wordmark positioned behind the middle top edge of the overview panels -->
-      <div id="hero-wordmark-wrap" data-overlap="true" class="pointer-events-none relative z-0 overflow-hidden select-none text-center">
+      <div id="hero-wordmark-wrap" data-overlap="true" class="pointer-events-none relative z-0 select-none text-center">
         <svg id="sg-shuffle-defs-svg" class="pointer-events-none absolute h-0 w-0 overflow-hidden" aria-hidden="true">
           <defs id="sg-shuffle-defs"></defs>
         </svg>
@@ -153,8 +153,8 @@
               <span class="sg-control-label" data-i18n="onlyOnline">仅看在线</span>
             </button>
 
-            <!-- Card / Table View Switcher (switches to icon-only at <md BEFORE controls wrap) + Integrated Display Options Popover -->
-            <div id="view-tabs-root" class="relative flex shrink-0 items-center">
+            <!-- Card / Table View Switcher (switches to icon-only at <md BEFORE controls wrap) + Standalone Display Options Popover -->
+            <div id="view-tabs-root" class="relative flex shrink-0 items-center gap-2">
               <div id="view-tabs" data-slot="tabs-list" data-variant="default" role="tablist" aria-label="视图切换" class="inline-flex items-center gap-0.5 rounded-lg bg-muted p-[3px] h-9">
                 <button id="btn-view-card" type="button" role="tab" data-slot="tabs-trigger" class="inline-flex h-full cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) whitespace-nowrap px-2.5 text-xs md:px-3">
                   <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
@@ -164,10 +164,10 @@
                   <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
                   <span class="hidden md:inline" data-i18n="tableView">列表</span>
                 </button>
-                <button id="btn-view-options" type="button" class="sg-view-options-trigger glass-held rounded-sm border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-haspopup="dialog" aria-expanded="false" aria-label="显示项设置" title="显示项设置">
-                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
-                </button>
               </div>
+              <button id="btn-view-options" type="button" data-slot="button" data-variant="outline" class="sg-view-options-trigger rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-9 w-9 shrink-0 items-center justify-center" aria-haspopup="dialog" aria-expanded="false" aria-label="显示项设置" title="显示项设置">
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 7 2 2 4-4"/><path d="m3 17 2 2 4-4"/><path d="M13 7h8"/><path d="M13 12h8"/><path d="M13 17h8"/></svg>
+              </button>
               <div id="view-options-menu" data-slot="menubar-content" data-open="false" role="dialog" aria-label="显示项设置" class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 w-64 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs">
                 <!-- Context-aware Card vs Table display controls rendered by JS -->
               </div>

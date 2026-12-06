@@ -2590,30 +2590,32 @@ function drawNetSlatsChartCanvas() {
 
   // Bars strictly above bottom timestamps (reserving >= 25px below Download baseline for timestamps + breathing room)
   const topHeaderEl = document.getElementById("net-top-header");
-  const topHeaderBottom = topHeaderEl ? topHeaderEl.offsetTop + topHeaderEl.offsetHeight : 42;
-  const topClearY = topHeaderBottom + 4;
-  const downHeader = document.getElementById("net-down-header");
-  const downHeaderH = downHeader && downHeader.offsetHeight > 0 ? downHeader.offsetHeight : 18;
+  const topClearY = topHeaderEl ? topHeaderEl.offsetTop + topHeaderEl.offsetHeight + 4 : 46;
   const downBaseRow = Math.max(
     14,
     Math.min(rows - 2, Math.floor((H - 25 - slatH - originY) / pitchY))
   );
   const downBaseLineY = originY + downBaseRow * pitchY + slatH;
 
-  // Anchor Upload top row to topHeaderBottom and mirror the exact header-to-bar gap onto Download
-  const upTopRow = Math.max(2, Math.ceil((topClearY + 12 - originY) / pitchY));
-  const upBarTopY = originY + upTopRow * pitchY;
-  const headerToBarGap = upBarTopY - topHeaderBottom;
-  const minMidPx = 23 + downHeaderH + headerToBarGap;
-  const maxBarRows = Math.max(4, Math.floor(((downBaseLineY - upBarTopY - minMidPx) * 0.5 - slatH) / pitchY) + 1);
-  const upBaseRow = Math.min(downBaseRow - maxBarRows - 4, upTopRow + maxBarRows - 1);
+  const upPlotMinY = topClearY + 12;
+  const midBudgetPx = 54; // 23px (Upload timestamp + gap) + 19px (Download header) + 12px (Download Y-max)
+  const halfPlotPx = Math.max(4 * pitchY, (downBaseLineY - upPlotMinY - midBudgetPx) * 0.5);
+  const upBaseRow = Math.max(
+    6,
+    Math.min(downBaseRow - 8, Math.floor((upPlotMinY + halfPlotPx - slatH - originY) / pitchY))
+  );
   const upBaseLineY = originY + upBaseRow * pitchY + slatH;
-  const downTopRow = downBaseRow - maxBarRows + 1;
-  const downBarTopY = originY + downTopRow * pitchY;
-  const downHeaderY = Math.max(Math.round(upBaseLineY + 23), Math.round(downBarTopY - headerToBarGap - downHeaderH));
-  const splitRow = Math.max(upBaseRow + 2, Math.min(downTopRow - 1, Math.floor((upBaseRow + downTopRow) * 0.5)));
+  const downHeaderY = Math.round(upBaseLineY + 23);
+  const downPlotMinY = downHeaderY + 30;
+  const splitRow = upBaseRow + 3;
 
+  const upAvailRows = Math.max(4, Math.floor((upBaseLineY - slatH - upPlotMinY) / pitchY) + 1);
+  const downAvailRows = Math.max(4, Math.floor((downBaseLineY - slatH - downPlotMinY) / pitchY) + 1);
+  const maxBarRows = Math.max(4, Math.min(upAvailRows, downAvailRows));
+
+  const upBarTopY = originY + (upBaseRow - maxBarRows + 1) * pitchY;
   const upBarMidY = originY + (upBaseRow - Math.round(maxBarRows * 0.5) + 1) * pitchY;
+  const downBarTopY = originY + (downBaseRow - maxBarRows + 1) * pitchY;
   const downBarMidY = originY + (downBaseRow - Math.round(maxBarRows * 0.5) + 1) * pitchY;
 
   // Reserve a right-edge optical tick gutter so lit bars never collide with Y-axis tick labels.
@@ -2686,10 +2688,8 @@ function drawNetSlatsChartCanvas() {
       const { light, tint } = computeSlatWave(cx, cy, W, H);
       drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
 
-      // Smooth outer tick/edge attenuation shared with Detail charts
-      const rightTickFade = inPlot
-        ? 0.86 + 0.14 * sgSmoothstep(guideEndX, guideEndX - 18, cx)
-        : 0.24 + 0.26 * sgSmoothstep(W - 4, guideEndX, cx);
+      // Smooth outer tick/edge attenuation shared with Detail chart
+      const rightTickFade = 0.66 + 0.34 * sgSmoothstep(W - 2, W - 44, cx);
       const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
       const xBottomFade = isUpHalf
         ? 0.30 + 0.70 * sgSmoothstep(upBaseLineY + 6, upBaseLineY - 2, cy)
@@ -2703,7 +2703,7 @@ function drawNetSlatsChartCanvas() {
         const boost = isHovered ? 0.18 : isLatest ? 0.06 : 0;
         const litEdgeAtten = isHovered
           ? 1
-          : (0.90 + 0.10 * rightTickFade) * (0.92 + 0.08 * leftEdgeFade);
+          : (0.84 + 0.16 * rightTickFade) * (0.92 + 0.08 * leftEdgeFade);
         const baseAlpha = isCrest ? (isDark ? 0.72 : 0.68) : (isDark ? 0.42 + light * 0.22 : 0.36 + light * 0.22);
         const alpha = Math.min(0.88, (baseAlpha + boost) * litEdgeAtten).toFixed(3);
         ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
@@ -2754,10 +2754,11 @@ function drawNetSlatsChartCanvas() {
   if (upYMidRow) upYMidRow.style.top = `${safeUpMidTop}px`;
   if (upXRow) upXRow.style.top = `${Math.round(upBaseLineY + 7)}px`;
 
+  const downHeader = document.getElementById("net-down-header");
   const downYMaxRow = document.getElementById("net-down-ymax-row");
   const downYMidRow = document.getElementById("net-down-ymid-row");
   const downXRow = document.getElementById("net-down-x-row");
-  const downClearY = downHeaderY + downHeaderH + 4;
+  const downClearY = downHeader ? downHeaderY + Math.max(18, downHeader.offsetHeight + 2) : downHeaderY + 18;
   const safeDownMaxTop = Math.max(downClearY, downBarTopY - 11);
   const safeDownMidTop = Math.max(safeDownMaxTop + 13, downBarMidY - 11);
   if (downHeader) downHeader.style.top = `${downHeaderY}px`;
@@ -5054,9 +5055,7 @@ function drawDetailSlatsChartCanvas() {
 
         const { light, tint } = computeSlatWave(cx, cy, W, waveRefH);
         const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
-        const rightTickFade = inPlot
-          ? 0.86 + 0.14 * sgSmoothstep(guideEndX, guideEndX - 18, cx)
-          : 0.24 + 0.26 * sgSmoothstep(W - 4, guideEndX, cx);
+        const rightTickFade = 0.62 + 0.38 * sgSmoothstep(W - 2, W - 46, cx);
 
         const drawDormantLoadSlat = () => {
           drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
@@ -5087,7 +5086,7 @@ function drawDetailSlatsChartCanvas() {
           const cg = Math.round(pal.base[1] + (pal.glint[1] - pal.base[1]) * tint);
           const cb = Math.round(pal.base[2] + (pal.glint[2] - pal.base[2]) * tint);
           const boost = isHovered ? 0.14 : isLatest ? 0.06 : 0;
-          const litEdgeAtten = isHovered ? 1 : (0.92 + 0.08 * leftEdgeFade) * (0.90 + 0.10 * rightTickFade);
+          const litEdgeAtten = isHovered ? 1 : (0.92 + 0.08 * leftEdgeFade) * (0.82 + 0.18 * rightTickFade);
           const baseAlpha = isCrest ? (isDark ? 0.86 : 0.82) : (isDark ? 0.62 + light * 0.18 : 0.58 + light * 0.18);
           const alpha = Math.min(0.96, (baseAlpha + boost) * litEdgeAtten * contentReveal).toFixed(3);
           ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
@@ -5302,9 +5301,7 @@ function drawDetailSlatsChartCanvas() {
 
         const { light, tint } = computeSlatWave(cx, cy, W, waveRefH);
         const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
-        const rightTickFade = inPlot
-          ? 0.86 + 0.14 * sgSmoothstep(guideEndX, guideEndX - 18, cx)
-          : 0.24 + 0.26 * sgSmoothstep(W - 4, guideEndX, cx);
+        const rightTickFade = 0.62 + 0.38 * sgSmoothstep(W - 2, W - 46, cx);
 
         const trAlpha = activeTr ? activeTr.alpha : 0;
         const canDrawLit = inPlot && Boolean(activeTr) && trAlpha > 0.01 && (!showExtraTracks || y + slatH <= curPlotLimitY + 1);
@@ -5327,7 +5324,7 @@ function drawDetailSlatsChartCanvas() {
           const loss = activeTr.losses[bucket];
           const topRow = activeTr.tops[bucket];
           const boost = isHovered ? 0.14 : isLatest ? 0.06 : 0;
-          const litEdgeAtten = isHovered ? 1 : (0.92 + 0.08 * leftEdgeFade) * (0.90 + 0.10 * rightTickFade);
+          const litEdgeAtten = isHovered ? 1 : (0.90 + 0.10 * leftEdgeFade) * (0.82 + 0.18 * rightTickFade);
 
           if (loss >= 100) {
             // L1 Full 100% Packet Loss (Timeout): translucent red outage column + bright red top cap
@@ -5557,10 +5554,7 @@ function drawDetailNetSlatsCanvas() {
 
   // Bars strictly above bottom timestamps (synced 1:1 with homepage Network & Traffic)
   const topHeaderEl = document.getElementById("dnet-top-header");
-  const topHeaderBottom = topHeaderEl ? topHeaderEl.offsetTop + topHeaderEl.offsetHeight : 42;
-  const topClearY = topHeaderBottom + 4;
-  const downHeaderEl = document.getElementById("dnet-down-header");
-  const downHeaderH = downHeaderEl && downHeaderEl.offsetHeight > 0 ? downHeaderEl.offsetHeight : 18;
+  const topClearY = topHeaderEl ? topHeaderEl.offsetTop + topHeaderEl.offsetHeight + 4 : 46;
 
   const downBaseRow = Math.max(
     14,
@@ -5568,20 +5562,25 @@ function drawDetailNetSlatsCanvas() {
   );
   const downBaseLineY = originY + downBaseRow * pitchY + slatH;
 
-  // Anchor Upload top row to topHeaderBottom and mirror the exact header-to-bar gap onto Download
-  const upTopRow = Math.max(2, Math.ceil((topClearY + 12 - originY) / pitchY));
-  const upBarTopY = originY + upTopRow * pitchY;
-  const headerToBarGap = upBarTopY - topHeaderBottom;
-  const minMidPx = 23 + downHeaderH + headerToBarGap;
-  const maxBarRows = Math.max(4, Math.floor(((downBaseLineY - upBarTopY - minMidPx) * 0.5 - slatH) / pitchY) + 1);
-  const upBaseRow = Math.min(downBaseRow - maxBarRows - 4, upTopRow + maxBarRows - 1);
+  const upPlotMinY = topClearY + 12;
+  const midBudgetPx = 54;
+  const halfPlotPx = Math.max(4 * pitchY, (downBaseLineY - upPlotMinY - midBudgetPx) * 0.5);
+  const upBaseRow = Math.max(
+    6,
+    Math.min(downBaseRow - 8, Math.floor((upPlotMinY + halfPlotPx - slatH - originY) / pitchY))
+  );
   const upBaseLineY = originY + upBaseRow * pitchY + slatH;
-  const downTopRow = downBaseRow - maxBarRows + 1;
-  const downBarTopY = originY + downTopRow * pitchY;
-  const downHeaderY = Math.max(Math.round(upBaseLineY + 23), Math.round(downBarTopY - headerToBarGap - downHeaderH));
-  const splitRow = Math.max(upBaseRow + 2, Math.min(downTopRow - 1, Math.floor((upBaseRow + downTopRow) * 0.5)));
+  const downHeaderY = Math.round(upBaseLineY + 23);
+  const downPlotMinY = downHeaderY + 30;
+  const splitRow = upBaseRow + 3;
 
+  const upAvailRows = Math.max(4, Math.floor((upBaseLineY - slatH - upPlotMinY) / pitchY) + 1);
+  const downAvailRows = Math.max(4, Math.floor((downBaseLineY - slatH - downPlotMinY) / pitchY) + 1);
+  const maxBarRows = Math.max(4, Math.min(upAvailRows, downAvailRows));
+
+  const upBarTopY = originY + (upBaseRow - maxBarRows + 1) * pitchY;
   const upBarMidY = originY + (upBaseRow - Math.round(maxBarRows * 0.5) + 1) * pitchY;
+  const downBarTopY = originY + (downBaseRow - maxBarRows + 1) * pitchY;
   const downBarMidY = originY + (downBaseRow - Math.round(maxBarRows * 0.5) + 1) * pitchY;
 
   // Reserve a right-edge optical tick gutter so lit bars never collide with Y-axis tick labels,
@@ -5632,9 +5631,7 @@ function drawDetailNetSlatsCanvas() {
       const y = originY + r * pitchY;
       const cx = x + slatW * 0.5;
       const cy = y + slatH * 0.5;
-      const rightTickFade = inPlot
-        ? 0.86 + 0.14 * sgSmoothstep(guideEndX, guideEndX - 18, cx)
-        : 0.24 + 0.26 * sgSmoothstep(W - 4, guideEndX, cx);
+      const rightTickFade = 0.66 + 0.34 * sgSmoothstep(W - 2, W - 44, cx);
       const leftEdgeFade = 0.78 + 0.22 * sgSmoothstep(2, 22, cx);
       drawSlatRoundRect(ctx, x, y, slatW, slatH, radius);
 
@@ -5645,7 +5642,7 @@ function drawDetailNetSlatsCanvas() {
         const cg = Math.round(baseRgb[1] + (glintRgb[1] - baseRgb[1]) * tint);
         const cb = Math.round(baseRgb[2] + (glintRgb[2] - baseRgb[2]) * tint);
         const boost = isHovered ? 0.18 : isLatest ? 0.06 : 0;
-        const litEdgeAtten = isHovered ? 1 : (0.90 + 0.10 * rightTickFade) * (0.92 + 0.08 * leftEdgeFade);
+        const litEdgeAtten = isHovered ? 1 : (0.84 + 0.16 * rightTickFade) * (0.92 + 0.08 * leftEdgeFade);
         const baseAlpha = isCrest ? (isDark ? 0.72 : 0.68) : (isDark ? 0.42 + light * 0.22 : 0.36 + light * 0.22);
         const alpha = Math.min(0.88, (baseAlpha + boost) * litEdgeAtten).toFixed(3);
         ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
@@ -5690,7 +5687,8 @@ function drawDetailNetSlatsCanvas() {
   };
   const safeUpMaxTop = Math.max(topClearY, upBarTopY - 11);
   const safeUpMidTop = Math.max(safeUpMaxTop + 13, upBarMidY - 11);
-  const downClearY = downHeaderY + downHeaderH + 4;
+  const downHeaderEl = document.getElementById("dnet-down-header");
+  const downClearY = downHeaderEl ? downHeaderY + Math.max(18, downHeaderEl.offsetHeight + 2) : downHeaderY + 18;
   const safeDownMaxTop = Math.max(downClearY, downBarTopY - 11);
   const safeDownMidTop = Math.max(safeDownMaxTop + 13, downBarMidY - 11);
   setPos("dnet-up-ymax-row", safeUpMaxTop);
