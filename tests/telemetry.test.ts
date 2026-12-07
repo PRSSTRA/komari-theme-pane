@@ -102,7 +102,7 @@ function metricResponse(series: RawMetricSeries[]): Response {
 
 const loadRecordsUrl = '/api/records/load?uuid=node&hours=1&load_type=all';
 
-function loadRecordsResponse(records: RawLoadRecord[] | null): Response {
+function loadRecordsResponse(records: unknown[] | null): Response {
   return Response.json({ status: 'success', data: { records } });
 }
 
@@ -118,6 +118,77 @@ function metricStoreRecord(time: number, fields: Partial<RawLoadRecord> = {}): R
     ...fields,
   };
 }
+
+test('Load REST history skips null and malformed records without dropping valid samples', async () => {
+  const end = Date.UTC(2026, 0, 1, 12);
+  const start = end - 6 * 3_600_000;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(end);
+  mockFetch(async () => loadRecordsResponse([
+    null, 'bad', { client: 'node' },
+    { client: 'node', time: new Date(start + 60_000).toISOString(), cpu: 25, ram: 50, ram_total: 100 },
+  ]));
+  const sample = (await loadNodeHistory('node', 6, 'load')).sample(60);
+  assert.ok(sample.cpu.includes(25));
+  assert.ok(sample.ram.includes(50));
+});
+
+test('Load RPC history skips null and malformed points without dropping valid samples', async () => {
+  const end = Date.UTC(2026, 0, 1, 12);
+  const start = end - 3_600_000;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(end);
+  const points = (value: number): MetricPointFixture[] => [
+    null, 'bad', { time: new Date(start + 60_000).toISOString(), value },
+  ] as unknown as MetricPointFixture[];
+  mockFetch(async (url) => url === loadRecordsUrl
+    ? loadRecordsResponse([metricStoreRecord(start)])
+    : metricResponse([
+      loadSeries('cpu.usage', 60, points(30)),
+      loadSeries('memory.used', 60, points(40)),
+    ]));
+  const sample = (await loadNodeHistory('node', 1, 'load')).sample(60, 100);
+  assert.ok(sample.cpu.includes(30));
+  assert.ok(sample.ram.includes(40));
+});
+
+test('Ping REST history skips null and malformed records without dropping valid samples', async () => {
+  const end = Date.UTC(2026, 0, 1, 12);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(end);
+  const valid = { client: 'node', task_id: 1, time: new Date(end - 60_000).toISOString(), value: 20 };
+  mockFetch(async (url) => url === '/api/rpc2'
+    ? metricResponse([])
+    : Response.json({ status: 'success', data: {
+      tasks: [{ id: 1, name: 'REST Ping', interval: 60 }],
+      records: [null, 'bad', { task_id: 1 }, valid],
+    } }));
+  const history = await loadNodeHistory('node', 1, 'ping');
+  assert.equal(history.series[0]?.latest?.value, 20);
+  assert.ok(history.sample(60).series[0]?.values.includes(20));
+});
+
+test('Ping RPC history skips null and malformed points without dropping valid samples', async () => {
+  const end = Date.UTC(2026, 0, 1, 12);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(end);
+  const rest = { client: 'node', task_id: 1, time: new Date(end - 120_000).toISOString(), value: 10 };
+  mockFetch(async (url) => {
+    if (url !== '/api/rpc2') return Response.json({ status: 'success', data: {
+      tasks: [{ id: 1, name: 'RPC Ping', interval: 60 }], records: [rest],
+    } });
+    return Response.json({ jsonrpc: '2.0', id: 1, result: { series: [{
+      entity_id: 'node', metric_key: 'ping.latency_ms', tags: { task_id: '1' },
+      downsampled: true, interval_seconds: 60,
+      points: [null, 'bad', { task_id: 1 }, {
+        time: new Date(end - 60_000).toISOString(), value: 35,
+      }],
+    }] } });
+  });
+  const history = await loadNodeHistory('node', 1, 'ping');
+  assert.equal(history.series[0]?.latest?.value, 35);
+  assert.ok(history.sample(60).series[0]?.values.includes(35));
+});
 
 const loadScenarios: Array<[string, number, (index: number) => boolean]> = [
   ['complete minute rollups', 60_000, () => true],

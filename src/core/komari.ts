@@ -32,8 +32,8 @@ function fetchKomari(path: string, init?: RequestInit): Promise<Response> {
   return fetch(path, {
     cache: 'no-store',
     credentials: 'same-origin',
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     ...init,
+    signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
 }
 function postJson(body: unknown): RequestInit {
@@ -62,15 +62,15 @@ function readThemeSettings(publicSettings: unknown): RawThemeSettings {
   if (!isObject(publicSettings)) throw new Error('/api/public: Expected a settings object');
   return isObject(publicSettings.theme_settings) ? publicSettings.theme_settings : {};
 }
-export async function loadDashboard(): Promise<{
+export async function loadDashboard(signal?: AbortSignal): Promise<{
   nodes: RawNode[];
   settings: RawThemeSettings;
   loggedIn: boolean;
   publicSettings: RawPublicSettings;
 }> {
   const [publicSettings, me] = await Promise.all([
-    requestData<RawPublicSettings>('/api/public'),
-    fetchKomari('/api/me').then(async (response) => {
+    requestData<RawPublicSettings>('/api/public', { signal }),
+    fetchKomari('/api/me', { signal }).then(async (response) => {
       const body = await readJson(response, '/api/me');
       if (!response.ok || !isObject(body) || typeof body.logged_in !== 'boolean') {
         throw responseError(response, '/api/me', body);
@@ -82,7 +82,8 @@ export async function loadDashboard(): Promise<{
   const loggedIn = me.logged_in;
   // A valid temporary share cookie makes Komari report private_site:false to a guest.
   const privateGuest = !loggedIn && publicSettings.private_site === true;
-  const nodes = privateGuest ? [] : await requestData<RawNode[]>('/api/nodes');
+  signal?.throwIfAborted();
+  const nodes = privateGuest ? [] : await requestData<RawNode[]>('/api/nodes', { signal });
   if (!Array.isArray(nodes)) throw new Error('/api/nodes: Expected a node array');
   return { nodes, settings, loggedIn, publicSettings };
 }

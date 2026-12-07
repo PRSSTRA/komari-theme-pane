@@ -45,8 +45,8 @@ function getRecords<T>(data: LegacyData<T>): T[] {
 }
 const nonnegative = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
-function recordTime(record: { time?: unknown; client?: unknown }, uuid: string): number {
-  if (typeof record.time !== 'string' || (record.client && record.client !== uuid)) return Number.NaN;
+function recordTime(record: unknown, uuid: string): number {
+  if (!isObject(record) || typeof record.time !== 'string' || (record.client && record.client !== uuid)) return Number.NaN;
   return Date.parse(record.time);
 }
 function measureLoadCadence(points: readonly Timed[]): number {

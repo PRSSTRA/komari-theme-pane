@@ -16,7 +16,6 @@ export interface DevPreviewExtensions {
   finishHomepageReveal?: DevPreviewBridge['finishHomepageReveal']; openDetailLoadingPreview?: DevPreviewBridge['openDetailLoadingPreview']; openDetailTransitionPreview?: DevPreviewBridge['openDetailTransitionPreview'];
 }
 type HistoryOverride = Parameters<DevPreviewBridge['setHistoryOverride']>[0];
-const freshSiteSettings = (): SiteManagedSettings => createDefaultSiteSettings(null);
 export const appearance = signal<AppearanceMode>('dark'), lang = signal<LangCode>('zh-CN');
 export const group = signal('ALL'), search = signal(''), onlyOnline = signal(false);
 export const sortBy = signal<SortKey>('weight'), activePopover = signal<ActivePopover>(null);
@@ -28,7 +27,7 @@ export const loadingStage = signal<'connecting' | 'telemetry'>('connecting'), la
 export const nodes = signal<readonly NormalizedNode[]>([]);
 export const liveNetworkFrames = signal<readonly LiveNetworkFrame[]>([]);
 export const events = signal<readonly TelemetryEventItem[]>([]);
-export const siteSettings = signal<SiteManagedSettings>(freshSiteSettings());
+export const siteSettings = signal<SiteManagedSettings>(createDefaultSiteSettings(null));
 export const siteDisplayDefaults = signal<DisplayPreferenceOverrides>({});
 export const displayOverrides = signal<DisplayPreferenceOverrides>({});
 export const mobileAppMode = signal(false), systemDark = signal(true);
@@ -68,8 +67,10 @@ let mediaListener: ((event: MediaQueryListEvent) => void) | null = null;
 let storageListener: ((event: StorageEvent) => void) | null = null;
 let surfaceEffectDispose: (() => void) | null = null;
 let telemetryFactory: typeof startTelemetryWatcher = startTelemetryWatcher;
+let bootstrapOptions: StoreBootstrapOptions | null = null, bootstrapController: AbortController | null = null;
 let loadVersion = 0, nodesReady = false, siteRequiresAuth = false, receivedSnapshot = false;
 let devRestoreNodes: readonly NormalizedNode[] | null = null;
+let devRestoreState: { loggedIn: boolean; display: DisplayPreferenceOverrides; settings: SiteManagedSettings; appearance: AppearanceMode; lang: LangCode } | null = null;
 function redactBilling(node: NormalizedNode): NormalizedNode {
   if (!node.price && !node.billingAmount && node.expireDays === null && !node.expiredDate
     && node.billingCycleDays === 0 && !node.autoRenewal) return node;
@@ -85,17 +86,29 @@ function publishNodes(): void {
     nodes.value = sourceNodes.map(redactBilling);
   } else nodes.value = sourceNodes;
 }
+function stopTelemetry(): void {
+  telemetryWatcher?.stop(); telemetryWatcher = null;
+}
+function clearPrivateData(): void {
+  stopTelemetry();
+  rawNodes = []; sourceNodes = []; eventState = createTelemetryEventState();
+  nodesReady = false; receivedSnapshot = false;
+  batch(() => {
+    nodes.value = []; events.value = []; liveNetworkFrames.value = []; lastSyncAt.value = 0;
+    selectedNodeId.value = null; connection.value = 'disconnected'; loading.value = false;
+    if (activeModal.value === 'detail') activeModal.value = null;
+  });
+  if (router?.current() !== null) router?.close();
+}
 function pingTaskOrder(value: RawThemeSettings['featured_ping_tasks']): ReadonlyMap<number, number> {
   let parsed: unknown = value;
   if (typeof parsed === 'string') {
     try { parsed = JSON.parse(parsed) as unknown; } catch { return new Map(); }
   }
   const order = new Map<number, number>();
-  if (Array.isArray(parsed)) {
-    for (const rawId of parsed) {
-      const id = Number(rawId);
-      if (Number.isSafeInteger(rawId) && id > 0 && !order.has(id)) order.set(id, order.size);
-    }
+  if (Array.isArray(parsed)) for (const rawId of parsed) {
+    const id = Number(rawId);
+    if (Number.isSafeInteger(rawId) && id > 0 && !order.has(id)) order.set(id, order.size);
   }
   return order;
 }
@@ -129,16 +142,11 @@ function syncRoute(nodeId: string | null): void {
   if (nodeId === null) {
     if (activeModal.value === 'detail') activeModal.value = null;
     selectedNodeId.value = null;
-  } else if (!nodesReady || privateSite.value) {
-    return;
-  } else if (nodes.value.some((node) => node.uuid === nodeId)) {
-    activePopover.value = null;
-    selectedNodeId.value = nodeId;
-    activeModal.value = 'detail';
+  } else if (!nodesReady || privateSite.value) return;
+  else if (nodes.value.some((node) => node.uuid === nodeId)) {
+    activePopover.value = null; selectedNodeId.value = nodeId; activeModal.value = 'detail';
   } else {
-    activeModal.value = null;
-    selectedNodeId.value = null;
-    router?.replace(null);
+    activeModal.value = null; selectedNodeId.value = null; router?.replace(null);
   }
 }
 function installRuntime(target: Window | null, basePath: string): void {
@@ -151,8 +159,7 @@ function installRuntime(target: Window | null, basePath: string): void {
   storageListener = (event) => {
     if (event.key !== null && ![PREFERENCES_KEY, 'appearance', 'language'].includes(event.key)) return;
     batch(() => {
-      appearance.value = readStoredAppearance(runtimeStorage);
-      lang.value = readStoredLanguage(runtimeStorage);
+      appearance.value = readStoredAppearance(runtimeStorage); lang.value = readStoredLanguage(runtimeStorage);
       displayOverrides.value = readStoredDisplayOverrides(runtimeStorage);
     });
   };
@@ -161,13 +168,10 @@ function installRuntime(target: Window | null, basePath: string): void {
   surfaceEffectDispose = effect(() => { applySurface(target); });
 }
 function appendNetworkFrame(at: number): void {
-  const frame: LiveNetworkFrame = {
-    time: formatEventTime(at), up: 0, down: 0, byNode: new Map(),
-  };
+  const frame: LiveNetworkFrame = { time: formatEventTime(at), up: 0, down: 0, byNode: new Map() };
   for (const node of nodes.value) {
     if (!node.online) continue;
-    frame.up += node.netOut;
-    frame.down += node.netIn;
+    frame.up += node.netOut; frame.down += node.netIn;
     if (node.hasTelemetry) frame.byNode.set(node.uuid, { up: node.netOut, down: node.netIn });
   }
   liveNetworkFrames.value = [...liveNetworkFrames.value.slice(-159), frame];
@@ -182,58 +186,52 @@ function startTelemetry(): void {
     eventState = diffTelemetryEvents(previous, nodes.value, eventState, { loggedIn: loggedIn.value, at });
     events.value = eventState.items;
     appendNetworkFrame(at);
-    receivedSnapshot = true;
-    lastSyncAt.value = at;
-    loading.value = false;
+    receivedSnapshot = true; lastSyncAt.value = at; loading.value = false;
   }, (status) => {
     connection.value = status;
     if (status === 'disconnected' || status === 'stale') loading.value = false;
   }, { intervalMs: effectiveSettings.value.refresh_interval * 1_000, pauseWhenHidden: true });
 }
 export async function bootstrap(options: StoreBootstrapOptions = {}): Promise<boolean> {
-  dispose(); rawNodes = []; sourceNodes = []; eventState = createTelemetryEventState(); nodesReady = false; receivedSnapshot = false; nodes.value = []; events.value = []; liveNetworkFrames.value = []; selectedNodeId.value = null; activeModal.value = null;
-  const version = ++loadVersion;
+  dispose(); bootstrapOptions = options;
+  rawNodes = []; sourceNodes = []; eventState = createTelemetryEventState();
+  nodesReady = false; receivedSnapshot = false;
+  nodes.value = []; events.value = []; liveNetworkFrames.value = [];
+  selectedNodeId.value = null; activeModal.value = null;
+  const version = ++loadVersion, controller = new AbortController();
+  bootstrapController = controller;
   runtimeStorage = options.storage === undefined ? browserStorage(options.target) : options.storage;
   telemetryFactory = options.watchTelemetry ?? startTelemetryWatcher;
   mobileAppMode.value = options.mobileAppMode ?? false;
   batch(() => {
-    appearance.value = readStoredAppearance(runtimeStorage);
-    lang.value = readStoredLanguage(runtimeStorage);
+    appearance.value = readStoredAppearance(runtimeStorage); lang.value = readStoredLanguage(runtimeStorage);
     displayOverrides.value = readStoredDisplayOverrides(runtimeStorage);
-    loading.value = true;
-    loadingStage.value = 'connecting';
-    connection.value = 'connecting';
+    siteSettings.value = createDefaultSiteSettings(runtimeStorage);
+    loading.value = true; loadingStage.value = 'connecting'; connection.value = 'connecting';
   });
   installRuntime(options.target === undefined ? browserWindow() : options.target, options.basePath ?? '/');
   try {
-    const dashboard = await (options.loadDashboard ?? loadKomariDashboard)();
+    const dashboard = await (options.loadDashboard ?? loadKomariDashboard)(controller.signal);
     if (version !== loadVersion) return false;
-    rawNodes = dashboard.nodes;
-    currentRawSettings = dashboard.settings;
+    rawNodes = dashboard.nodes; currentRawSettings = dashboard.settings;
     siteRequiresAuth = dashboard.publicSettings.private_site === true;
     sourceNodes = normalizeNodes(rawNodes, null, { loggedIn: true });
     batch(() => {
-      loggedIn.value = dashboard.loggedIn;
-      privateSite.value = siteRequiresAuth && !dashboard.loggedIn;
+      loggedIn.value = dashboard.loggedIn; privateSite.value = siteRequiresAuth && !dashboard.loggedIn;
       siteSettings.value = managedSettings(dashboard.settings);
       siteDisplayDefaults.value = readSiteDisplayDefaults(dashboard.settings);
       loadingStage.value = 'telemetry';
     });
     cacheLoadingEffect(siteSettings.value.loading_effect, runtimeStorage);
-    publishNodes();
     nodesReady = true;
-    router?.sync();
-    if (privateSite.value) {
-      loading.value = false;
-      connection.value = 'disconnected';
-    } else startTelemetry();
+    if (privateSite.value) { clearPrivateData(); loading.value = false; }
+    else { publishNodes(); router?.sync(); startTelemetry(); }
     return dashboard.loggedIn;
   } catch (error) {
-    if (version === loadVersion) {
-      loading.value = false;
-      connection.value = 'disconnected';
-    }
+    if (version === loadVersion) { loading.value = false; connection.value = 'disconnected'; }
     throw error;
+  } finally {
+    if (bootstrapController === controller) bootstrapController = null;
   }
 }
 export function setDisplayPreferences(changes: DisplayPreferenceOverrides): void {
@@ -247,7 +245,10 @@ export function setRefreshInterval(seconds: unknown): boolean {
   return true;
 }
 export function refreshNow(): void {
-  telemetryWatcher?.refreshNow();
+  if (telemetryWatcher) telemetryWatcher.refreshNow();
+  else if (!privateSite.value && !loading.value && connection.value === 'disconnected' && bootstrapOptions) {
+    void bootstrap(bootstrapOptions).catch(() => undefined);
+  }
 }
 export function setAppearance(mode: AppearanceMode, persist = true): void {
   appearance.value = mode;
@@ -258,21 +259,21 @@ export function setLanguage(value: LangCode, persist = true): void {
   if (persist) writePreferences({ lang: value }, runtimeStorage);
 }
 export function setLoggedIn(value: boolean): void {
-  loggedIn.value = value;
-  privateSite.value = siteRequiresAuth && !value;
+  const wasPrivate = privateSite.value;
+  loggedIn.value = value; privateSite.value = siteRequiresAuth && !value;
+  if (privateSite.value) { clearPrivateData(); return; }
+  if (value && wasPrivate && bootstrapOptions) {
+    void bootstrap(bootstrapOptions).catch(() => undefined);
+    return;
+  }
   if (!value) {
     eventState = { ...eventState, items: eventState.items.filter((item) => item.type !== 'expiring') };
     events.value = eventState.items;
   }
-  publishNodes();
-  if (privateSite.value) {
-    telemetryWatcher?.stop();
-    telemetryWatcher = null;
-  } else startTelemetry();
+  publishNodes(); startTelemetry();
 }
 function clearDetailRoute(): void {
-  selectedNodeId.value = null;
-  if (router?.current() !== null) router?.replace(null);
+  selectedNodeId.value = null; router?.close();
 }
 export function togglePopover(value: Exclude<ActivePopover, null>): void {
   activePopover.value = activePopover.value === value ? null : value;
@@ -289,11 +290,21 @@ export function toggleModal(value: Exclude<ActiveModal, null>): void {
 }
 export function openDetail(nodeId: string): boolean {
   if (!nodes.value.some((node) => node.uuid === nodeId)) return false;
-  activePopover.value = null;
-  selectedNodeId.value = nodeId;
-  activeModal.value = 'detail';
+  activePopover.value = null; selectedNodeId.value = nodeId; activeModal.value = 'detail';
   router?.open(nodeId);
   return true;
+}
+function rememberDevPreviewState(): void {
+  devRestoreState ??= { loggedIn: loggedIn.value, display: displayOverrides.value,
+    settings: siteSettings.value, appearance: appearance.value, lang: lang.value };
+}
+function restoreDevPreviewState(): void {
+  if (!devRestoreState) return;
+  batch(() => {
+    loggedIn.value = devRestoreState!.loggedIn; displayOverrides.value = devRestoreState!.display;
+    siteSettings.value = devRestoreState!.settings; appearance.value = devRestoreState!.appearance; lang.value = devRestoreState!.lang;
+  });
+  devRestoreState = null;
 }
 export function createDevPreviewBridge(extensions: DevPreviewExtensions = {}): DevPreviewBridge {
   return {
@@ -301,14 +312,18 @@ export function createDevPreviewBridge(extensions: DevPreviewExtensions = {}): D
       theme: resolvedTheme.value, lang: lang.value, loggedIn: loggedIn.value,
       reduceTransparency: effectiveSettings.value.reduce_transparency,
     }),
-    setAppearance,
-    toggleGlass: () =>
-      setDisplayPreferences({ reduce_transparency: !effectiveSettings.value.reduce_transparency }),
-    toggleLang: () => setLanguage(lang.value === 'zh-CN' ? 'en' : 'zh-CN', false),
-    toggleLoggedIn: () => setLoggedIn(!loggedIn.value),
+    setAppearance: (mode) => { rememberDevPreviewState(); setAppearance(mode, false); },
+    toggleGlass: () => {
+      rememberDevPreviewState();
+      displayOverrides.value = {
+        ...displayOverrides.value, reduce_transparency: !effectiveSettings.value.reduce_transparency,
+      };
+    },
+    toggleLang: () => { rememberDevPreviewState(); setLanguage(lang.value === 'zh-CN' ? 'en' : 'zh-CN', false); },
+    toggleLoggedIn: () => { rememberDevPreviewState(); loggedIn.value = !loggedIn.value; },
     setEffect: (value: LoadingEffect) => {
+      rememberDevPreviewState();
       siteSettings.value = { ...siteSettings.value, loading_effect: value };
-      cacheLoadingEffect(value, runtimeStorage);
     },
     finishHomepageReveal: () => { extensions.finishHomepageReveal?.(); },
     setEmbeddedActive: (active) => {
@@ -337,45 +352,33 @@ export function registerDevPreviewBridge(bridge: DevPreviewBridge): () => void {
   devPreviewBridge.value = bridge;
   return () => {
     if (devPreviewBridge.value !== bridge) return;
-    devPreviewBridge.value = null;
-    historyOverride.value = null;
+    devPreviewBridge.value = null; historyOverride.value = null;
+    restoreDevPreviewState();
     if (devRestoreNodes !== null) {
-      sourceNodes = devRestoreNodes;
-      devRestoreNodes = null;
-      publishNodes();
+      sourceNodes = devRestoreNodes; devRestoreNodes = null; publishNodes();
     }
   };
 }
 export function dispose(): void {
-  loadVersion++;
-  telemetryWatcher?.stop();
-  telemetryWatcher = null;
-  router?.dispose();
-  router = null;
+  loadVersion++; bootstrapController?.abort();
+  bootstrapController = null; bootstrapOptions = null; stopTelemetry();
+  router?.dispose(); router = null;
   if (mediaQuery && mediaListener) mediaQuery.removeEventListener('change', mediaListener);
   if (runtimeTarget && storageListener) runtimeTarget.removeEventListener('storage', storageListener);
   surfaceEffectDispose?.();
-  surfaceEffectDispose = null;
-  mediaQuery = null;
-  mediaListener = null;
-  storageListener = null;
-  runtimeTarget = null;
-  devPreviewBridge.value = null;
-  historyOverride.value = null;
+  surfaceEffectDispose = null; mediaQuery = null; mediaListener = null;
+  storageListener = null; runtimeTarget = null;
+  devPreviewBridge.value = null; historyOverride.value = null;
+  restoreDevPreviewState();
   if (devRestoreNodes !== null) { sourceNodes = devRestoreNodes; publishNodes(); }
   devRestoreNodes = null;
 }
 export function resetStoreForTest(): void {
   dispose();
-  currentRawSettings = {};
-  rawNodes = [];
-  sourceNodes = [];
+  currentRawSettings = {}; rawNodes = []; sourceNodes = [];
   eventState = createTelemetryEventState();
-  nodesReady = false;
-  siteRequiresAuth = false;
-  receivedSnapshot = false;
-  runtimeStorage = null;
-  telemetryFactory = startTelemetryWatcher;
+  nodesReady = false; siteRequiresAuth = false; receivedSnapshot = false;
+  runtimeStorage = null; telemetryFactory = startTelemetryWatcher;
   batch(() => {
     appearance.value = 'dark'; lang.value = 'zh-CN'; group.value = 'ALL'; search.value = '';
     onlyOnline.value = false; sortBy.value = 'weight'; activePopover.value = null;
@@ -383,18 +386,15 @@ export function resetStoreForTest(): void {
     detailTab.value = 'load'; detailHours.value = 6; loggedIn.value = false;
     privateSite.value = false; connection.value = 'connecting'; loading.value = true;
     loadingStage.value = 'connecting'; lastSyncAt.value = 0; nodes.value = [];
-    liveNetworkFrames.value = []; events.value = []; siteSettings.value = freshSiteSettings();
-    siteDisplayDefaults.value = {}; displayOverrides.value = {}; mobileAppMode.value = false;
-    systemDark.value = true;
+    liveNetworkFrames.value = []; events.value = [];
+    siteSettings.value = createDefaultSiteSettings(null); siteDisplayDefaults.value = {};
+    displayOverrides.value = {}; mobileAppMode.value = false; systemDark.value = true;
   });
 }
 function browserWindow(): Window | null {
   return typeof window === 'undefined' ? null : window;
 }
 function browserStorage(target?: Window | null): PreferenceStorage | null {
-  try {
-    return target?.localStorage ?? browserWindow()?.localStorage ?? null;
-  } catch {
-    return null;
-  }
+  try { return target?.localStorage ?? browserWindow()?.localStorage ?? null; }
+  catch { return null; }
 }

@@ -297,6 +297,19 @@ describe('continent grouping, filtering, and sorting', () => {
     expect(formatGroupLabel('custom:Core', 'en')).toBe('Core');
   });
 
+  it.each(['toString', 'constructor', 'valueOf'])(
+    'treats Object.prototype name %s as a custom group in labels, search, and filters',
+    (name) => {
+      const node = makeNode({ uuid: name, region: '', group: name });
+      const key = `custom:${name}`;
+      expect(groupKey(name)).toBe(key);
+      expect(getNodeGroupKeys(node)).toEqual([key]);
+      expect(formatGroupLabel(key, 'en')).toBe(name);
+      expect(ids(filterAndSortNodes([node], query({ group: key })))).toEqual([name]);
+      expect(ids(filterAndSortNodes([node], query({ search: name })))).toEqual([name]);
+    },
+  );
+
   it('filters by canonical group, localized group search, keywords, and online state', () => {
     expect(ids(filterAndSortNodes(nodes, query({ group: '欧洲' })))).toEqual(['b']);
     expect(ids(filterAndSortNodes(nodes, query({ search: 'north america' })))).toEqual(['a']);

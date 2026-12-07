@@ -43,15 +43,14 @@ export interface NodeQuery {
 }
 
 export function groupKey(name: string): string {
-  const alias = CONTINENT_ALIAS[name];
-  if (alias) return alias;
+  if (Object.hasOwn(CONTINENT_ALIAS, name)) return CONTINENT_ALIAS[name]!;
   return (CONTINENT_ORDER as readonly string[]).includes(name) ? name : `custom:${name}`;
 }
 
 export function formatGroupLabel(group: string, lang: LangCode): string {
   if (group === 'ALL') return t(lang, 'all');
   if (group === UNGROUPED_KEY) return bilingual(lang, '未分组', 'Ungrouped');
-  if (lang === 'en' && group in CONTINENT_EN) return CONTINENT_EN[group as Continent];
+  if (lang === 'en' && Object.hasOwn(CONTINENT_EN, group)) return CONTINENT_EN[group as Continent];
   return group.startsWith('custom:') ? group.slice(7) : group;
 }
 

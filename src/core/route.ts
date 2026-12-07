@@ -79,7 +79,7 @@ export function createInstanceRouter(options: InstanceRouterOptions): InstanceRo
       if (current() === null) {
         target.history.pushState(routeState(target.history.state, true), '', path);
       } else if (current() !== nodeId) {
-        target.history.replaceState(routeState(target.history.state, true), '', path);
+        target.history.replaceState(target.history.state, '', path);
       }
       options.onChange(nodeId);
     },

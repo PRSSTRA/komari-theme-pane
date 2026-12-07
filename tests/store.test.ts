@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NormalizedNode, RawNode, RawThemeSettings, TelemetryEventItem, TelemetrySnapshot } from '../src/core/types';
 import { createTelemetryEventState, diffTelemetryEvents } from '../src/core/events';
 import { buildInstancePath, copyInstanceLink, createInstanceRouter, parseInstancePath } from '../src/core/route';
+import { CACHED_LOADING_EFFECT_KEY } from '../src/core/preferences';
 import {
   activeModal,
   activePopover,
@@ -14,7 +15,10 @@ import {
   effectiveSettings,
   events,
   historyOverride,
+  lastSyncAt,
   liveNetworkFrames,
+  loading,
+  loggedIn,
   nodes,
   openDetail,
   privateSite,
@@ -22,8 +26,10 @@ import {
   refreshNow,
   resetStoreForTest,
   resolvedTheme,
+  selectedNodeId,
   setLoggedIn,
   setRefreshInterval,
+  siteSettings,
   toggleModal,
   togglePopover,
   visibleEvents,
@@ -70,9 +76,14 @@ function snapshot(overrides: Partial<TelemetrySnapshot['data'][string]> = {}): T
   };
 }
 
-function dashboard(settings: RawThemeSettings = {}, loggedIn = false, privateSiteValue = false) {
+function dashboard(
+  settings: RawThemeSettings = {},
+  loggedIn = false,
+  privateSiteValue = false,
+  rawNodes: RawNode[] = [RAW_NODE],
+) {
   return async () => ({
-    nodes: [RAW_NODE], settings, loggedIn,
+    nodes: rawNodes, settings, loggedIn,
     publicSettings: { private_site: privateSiteValue, theme_settings: settings },
   });
 }
@@ -81,9 +92,9 @@ function watcherHarness(withTimer = false) {
   let emitSnapshot: ((value: TelemetrySnapshot) => void) | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   const intervals: number[] = [];
-  let refreshes = 0;
-  let stops = 0;
+  let starts = 0, refreshes = 0, stops = 0;
   const watch: NonNullable<StoreBootstrapOptions['watchTelemetry']> = (onSnapshot, onStatus, options = {}) => {
+    starts++;
     emitSnapshot = onSnapshot;
     onStatus?.(options.intervalMs === 0 ? 'paused' : 'connecting');
     if (withTimer) timer = setInterval(() => undefined, 60_000);
@@ -92,7 +103,7 @@ function watcherHarness(withTimer = false) {
       refreshNow: () => { refreshes++; },
       stop: () => {
         stops++;
-        if (timer !== null) clearInterval(timer);
+        clearInterval(timer ?? undefined);
         timer = null;
       },
     };
@@ -101,6 +112,7 @@ function watcherHarness(withTimer = false) {
     watch,
     intervals,
     emit(value: TelemetrySnapshot) { emitSnapshot?.(value); },
+    starts: () => starts,
     refreshes: () => refreshes,
     stops: () => stops,
   };
@@ -114,6 +126,7 @@ beforeEach(() => {
 afterEach(() => {
   resetStoreForTest();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -217,6 +230,69 @@ describe('signals store', () => {
     expect(liveNetworkFrames.value.at(-1)).toMatchObject({ up: 2, down: 3 });
   });
 
+  it('reads the cached loading effect before the first dashboard request resolves', async () => {
+    const storage = new MemoryStorage();
+    storage.setItem(CACHED_LOADING_EFFECT_KEY, 'radar');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const loadDashboard = async () => {
+      await gate;
+      return dashboard()();
+    };
+    const pending = bootstrap({ target: null, storage, loadDashboard, watchTelemetry: watcherHarness().watch });
+    expect(loading.value).toBe(true);
+    expect(siteSettings.value.loading_effect).toBe('radar');
+    release();
+    await pending;
+  });
+
+  it('retries a failed bootstrap from manual refresh when no watcher exists', async () => {
+    let attempts = 0;
+    const loadDashboard = async () => {
+      attempts++;
+      if (attempts === 1) throw new Error('offline');
+      return dashboard()();
+    };
+    await expect(bootstrap({ target: null, loadDashboard, watchTelemetry: watcherHarness().watch }))
+      .rejects.toThrow('offline');
+    refreshNow();
+    await vi.waitFor(() => {
+      expect(attempts).toBe(2);
+      expect(nodes.value).toHaveLength(1);
+    });
+  });
+
+  it('aborts bootstrap requests on dispose before a nodes request can start', async () => {
+    const urls: string[] = [];
+    let resolveSignal!: (signal: AbortSignal) => void;
+    const signalSeen = new Promise<AbortSignal>((resolve) => { resolveSignal = resolve; });
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      urls.push(url);
+      if (url === '/api/public') {
+        return Promise.resolve(Response.json({ status: 'success', data: {
+          private_site: false, theme_settings: {},
+        } }));
+      }
+      if (url === '/api/me') {
+        const signal = init?.signal;
+        if (!signal) throw new Error('Missing bootstrap abort signal');
+        resolveSignal(signal);
+        return new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const pending = bootstrap({ target: null, watchTelemetry: watcherHarness().watch });
+    const startupSignal = await signalSeen;
+    expect(urls).toHaveLength(2);
+    dispose();
+    expect(startupSignal.aborted).toBe(true);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(urls).not.toContain('/api/nodes');
+  });
+
   it('keeps popovers and modals mutually exclusive and round-trips detail state through the URL', async () => {
     const harness = watcherHarness();
     await bootstrap({ target: window, watchTelemetry: harness.watch, loadDashboard: dashboard() });
@@ -233,18 +309,63 @@ describe('signals store', () => {
     expect(activeModal.value).toBeNull();
   });
 
-  it('reacts to login changes without exposing private-site nodes or billing fields', async () => {
+  it('preserves an internal detail push across node switches so closing can go back', async () => {
+    const second = { ...RAW_NODE, uuid: 'node-2', name: 'Osaka' };
+    await bootstrap({
+      target: window, watchTelemetry: watcherHarness().watch,
+      loadDashboard: dashboard({}, false, false, [RAW_NODE, second]),
+    });
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    expect(openDetail('node-1')).toBe(true);
+    expect(openDetail('node-2')).toBe(true);
+    expect(window.history.state).toMatchObject({ paneDetail: true });
+    toggleModal('detail');
+    expect(back).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a switched direct link direct so closing replaces it with home', async () => {
+    const second = { ...RAW_NODE, uuid: 'node-2', name: 'Osaka' };
+    window.history.replaceState({}, '', '/instance/node-1');
+    await bootstrap({
+      target: window, watchTelemetry: watcherHarness().watch,
+      loadDashboard: dashboard({}, false, false, [RAW_NODE, second]),
+    });
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    expect(openDetail('node-2')).toBe(true);
+    expect(window.history.state).not.toHaveProperty('paneDetail');
+    toggleModal('detail');
+    expect(back).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('clears private telemetry on logout and reloads authenticated data on login', async () => {
     const harness = watcherHarness();
-    await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard: dashboard({}, false, true) });
+    const loadDashboard = vi.fn(dashboard({}, true, true));
+    await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard });
+    harness.emit(snapshot({ cpu: { usage: 90 } }));
+    expect(openDetail('node-1')).toBe(true);
+    expect(events.value.length).toBeGreaterThan(0);
+    expect(liveNetworkFrames.value).toHaveLength(1);
+    expect(selectedNodeId.value).toBe('node-1');
+
+    setLoggedIn(false);
     expect(privateSite.value).toBe(true);
     expect(nodes.value).toEqual([]);
-    setLoggedIn(true);
-    expect(nodes.value[0]).toMatchObject({ price: 'USD 12', billingAmount: 'USD 12' });
-    setLoggedIn(false);
-    expect(nodes.value).toEqual([]);
+    expect(events.value).toEqual([]);
+    expect(liveNetworkFrames.value).toEqual([]);
+    expect(selectedNodeId.value).toBeNull();
+    expect(lastSyncAt.value).toBe(0);
     expect(harness.stops()).toBe(1);
 
-    await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard: dashboard({}, false, false) });
+    setLoggedIn(true);
+    await vi.waitFor(() => {
+      expect(loadDashboard).toHaveBeenCalledTimes(2);
+      expect(nodes.value[0]).toMatchObject({ price: 'USD 12', billingAmount: 'USD 12' });
+    });
+  });
+
+  it('redacts public-site billing while logged out and restores it in memory on login', async () => {
+    await bootstrap({ target: null, watchTelemetry: watcherHarness().watch, loadDashboard: dashboard() });
     expect(nodes.value[0]).toMatchObject({ price: '', billingAmount: '', expireDays: null });
     setLoggedIn(true);
     expect(nodes.value[0]).toMatchObject({ price: 'USD 12', billingAmount: 'USD 12' });
@@ -275,6 +396,29 @@ describe('signals store', () => {
     expect(nodes.value.map((node) => node.uuid)).toEqual(['node-1']);
     expect(historyOverride.value).toBeNull();
     expect(devPreviewBridge.value).toBeNull();
+  });
+
+  it('keeps developer preview login, glass, and effect changes in memory and restores them', async () => {
+    const storage = new MemoryStorage();
+    const writes = vi.spyOn(storage, 'setItem');
+    const harness = watcherHarness();
+    await bootstrap({ target: null, storage, watchTelemetry: harness.watch, loadDashboard: dashboard() });
+    writes.mockClear();
+    const bridge = createDevPreviewBridge();
+    const cleanup = registerDevPreviewBridge(bridge);
+    bridge.toggleLoggedIn();
+    bridge.toggleGlass();
+    bridge.setEffect('radar');
+    expect(loggedIn.value).toBe(true);
+    expect(effectiveSettings.value.reduce_transparency).toBe(true);
+    expect(siteSettings.value.loading_effect).toBe('radar');
+    expect(harness.starts()).toBe(1);
+    expect(harness.stops()).toBe(0);
+    expect(writes).not.toHaveBeenCalled();
+    cleanup();
+    expect(loggedIn.value).toBe(false);
+    expect(effectiveSettings.value.reduce_transparency).toBe(false);
+    expect(siteSettings.value.loading_effect).toBe('drive');
   });
 
   it('applies appearance and dispose clears telemetry timers and global listeners', async () => {
