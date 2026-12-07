@@ -117,6 +117,9 @@ export function OverviewSection({
   const roomy = settings.card_density === 'roomy';
   const eventLayout = eventClasses(visibleCount, showMap, roomy);
   const openNode = onOpenDetail ?? ((nodeId: string) => { openDetail(nodeId); });
+  const mapViewportMode = carousel.active
+    ? 'carousel'
+    : visibleCount === 1 ? 'standalone' : 'grid';
 
   useEffect(() => {
     const stage = document.getElementById('sg-stage');
@@ -142,6 +145,7 @@ export function OverviewSection({
       {showMap && <WorldMapPanel nodes={currentNodes}
         filteredNodeIds={new Set(filteredNodes.value.map((node) => node.uuid))}
         overlapMode={overlapMode} theme={resolvedTheme.value} lang={currentLang}
+        viewportMode={mapViewportMode}
         showClock={settings.show_map_clock} showSolarTerminator={settings.show_solar_terminator}
         mobileAppMode={mobileAppMode.value} onSelectNode={openNode}/>} 
       {showSummary && <NetworkPanel nodes={currentNodes} frames={liveNetworkFrames.value}

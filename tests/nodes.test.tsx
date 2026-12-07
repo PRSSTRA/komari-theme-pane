@@ -83,6 +83,39 @@ describe('GroupTabs', () => {
     result.unmount();
     expect(disconnect).toHaveBeenCalledTimes(1);
   });
+
+  it('moves roving focus with arrows, Home, and End, then activates with Enter or Space', () => {
+    const onSelect = vi.fn();
+    render(<GroupTabs nodes={[
+      makeNode(),
+      makeNode({ uuid: 'berlin', name: 'Berlin', region: 'DE', group: 'Europe' }),
+      makeNode({ uuid: 'lab', name: 'Lab', region: '', group: '' }),
+    ]} selected="ALL" lang="en" onSelect={onSelect}/>);
+    const tabs = screen.getAllByRole<HTMLButtonElement>('tab');
+    const first = tabs[0]!;
+    const second = tabs[1]!;
+    const last = tabs.at(-1)!;
+
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(second);
+    expect(first.tabIndex).toBe(-1);
+    expect(second.tabIndex).toBe(0);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(second, { key: 'End' });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(last, { key: 'Enter' });
+    expect(onSelect).toHaveBeenLastCalledWith(last.dataset.group);
+
+    fireEvent.keyDown(last, { key: 'Home' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: ' ' });
+    expect(onSelect).toHaveBeenLastCalledWith('ALL');
+
+    fireEvent.keyDown(first, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(last);
+  });
 });
 
 describe('NodesSection views and filtering', () => {
@@ -181,6 +214,44 @@ describe('node activation', () => {
     expect(onOpenDetail).toHaveBeenCalledTimes(3);
     expect(onOpenDetail).toHaveBeenLastCalledWith('tokyo', row);
     expect(screen.getAllByText('Offline').length).toBeGreaterThan(0);
+  });
+
+  it('unpins from card and table buttons without opening detail', () => {
+    const cardOpen = vi.fn();
+    const cardUnpin = vi.fn();
+    const card = render(<NodeCardGrid nodes={[makeNode()]} settings={settings}
+      featuredNodes={['tokyo']} loggedIn lang="en" onOpenDetail={cardOpen}
+      onUnpin={cardUnpin}/>);
+    const cardButton = screen.getByRole('button', { name: 'Click to unpin Tokyo Edge' });
+    expect(cardButton.dataset.tooltip).toBe('Click to unpin');
+    expect(cardButton.title).toBe('Click to unpin');
+    fireEvent.click(cardButton);
+    expect(cardUnpin).toHaveBeenCalledWith('tokyo');
+    expect(cardOpen).not.toHaveBeenCalled();
+    card.unmount();
+
+    const tableOpen = vi.fn();
+    const tableUnpin = vi.fn();
+    render(<NodeTableView nodes={[makeNode()]} settings={settings}
+      featuredNodes={['tokyo']} loggedIn lang="en" onOpenDetail={tableOpen}
+      onUnpin={tableUnpin}/>);
+    const tableButton = screen.getByRole('button', { name: 'Click to unpin Tokyo Edge' });
+    fireEvent.click(tableButton);
+    expect(tableUnpin).toHaveBeenCalledWith('tokyo');
+    expect(tableOpen).not.toHaveBeenCalled();
+  });
+
+  it('keeps pinned badges read-only for signed-out visitors', () => {
+    const card = render(<NodeCardGrid nodes={[makeNode()]} settings={settings}
+      featuredNodes={['tokyo']} loggedIn={false} lang="en" onOpenDetail={vi.fn()}/>);
+    expect(card.container.querySelector('[data-unpin-node]')).toBeNull();
+    expect(card.container.textContent).toContain('Pinned');
+    card.unmount();
+
+    const table = render(<NodeTableView nodes={[makeNode()]} settings={settings}
+      featuredNodes={['tokyo']} loggedIn={false} lang="en" onOpenDetail={vi.fn()}/>);
+    expect(table.container.querySelector('[data-unpin-node]')).toBeNull();
+    expect(table.container.textContent).toContain('Pinned');
   });
 });
 

@@ -13,7 +13,9 @@ import {
   buildMapClusters,
   sortNodesBySeverity,
 } from '../src/canvas/world-map-renderer';
-import { WorldMapPanel } from '../src/features/overview/WorldMapPanel';
+import {
+  WorldMapPanel, type WorldMapViewportMode,
+} from '../src/features/overview/WorldMapPanel';
 
 const context = {
   beginPath: vi.fn(),
@@ -116,9 +118,10 @@ function panel(
   nodes: readonly NormalizedNode[],
   onSelectNode = vi.fn(),
   overlapMode: MapOverlapMode = 'spread',
+  viewportMode: WorldMapViewportMode = 'grid',
 ) {
   return <WorldMapPanel nodes={nodes} overlapMode={overlapMode} theme="dark" lang="en"
-    showClock showSolarTerminator onSelectNode={onSelectNode}/>;
+    showClock showSolarTerminator viewportMode={viewportMode} onSelectNode={onSelectNode}/>;
 }
 
 function trustedPointer(
@@ -216,6 +219,29 @@ describe('map clusters', () => {
 });
 
 describe('WorldMapPanel', () => {
+  it.each([
+    {
+      mode: 'grid', aspectRatio: '1024 / 473', maxHeight: '400px',
+      classes: ['relative', 'w-full'], absent: ['flex-1', 'h-[340px]'],
+    },
+    {
+      mode: 'carousel', aspectRatio: '', maxHeight: '',
+      classes: ['min-h-0', 'flex-1'], absent: ['h-[340px]'],
+    },
+    {
+      mode: 'standalone', aspectRatio: '', maxHeight: '',
+      classes: ['h-[340px]', 'sm:h-[400px]'], absent: ['flex-1'],
+    },
+  ] as const)('renders the $mode viewport without cross-mode sizing', (item) => {
+    const view = render(panel([node(item.mode)], vi.fn(), 'spread', item.mode));
+    const viewport = view.container.querySelector<HTMLElement>('#map-viewport')!;
+    expect(viewport.dataset.viewportMode).toBe(item.mode);
+    expect(viewport.style.aspectRatio).toBe(item.aspectRatio);
+    expect(viewport.style.maxHeight).toBe(item.maxHeight);
+    for (const className of item.classes) expect(viewport.classList.contains(className)).toBe(true);
+    for (const className of item.absent) expect(viewport.classList.contains(className)).toBe(false);
+  });
+
   it('opens a keyboard tooltip before detail and returns a mounted keyboard invoker', () => {
     const onSelectNode = vi.fn();
     const first = node('first', { lng: 0, lat: 0 });

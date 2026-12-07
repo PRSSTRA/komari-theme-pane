@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CONTINENT_ORDER } from '../../data/country-continents';
 import {
   formatGroupLabel,
@@ -66,6 +66,7 @@ export function GroupTabs({ nodes, selected, lang, onSelect }: GroupTabsProps) {
   const buttonRefs = useRef(new Map<string, HTMLButtonElement>());
   const groups = useMemo(() => buildGroups(nodes), [nodes]);
   const groupKeys = groups.map(({ key }) => key).join('\u0000');
+  const [focused, setFocused] = useState(selected);
   const firstCustomIndex = groups.findIndex(
     ({ key }, index) => index > 0 && !(CONTINENT_ORDER as readonly string[]).includes(key),
   );
@@ -75,6 +76,10 @@ export function GroupTabs({ nodes, selected, lang, onSelect }: GroupTabsProps) {
   useEffect(() => {
     if (!groups.some(({ key }) => key === selected)) onSelect('ALL');
   }, [groupKeys, groups, onSelect, selected]);
+
+  useEffect(() => {
+    setFocused(groups.some(({ key }) => key === selected) ? selected : 'ALL');
+  }, [groupKeys, groups, selected]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -108,6 +113,17 @@ export function GroupTabs({ nodes, selected, lang, onSelect }: GroupTabsProps) {
     return () => cancelAnimationFrame(frame);
   }, [selected, groupKeys]);
 
+  const focusTab = (index: number): void => {
+    const groupEntry = groups[index];
+    const container = containerRef.current;
+    if (!groupEntry || !container) return;
+    const button = buttonRefs.current.get(groupEntry.key);
+    if (!button) return;
+    setFocused(groupEntry.key);
+    button.focus({ preventScroll: true });
+    revealTab(container, button);
+  };
+
   return (
     <div
       id="group-tabs"
@@ -117,6 +133,10 @@ export function GroupTabs({ nodes, selected, lang, onSelect }: GroupTabsProps) {
       role="tablist"
       aria-label={lang === 'en' ? 'Node groups' : '节点分组'}
       class="sg-scroll-none inline-flex h-9 max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg bg-muted p-[3px]"
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (!(next instanceof Node) || !event.currentTarget.contains(next)) setFocused(selected);
+      }}
     >
       {groups.map(({ key, count }, index) => {
         const active = selected === key;
@@ -142,9 +162,29 @@ export function GroupTabs({ nodes, selected, lang, onSelect }: GroupTabsProps) {
               data-group={key}
               data-active={String(active)}
               aria-selected={active}
-              tabIndex={active ? 0 : -1}
+              tabIndex={focused === key ? 0 : -1}
               class={TAB_CLASS}
+              onKeyDown={(event) => {
+                let nextIndex: number | null = null;
+                if (event.key === 'ArrowLeft') {
+                  nextIndex = (index - 1 + groups.length) % groups.length;
+                } else if (event.key === 'ArrowRight') {
+                  nextIndex = (index + 1) % groups.length;
+                } else if (event.key === 'Home') {
+                  nextIndex = 0;
+                } else if (event.key === 'End') {
+                  nextIndex = groups.length - 1;
+                } else if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  onSelect(key);
+                  return;
+                }
+                if (nextIndex === null) return;
+                event.preventDefault();
+                focusTab(nextIndex);
+              }}
               onClick={(event) => {
+                setFocused(key);
                 onSelect(key);
                 const container = containerRef.current;
                 if (container) revealTab(container, event.currentTarget);

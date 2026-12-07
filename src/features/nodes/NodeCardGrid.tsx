@@ -1,4 +1,5 @@
 import type { JSX } from 'preact';
+import { saveThemeSettings } from '../../core/komari';
 import { FlagBadge } from '../../data/flags';
 import {
   formatCapacity,
@@ -10,9 +11,11 @@ import {
   toneColor,
 } from '../../core/format';
 import { isNodeFeatured } from '../../core/nodes';
+import { siteSettings } from '../../core/store';
 import type { DisplayPreferences, LangCode, NormalizedNode } from '../../core/types';
 import { Icon } from '../../ui/icons';
 import { NodeBadge } from '../../ui/primitives';
+import { TactileButton } from '../../ui/tactile';
 
 export interface NodeCardGridProps {
   nodes: readonly NormalizedNode[];
@@ -21,6 +24,7 @@ export interface NodeCardGridProps {
   loggedIn: boolean;
   lang: LangCode;
   onOpenDetail: (nodeId: string, trigger: HTMLElement) => void;
+  onUnpin?: (nodeId: string) => void;
 }
 
 interface MeterProps {
@@ -83,12 +87,21 @@ function Billing({ node, lang }: { node: NormalizedNode; lang: LangCode }) {
   );
 }
 
+export function unpinFeaturedNode(nodeId: string): void {
+  const featuredNodes = siteSettings.value.featured_nodes;
+  const next = featuredNodes.filter((uuid) => uuid !== nodeId);
+  if (next.length === featuredNodes.length) return;
+  siteSettings.value = { ...siteSettings.value, featured_nodes: next };
+  void saveThemeSettings({ featured_nodes: next }).catch(() => undefined);
+}
+
 function activate(
   event: JSX.TargetedKeyboardEvent<HTMLElement>,
   nodeId: string,
   onOpenDetail: NodeCardGridProps['onOpenDetail'],
 ): void {
-  if (event.key !== 'Enter' && event.key !== ' ') return;
+  if (event.target !== event.currentTarget
+    || event.key !== 'Enter' && event.key !== ' ') return;
   event.preventDefault();
   onOpenDetail(nodeId, event.currentTarget);
 }
@@ -100,6 +113,7 @@ export function NodeCardGrid({
   loggedIn,
   lang,
   onOpenDetail,
+  onUnpin = unpinFeaturedNode,
 }: NodeCardGridProps) {
   const compact = settings.card_density === 'compact';
   const roomy = settings.card_density === 'roomy';
@@ -139,14 +153,30 @@ export function NodeCardGrid({
                   <FlagBadge region={node.region} size="md" />
                 </span>
                 <h3 class="truncate text-sm font-medium tracking-tight">{node.name}</h3>
-                {isNodeFeatured(node, featuredNodes) && (
+                {isNodeFeatured(node, featuredNodes) && (loggedIn ? (
+                  <TactileButton type="button" data-unpin-node={node.uuid}
+                    class="sg-pin-badge-btn shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)"
+                    title={lang === 'en' ? 'Click to unpin' : '点击取消置顶'}
+                    data-tooltip={lang === 'en' ? 'Click to unpin' : '点击取消置顶'}
+                    aria-label={lang === 'en' ? `Click to unpin ${node.name}` : `点击取消置顶 ${node.name}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onUnpin(node.uuid);
+                    }}
+                    onKeyDown={(event) => event.stopPropagation()}>
+                    <NodeBadge class="px-1">
+                      <Icon name="pin" class="size-3" />
+                      <span class="sr-only">{lang === 'en' ? 'Pinned' : '置顶'}</span>
+                    </NodeBadge>
+                  </TactileButton>
+                ) : (
                   <span data-tooltip={lang === 'en' ? 'Pinned' : '置顶'}>
                     <NodeBadge class="px-1">
                       <Icon name="pin" class="size-3" />
                       <span class="sr-only">{lang === 'en' ? 'Pinned' : '置顶'}</span>
                     </NodeBadge>
                   </span>
-                )}
+                ))}
               </div>
               <NodeBadge class={node.online === true ? 'mono-num' : 'mono-num km-node-badge-offline'}>
                 <span

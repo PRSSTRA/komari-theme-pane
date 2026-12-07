@@ -10,6 +10,8 @@ import { WorldMapTooltip } from './WorldMapTooltip';
 import {
   useWorldMapInteraction, type TooltipSelection,
 } from './world-map-interaction';
+export type WorldMapViewportMode = 'grid' | 'carousel' | 'standalone';
+
 
 export interface WorldMapPanelProps {
   readonly nodes: readonly NormalizedNode[];
@@ -20,6 +22,7 @@ export interface WorldMapPanelProps {
   readonly showClock: boolean;
   readonly showSolarTerminator: boolean;
   readonly mobileAppMode?: boolean;
+  readonly viewportMode?: WorldMapViewportMode;
   readonly onSelectNode: (uuid: string, invoker: HTMLElement) => void;
 }
 
@@ -59,7 +62,7 @@ function trackedClusters(
 
 export function WorldMapPanel({
   nodes, filteredNodeIds, overlapMode, theme, lang, showClock, showSolarTerminator,
-  mobileAppMode = false, onSelectNode,
+  mobileAppMode = false, viewportMode = 'grid', onSelectNode,
 }: WorldMapPanelProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -297,8 +300,15 @@ export function WorldMapPanel({
         <Legend color="var(--sg-danger)" label={t(lang, 'offline')}/>
       </div>
     </div>
-    <div id="map-viewport" ref={viewportRef} class="relative w-full overflow-hidden rounded-lg"
-      style={{ aspectRatio: '1024 / 473', maxHeight: '400px' }}>
+    <div id="map-viewport" ref={viewportRef} data-viewport-mode={viewportMode}
+      class={viewportMode === 'carousel'
+        ? 'relative min-h-0 flex-1 w-full overflow-hidden rounded-lg'
+        : viewportMode === 'standalone'
+          ? 'relative h-[340px] w-full overflow-hidden rounded-lg sm:h-[400px]'
+          : 'relative w-full overflow-hidden rounded-lg'}
+      style={viewportMode === 'grid'
+        ? { aspectRatio: '1024 / 473', maxHeight: '400px' }
+        : undefined}>
       {supportsNativeTactileSwitch() ? <label class="absolute inset-0 block" aria-hidden="true">
         {canvas}
         <input {...NATIVE_SWITCH_PROPS} class="sg-tactile-switch" type="checkbox"

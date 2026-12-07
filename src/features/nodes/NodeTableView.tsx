@@ -13,6 +13,8 @@ import { formatNodeGroupsLabel, isNodeFeatured } from '../../core/nodes';
 import type { DisplayPreferences, LangCode, NormalizedNode } from '../../core/types';
 import { Icon } from '../../ui/icons';
 import { NodeBadge } from '../../ui/primitives';
+import { TactileButton } from '../../ui/tactile';
+import { unpinFeaturedNode } from './NodeCardGrid';
 
 export interface NodeTableViewProps {
   nodes: readonly NormalizedNode[];
@@ -21,6 +23,7 @@ export interface NodeTableViewProps {
   loggedIn: boolean;
   lang: LangCode;
   onOpenDetail: (nodeId: string, trigger: HTMLElement) => void;
+  onUnpin?: (nodeId: string) => void;
 }
 
 interface Column {
@@ -68,7 +71,8 @@ function activate(
   nodeId: string,
   onOpenDetail: NodeTableViewProps['onOpenDetail'],
 ): void {
-  if (event.key !== 'Enter' && event.key !== ' ') return;
+  if (event.target !== event.currentTarget
+    || event.key !== 'Enter' && event.key !== ' ') return;
   event.preventDefault();
   onOpenDetail(nodeId, event.currentTarget);
 }
@@ -80,6 +84,7 @@ export function NodeTableView({
   loggedIn,
   lang,
   onOpenDetail,
+  onUnpin = unpinFeaturedNode,
 }: NodeTableViewProps) {
   const compact = settings.card_density === 'compact';
   const roomy = settings.card_density === 'roomy';
@@ -160,14 +165,30 @@ export function NodeTableView({
                           />
                           <span data-tooltip={node.region} class="shrink-0"><FlagBadge region={node.region} size="md" /></span>
                           <span class="truncate font-medium">{node.name}</span>
-                          {isNodeFeatured(node, featuredNodes) && (
+                          {isNodeFeatured(node, featuredNodes) && (loggedIn ? (
+                            <TactileButton type="button" data-unpin-node={node.uuid}
+                              class="sg-pin-badge-btn shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)"
+                              title={en ? 'Click to unpin' : '点击取消置顶'}
+                              data-tooltip={en ? 'Click to unpin' : '点击取消置顶'}
+                              aria-label={en ? `Click to unpin ${node.name}` : `点击取消置顶 ${node.name}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onUnpin(node.uuid);
+                              }}
+                              onKeyDown={(event) => event.stopPropagation()}>
+                              <NodeBadge class="px-1">
+                                <Icon name="pin" class="size-3" />
+                                <span class="sr-only">{en ? 'Pinned' : '置顶'}</span>
+                              </NodeBadge>
+                            </TactileButton>
+                          ) : (
                             <span data-tooltip={en ? 'Pinned' : '置顶'}>
                               <NodeBadge class="px-1">
                                 <Icon name="pin" class="size-3" />
                                 <span class="sr-only">{en ? 'Pinned' : '置顶'}</span>
                               </NodeBadge>
                             </span>
-                          )}
+                          ))}
                           {node.online !== true && (
                             <NodeBadge class="km-node-badge-offline">{en ? 'Offline' : '离线'}</NodeBadge>
                           )}

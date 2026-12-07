@@ -42,6 +42,24 @@ const context = {
   globalCompositeOperation: 'source-over',
 } as unknown as CanvasRenderingContext2D;
 
+let nextRafId = 1;
+let rafQueue = new Map<number, FrameRequestCallback>();
+const mediaListeners = new WeakMap<MediaQueryList, Set<EventListenerOrEventListenerObject>>();
+
+function flushAnimationFrames(): void {
+  let passes = 0;
+  while (rafQueue.size > 0) {
+    if (++passes > 20) throw new Error('Animation frame queue did not settle');
+    const queued = [...rafQueue];
+    rafQueue.clear();
+    for (const [id, callback] of queued) callback(id);
+  }
+}
+
+function pendingAnimationFrames(): number[] {
+  return [...rafQueue.keys()];
+}
+
 class ResizeObserverStub implements ResizeObserver {
   static instances: ResizeObserverStub[] = [];
   readonly disconnect = vi.fn();
@@ -55,16 +73,29 @@ class ResizeObserverStub implements ResizeObserver {
 }
 
 function mediaQuery(matches: boolean): MediaQueryList {
-  return {
+  const listeners = new Set<EventListenerOrEventListenerObject>();
+  const query = {
     matches,
     media: '(max-width: 1023px)',
     onchange: null,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
+    addEventListener: vi.fn((_type: string, listener: EventListenerOrEventListenerObject) => {
+      listeners.add(listener);
+    }),
+    removeEventListener: vi.fn((_type: string, listener: EventListenerOrEventListenerObject) => {
+      listeners.delete(listener);
+    }),
     addListener: vi.fn(),
     removeListener: vi.fn(),
-    dispatchEvent: vi.fn(() => true),
-  };
+    dispatchEvent: vi.fn((event: Event) => {
+      for (const listener of listeners) {
+        if (typeof listener === 'function') listener.call(query, event);
+        else listener.handleEvent(event);
+      }
+      return !event.defaultPrevented;
+    }),
+  } as unknown as MediaQueryList;
+  mediaListeners.set(query, listeners);
+  return query;
 }
 
 function node(uuid: string, overrides: Partial<NormalizedNode> = {}): NormalizedNode {
@@ -160,15 +191,21 @@ function preferences(
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
+  nextRafId = 1;
+  rafQueue = new Map();
   resetStoreForTest();
   ResizeObserverStub.instances = [];
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   vi.stubGlobal('matchMedia', vi.fn(() => mediaQuery(true)));
   vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
-    callback(1);
-    return 1;
+    const id = nextRafId++;
+    rafQueue.set(id, callback);
+    return id;
   }));
-  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal('cancelAnimationFrame', vi.fn((id: number) => {
+    rafQueue.delete(id);
+  }));
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
     x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 280, width: 400, height: 280,
@@ -219,6 +256,28 @@ describe('OverviewSection layouts', () => {
   });
 });
 
+  it('selects standalone, grid, and carousel map viewport modes from the active layout', () => {
+    displayOverrides.value = preferences(true, false, false);
+    const standalone = render(<OverviewSection/>);
+    expect(standalone.container.querySelector('#map-viewport')?.getAttribute('data-viewport-mode'))
+      .toBe('standalone');
+    standalone.unmount();
+
+    displayOverrides.value = preferences(true, true, false);
+    const grid = render(<OverviewSection/>);
+    expect(grid.container.querySelector('#map-viewport')?.getAttribute('data-viewport-mode'))
+      .toBe('grid');
+    grid.unmount();
+
+    displayOverrides.value = {
+      ...preferences(true, true, false),
+      mobile_overview_inline: true,
+    };
+    const carousel = render(<div id="sg-stage"><OverviewSection/></div>);
+    expect(carousel.container.querySelector('#map-viewport')?.getAttribute('data-viewport-mode'))
+      .toBe('carousel');
+  });
+
 describe('NetworkPanel', () => {
   it('renders live rates, optional traffic, slats canvas, and an unclamped hover tooltip', () => {
     const currentNodes = [node('live', {
@@ -234,6 +293,7 @@ describe('NetworkPanel', () => {
     ));
     const view = render(<NetworkPanel nodes={currentNodes} frames={frames}
       theme="dark" lang="en" showTotalTraffic/>);
+    act(() => flushAnimationFrames());
     expect(view.container.textContent).toContain('2.5 MB/s');
     expect(view.container.textContent).toContain('4.3 MB/s');
     expect(view.container.textContent).toContain('20.0 GB');
@@ -249,18 +309,42 @@ describe('NetworkPanel', () => {
     expect(canvas.hasAttribute('title')).toBe(false);
   });
 
-  it('hides total traffic and releases animation, observer, pointer, and resize resources', () => {
-    const remove = vi.spyOn(HTMLCanvasElement.prototype, 'removeEventListener');
+  it('releases its exact animation, observer, pointer, and resize resources', () => {
+    const addCanvas = vi.spyOn(HTMLCanvasElement.prototype, 'addEventListener');
+    const removeCanvas = vi.spyOn(HTMLCanvasElement.prototype, 'removeEventListener');
+    const addWindow = vi.spyOn(window, 'addEventListener');
     const removeWindow = vi.spyOn(window, 'removeEventListener');
     const view = render(<NetworkPanel nodes={[]} frames={[]} theme="light" lang="en"
       showTotalTraffic={false}/>);
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#net-slats-canvas')!;
+    const observer = ResizeObserverStub.instances.find((instance) =>
+      instance.observe.mock.calls.some(([target]) => target === canvas))!;
+    const pointerMoveIndex = addCanvas.mock.calls.findIndex((call, index) =>
+      addCanvas.mock.contexts[index] === canvas && call[0] === 'pointermove');
+    const pointerMove = addCanvas.mock.calls[pointerMoveIndex]?.[1];
+    const resizeIndex = addWindow.mock.calls.findIndex((call) => call[0] === 'resize');
+    const resize = addWindow.mock.calls[resizeIndex]?.[1];
+    const [networkRaf] = pendingAnimationFrames();
+
     expect(view.container.textContent).not.toContain('Total');
+    expect(networkRaf).toBeDefined();
+    expect(observer.disconnect).not.toHaveBeenCalled();
+    expect(pointerMove).toEqual(expect.any(Function));
+    expect(resize).toEqual(expect.any(Function));
+
     view.unmount();
-    expect(window.cancelAnimationFrame).toHaveBeenCalled();
-    expect(ResizeObserverStub.instances[0]?.disconnect).toHaveBeenCalled();
-    expect(remove).toHaveBeenCalledWith('pointermove', expect.any(Function));
-    expect(remove).toHaveBeenCalledWith('pointerleave', expect.any(Function));
-    expect(removeWindow).toHaveBeenCalledWith('resize', expect.any(Function));
+
+    expect(rafQueue.has(networkRaf!)).toBe(false);
+    expect(window.cancelAnimationFrame).toHaveBeenCalledWith(networkRaf);
+    expect(observer.disconnect).toHaveBeenCalledTimes(1);
+    expect(removeCanvas.mock.calls.some((call, index) =>
+      removeCanvas.mock.contexts[index] === canvas
+      && call[0] === 'pointermove' && call[1] === pointerMove)).toBe(true);
+    expect(removeWindow).toHaveBeenCalledWith('resize', resize);
+    const requestCount = vi.mocked(window.requestAnimationFrame).mock.calls.length;
+    canvas.dispatchEvent(new PointerEvent('pointermove'));
+    window.dispatchEvent(new Event('resize'));
+    expect(window.requestAnimationFrame).toHaveBeenCalledTimes(requestCount);
   });
 });
 
@@ -320,30 +404,70 @@ describe('overview carousel', () => {
     expect(carouselDotProgress(2, 0.25)).toBe(0);
   });
 
-  it('releases scroll, pointer, resize, observer, animation, media, and debounce resources', () => {
-    vi.useFakeTimers();
+  it('releases the carousel owner’s exact listeners, observer, animation, media, and timers', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     displayOverrides.value = {
       ...preferences(false, true, true),
       mobile_overview_inline: true,
     };
     events.value = [event(1, 'offline')];
+    const addTrack = vi.spyOn(HTMLElement.prototype, 'addEventListener');
     const removeTrack = vi.spyOn(HTMLElement.prototype, 'removeEventListener');
+    const addWindow = vi.spyOn(window, 'addEventListener');
     const removeWindow = vi.spyOn(window, 'removeEventListener');
+    const setTimeout = vi.spyOn(window, 'setTimeout');
     const clearTimeout = vi.spyOn(window, 'clearTimeout');
-    const cancelRaf = vi.spyOn(window, 'cancelAnimationFrame');
     const view = render(<div id="sg-stage"><OverviewSection/></div>);
     const track = view.container.querySelector<HTMLElement>('#overview-hero')!;
+    act(() => flushAnimationFrames());
+
+    const observer = ResizeObserverStub.instances.find((instance) =>
+      instance.observe.mock.calls.some(([target]) => target === track))!;
+    const scrollIndex = addTrack.mock.calls.findIndex((call, index) =>
+      addTrack.mock.contexts[index] === track && call[0] === 'scroll');
+    const pointerIndex = addTrack.mock.calls.findIndex((call, index) =>
+      addTrack.mock.contexts[index] === track && call[0] === 'pointerdown');
+    const scroll = addTrack.mock.calls[scrollIndex]?.[1];
+    const pointer = addTrack.mock.calls[pointerIndex]?.[1];
+    const resizeIndex = addWindow.mock.calls.findIndex((call) => call[0] === 'resize');
+    const resize = addWindow.mock.calls[resizeIndex]?.[1];
+    const query = vi.mocked(window.matchMedia).mock.results
+      .map((result) => result.value)
+      .find((candidate) => mediaListeners.get(candidate)?.size === 1)!;
+
     fireEvent.scroll(track);
-    act(() => { ResizeObserverStub.instances.at(-1)?.callback([], ResizeObserverStub.instances.at(-1)!); });
+    act(() => observer.callback([], observer));
+    const [scrollRaf] = pendingAnimationFrames();
+    const timerIds = setTimeout.mock.results.map((result) => result.value);
+    expect(scrollRaf).toBeDefined();
+    expect(timerIds.length).toBeGreaterThanOrEqual(1);
+    expect(observer.disconnect).not.toHaveBeenCalled();
+    expect(mediaListeners.get(query)?.size).toBe(1);
+    expect(scroll).toEqual(expect.any(Function));
+    expect(pointer).toEqual(expect.any(Function));
+
     view.unmount();
-    expect(removeTrack).toHaveBeenCalledWith('scroll', expect.any(Function));
-    expect(removeTrack).toHaveBeenCalledWith('pointerdown', expect.any(Function));
-    expect(removeWindow).toHaveBeenCalledWith('resize', expect.any(Function));
-    expect(ResizeObserverStub.instances.some((instance) => instance.disconnect.mock.calls.length > 0)).toBe(true);
-    expect(cancelRaf).toHaveBeenCalled();
-    expect(clearTimeout).toHaveBeenCalled();
-    const queries = vi.mocked(window.matchMedia).mock.results.map((result) => result.value);
-    expect(queries.some((query) =>
-      vi.mocked(query.removeEventListener).mock.calls.length > 0)).toBe(true);
+
+    expect(rafQueue.has(scrollRaf!)).toBe(false);
+    expect(window.cancelAnimationFrame).toHaveBeenCalledWith(scrollRaf);
+    expect(observer.disconnect).toHaveBeenCalledTimes(1);
+    expect(removeTrack.mock.calls.some((call, index) =>
+      removeTrack.mock.contexts[index] === track
+      && call[0] === 'scroll' && call[1] === scroll)).toBe(true);
+    expect(removeTrack.mock.calls.some((call, index) =>
+      removeTrack.mock.contexts[index] === track
+      && call[0] === 'pointerdown' && call[1] === pointer)).toBe(true);
+    expect(removeWindow).toHaveBeenCalledWith('resize', resize);
+    for (const timerId of timerIds) expect(clearTimeout).toHaveBeenCalledWith(timerId);
+    expect(mediaListeners.get(query)?.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const requestCount = vi.mocked(window.requestAnimationFrame).mock.calls.length;
+    fireEvent.scroll(track);
+    window.dispatchEvent(new Event('resize'));
+    query.dispatchEvent(new Event('change'));
+    act(() => { vi.runAllTimers(); });
+    expect(window.requestAnimationFrame).toHaveBeenCalledTimes(requestCount);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
