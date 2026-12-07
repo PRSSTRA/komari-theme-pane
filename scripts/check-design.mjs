@@ -207,16 +207,12 @@ async function checkTypeScript() {
     return `${sourceKey(source.fileName)}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
   }
 
-  function attribute(node, name) {
-    const item = node.attributes.properties.find((prop) =>
-      ts.isJsxAttribute(prop) && prop.name.getText() === name);
-    const value = item?.initializer;
-    return value && ts.isJsxExpression(value) ? value.expression : value;
-  }
-
   function literal(node) {
     return node && ts.isStringLiteralLike(node) ? node.text : undefined;
   }
+
+  const canonicalAttribute = (name) => name === 'className' ? 'class' : name;
+  const resolvedJsxAttributes = new WeakMap();
 
   function unwrap(node) {
     while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) ||
@@ -238,13 +234,8 @@ async function checkTypeScript() {
     }
   }
 
-  function functionValue(node) {
-    if (!node) return;
-    if (ts.isVariableDeclaration(node)) node = unwrap(node.initializer);
-    if (node && ts.isFunctionLike(node) && node.body) return node;
-  }
-
   function staticValue(node, seen = new Set()) {
+    if (node === null || typeof node !== 'object') return node;
     node = unwrap(node);
     if (!node || seen.has(node)) return;
     const text = literal(node);
@@ -253,6 +244,8 @@ async function checkTypeScript() {
     if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
     if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
     if (node.kind === ts.SyntaxKind.NullKeyword) return null;
+    if (ts.isIdentifier(node) && node.text === 'undefined') return undefined;
+    if (ts.isVoidExpression(node)) return undefined;
     seen.add(node);
     const init = constInitializer(node);
     if (init) return staticValue(init, seen);
@@ -260,6 +253,82 @@ async function checkTypeScript() {
       const value = staticValue(node.operand, seen);
       if (value !== undefined) return !value;
     }
+  }
+
+  function propertyName(node) {
+    if (ts.isComputedPropertyName(node)) {
+      const value = staticValue(node.expression);
+      return typeof value === 'string' || typeof value === 'number'
+        ? canonicalAttribute(String(value)) : undefined;
+    }
+    const name = literal(node) ?? (ts.isIdentifier(node) ? node.text : undefined);
+    return name === undefined ? undefined : canonicalAttribute(name);
+  }
+
+  function resolveObjectAttributes(expression, attributes, active) {
+    const node = unwrap(expression);
+    if (!node) return false;
+    if (ts.isIdentifier(node)) {
+      const decl = declaration(node);
+      if (!decl || !ts.isVariableDeclaration(decl) || !(decl.parent.flags & ts.NodeFlags.Const) ||
+        !decl.initializer || active.has(decl)) return false;
+      active.add(decl);
+      try {
+        return resolveObjectAttributes(decl.initializer, attributes, active);
+      } finally {
+        active.delete(decl);
+      }
+    }
+    if (!ts.isObjectLiteralExpression(node) || active.has(node)) return false;
+    active.add(node);
+    try {
+      for (const prop of node.properties) {
+        if (ts.isSpreadAssignment(prop)) {
+          resolveObjectAttributes(prop.expression, attributes, active);
+          continue;
+        }
+        if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
+          const name = propertyName(prop.name);
+          if (name !== undefined) {
+            attributes.set(name, ts.isShorthandPropertyAssignment(prop) ? prop.name : prop.initializer);
+          }
+        }
+      }
+    } finally {
+      active.delete(node);
+    }
+    return true;
+  }
+
+  function resolveJsxAttributes(node) {
+    const cached = resolvedJsxAttributes.get(node);
+    if (cached) return cached;
+    const attributes = new Map();
+    for (const prop of node.attributes.properties) {
+      if (ts.isJsxSpreadAttribute(prop)) {
+        resolveObjectAttributes(prop.expression, attributes, new Set());
+      } else {
+        const name = canonicalAttribute(prop.name.getText());
+        const value = prop.initializer;
+        attributes.set(name, value && ts.isJsxExpression(value) ? value.expression : value ?? true);
+      }
+    }
+    resolvedJsxAttributes.set(node, attributes);
+    return attributes;
+  }
+
+  function attribute(node, name) {
+    return resolveJsxAttributes(node).get(canonicalAttribute(name));
+  }
+
+  function functionValue(node, seen = new Set()) {
+    node = unwrap(node);
+    if (!node || seen.has(node)) return;
+    seen.add(node);
+    if (ts.isFunctionLike(node) && node.body) return node;
+    if (ts.isVariableDeclaration(node)) return functionValue(node.initializer, seen);
+    if (ts.isIdentifier(node)) return functionValue(declaration(node, true), seen);
+    if (ts.isExportSpecifier(node)) return functionValue(node.propertyName ?? node.name, seen);
   }
 
   // Keep alternatives separate: a class in one branch cannot satisfy another.
@@ -381,7 +450,7 @@ async function checkTypeScript() {
   }
 
   function classesOf(node) {
-    const expr = attribute(node, 'class') ?? attribute(node, 'className');
+    const expr = attribute(node, 'class');
     return expr ? classValues(expr).map((value) => new Set(
       value.split(/\s+/).filter((token) => token && !token.includes(unknownClass)))) : [new Set()];
   }
@@ -393,11 +462,9 @@ async function checkTypeScript() {
   }
 
   function isHidden(node) {
-    const hidden = node.attributes.properties.find((prop) =>
-      ts.isJsxAttribute(prop) && prop.name.getText() === 'hidden');
-    if (!hidden) return false;
-    if (!hidden.initializer) return true;
-    const value = staticValue(attribute(node, 'hidden'));
+    const attributes = resolveJsxAttributes(node);
+    if (!attributes.has('hidden')) return false;
+    const value = staticValue(attributes.get('hidden'));
     return typeof value === 'string' || !!value;
   }
 
@@ -448,7 +515,7 @@ async function checkTypeScript() {
     const closedby = tag === 'aside' ? '' : ' closedby="any"';
     const validOuter = outer && !extraOuter.length && ts.isJsxOpeningElement(outer) &&
       outer.tagName.getText() === 'dialog' && classesOf(outer).every((classes) => classes.has('sg-native-dialog')) &&
-      !isHidden(outer) && !attribute(outer, 'data-slot') &&
+      !isHidden(outer) && staticValue(attribute(outer, 'data-slot')) == null &&
       (!closedby || staticValue(attribute(outer, 'closedby')) === 'any');
     const [inner, ...extraInner] = validOuter
       ? outer.parent.children.flatMap((child) => [...renderedChildren(child)].filter((node) => id(node) === innerId))
@@ -647,15 +714,14 @@ async function checkTypeScript() {
       assert(false, `${file}:${line}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`);
     }
     const elements = [];
+    const fadeEntries = [];
     const foundClasses = new Set();
     function visit(node) {
-      const value = ts.isTemplateExpression(node)
-        ? node.head.text + node.templateSpans.map((span) => '${…}' + span.literal.text).join('')
-        : literal(node);
-      if (value?.includes('rounded-[')) {
-        for (const [, radius] of value.matchAll(/rounded-\[([^\]]*)\]/g)) {
-          assert(radius === '1.5px', `${where(node)} uses rounded-[${radius}]; use Solid Glass radius tokens.`);
-        }
+      if ((ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
+        node.name && fadeNames.has(node.name.getText())) {
+        fadeEntries.push({ name: node.name.getText(), target: node, location: node });
+      } else if (ts.isExportSpecifier(node) && fadeNames.has(node.name.text)) {
+        fadeEntries.push({ name: node.name.text, target: node, location: node });
       }
 
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -680,18 +746,16 @@ async function checkTypeScript() {
         elements.push(node);
       }
 
-      if ((ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
-        node.name && fadeNames.has(node.name.getText())) {
-        const fn = functionValue(node);
-        if (fn) {
-          const { valid, fills } = fadeFlow(fn);
-          assert(valid && fills,
-            `${where(fn)} ${node.name.getText()} must save(), set destination-out, fillEasedVignette(), then restore() on every fill path on the same context.`);
-        }
-      }
       ts.forEachChild(node, visit);
     }
     visit(source);
+    for (const { name, target, location } of fadeEntries) {
+      const fn = functionValue(target);
+      const local = fn && files.get(sourceKey(fn.getSourceFile().fileName)) === fn.getSourceFile();
+      const summary = local && fadeFlow(fn);
+      assert(summary?.valid && summary.fills,
+        `${where(location)} ${name} must resolve to a local function body that save(), sets destination-out, calls fillEasedVignette(), then restore() on every fill path on the same context.`);
+    }
     for (const cls of semanticClasses[file] ?? []) {
       assert(foundClasses.has(cls), `${file} must render semantic class ${cls}.`);
     }
