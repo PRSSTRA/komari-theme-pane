@@ -278,8 +278,35 @@ describe('OverviewSection layouts', () => {
       .toBe('carousel');
   });
 
+function networkLayout(container: Element) {
+  const cell = container.querySelector<HTMLElement>('#network-traffic-cell')!;
+  const top = cell.querySelector<HTMLElement>('#net-top-header')!;
+  const down = cell.querySelector<HTMLElement>('#net-down-header')!;
+  const canvas = cell.querySelector<HTMLCanvasElement>('#net-slats-canvas')!;
+  const size = { width: 400, height: 280, topHeight: 54, downHeight: 16 };
+  vi.spyOn(cell, 'offsetWidth', 'get').mockImplementation(() => size.width);
+  vi.spyOn(cell, 'offsetHeight', 'get').mockImplementation(() => size.height);
+  vi.spyOn(top, 'offsetTop', 'get').mockReturnValue(0);
+  vi.spyOn(top, 'offsetHeight', 'get').mockImplementation(() => size.topHeight);
+  vi.spyOn(down, 'offsetHeight', 'get').mockImplementation(() => size.downHeight);
+  vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, size.width, size.height));
+  const observer = ResizeObserverStub.instances.find((instance) =>
+    instance.observe.mock.calls.some(([target]) => target === cell))!;
+  const resize = (target: HTMLElement) => {
+    expect(observer.observe).toHaveBeenCalledWith(target);
+    act(() => {
+      observer.callback([{
+        target, contentRect: target.getBoundingClientRect(),
+        borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [],
+      }], observer);
+      flushAnimationFrames();
+    });
+  };
+  return { canvas, cell, top, down, size, observer, resize };
+}
+
 describe('NetworkPanel', () => {
-  it('renders live rates, cumulative traffic, slats canvas, and an unclamped hover tooltip', () => {
+  it('renders both axes and updates their layout after container and header resizes', () => {
     const currentNodes = [node('live', {
       netOut: 2.5,
       netIn: 4.25,
@@ -287,12 +314,13 @@ describe('NetworkPanel', () => {
       totalDownGB: 8,
     })];
     const frames = Array.from({ length: 64 }, (_, index) => frame(
-      `12:${String(index).padStart(2, '0')}`,
+      `12:0${Math.floor(index / 60)}:${String(index % 60).padStart(2, '0')}`,
       index / 10,
       index / 5,
     ));
     const view = render(<NetworkPanel nodes={currentNodes} frames={frames}
       theme="dark" lang="en"/>);
+    const { canvas, cell, top, down, size, resize } = networkLayout(view.container);
     act(() => flushAnimationFrames());
     expect(view.container.textContent).toContain('2.5 MB/s');
     expect(view.container.textContent).toContain('4.3 MB/s');
@@ -301,13 +329,45 @@ describe('NetworkPanel', () => {
     const total = header?.querySelector('.sg-panel-meta');
     expect(total?.querySelector('#net-total-label')?.textContent).toBe('Total');
     expect(total?.querySelector('strong#net-total-val')?.textContent).toBe('20.0 GB');
-    const canvas = view.container.querySelector<HTMLCanvasElement>('#net-slats-canvas')!;
+    const axis = (id: string) => cell.querySelector<HTMLElement>(`#net-${id}`)!;
     expect(canvas.getAttribute('role')).toBe('img');
-    expect(context.clearRect).toHaveBeenCalled();
+    expect(context.clearRect).toHaveBeenLastCalledWith(0, 0, 400, 280);
+    for (const [direction, max, mid] of [['up', '8.0M', '4.0M'], ['down', '15M', '7.5M']]) {
+      const row = axis(`${direction}-x-row`);
+      expect([...row.children].map((el) => [el.id, el.textContent])).toEqual([
+        [`net-${direction}-xstart`, '12:00:12'],
+        [`net-${direction}-xend`, '12:01:03'],
+      ]);
+      expect(axis(`${direction}-ymax-row`).firstElementChild).toBe(axis(`${direction}-ymax`));
+      expect(axis(`${direction}-ymid-row`).firstElementChild).toBe(axis(`${direction}-ymid`));
+      expect(axis(`${direction}-ymax`).textContent).toBe(max);
+      expect(axis(`${direction}-ymid`).textContent).toBe(mid);
+    }
+    const before = Number.parseFloat(axis('down-x-row').style.top);
+    size.width = 320;
+    size.height = 320;
+    resize(cell);
+    expect(context.clearRect).toHaveBeenLastCalledWith(0, 0, 320, 320);
+    expect(axis('up-xstart').textContent).toBe('12:00:22');
+    expect(axis('down-xstart').textContent).toBe('12:00:22');
+    expect(Number.parseFloat(axis('down-x-row').style.top)).toBeGreaterThan(before);
+    expect(Number.parseFloat(axis('down-x-row').style.top)).toBeGreaterThan(Number.parseFloat(axis('up-x-row').style.top));
 
-    fireEvent.pointerMove(canvas, { clientX: 350, clientY: 80 });
+    const oldUpTick = Number.parseFloat(axis('up-ymax-row').style.top);
+    size.topHeight = 146;
+    resize(top);
+    expect(Number.parseFloat(axis('up-ymax-row').style.top)).toBeGreaterThan(oldUpTick);
+    expect(Number.parseFloat(axis('up-ymax-row').style.top)).toBeGreaterThanOrEqual(size.topHeight + 4);
+    const oldDownTick = Number.parseFloat(axis('down-ymax-row').style.top);
+    size.downHeight = 55;
+    resize(down);
+    const newDownTick = Number.parseFloat(axis('down-ymax-row').style.top);
+    expect(newDownTick).toBeGreaterThan(oldDownTick);
+    expect(newDownTick).toBeGreaterThanOrEqual(Number.parseFloat(down.style.top) + size.downHeight + 2);
+
+    fireEvent.pointerMove(canvas, { clientX: 270, clientY: 80 });
     expect(view.container.querySelector('#net-unified-tip')).not.toBeNull();
-    expect(canvas.dataset.tooltip).toContain('Upload');
+    expect(canvas.dataset.tooltip).toMatch(/12:0\d:\d{2} · ↑ /);
     fireEvent.pointerMove(canvas, { clientX: -5, clientY: 80 });
     expect(view.container.querySelector('#net-unified-tip')).toBeNull();
     expect(canvas.hasAttribute('title')).toBe(false);
@@ -319,9 +379,7 @@ describe('NetworkPanel', () => {
     const addWindow = vi.spyOn(window, 'addEventListener');
     const removeWindow = vi.spyOn(window, 'removeEventListener');
     const view = render(<NetworkPanel nodes={[]} frames={[]} theme="light" lang="en"/>);
-    const canvas = view.container.querySelector<HTMLCanvasElement>('#net-slats-canvas')!;
-    const observer = ResizeObserverStub.instances.find((instance) =>
-      instance.observe.mock.calls.some(([target]) => target === canvas))!;
+    const { canvas, observer } = networkLayout(view.container);
     const pointerMoveIndex = addCanvas.mock.calls.findIndex((call, index) =>
       addCanvas.mock.contexts[index] === canvas && call[0] === 'pointermove');
     const pointerMove = addCanvas.mock.calls[pointerMoveIndex]?.[1];
