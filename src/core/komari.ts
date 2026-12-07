@@ -21,23 +21,22 @@ const text = (value: unknown): string => typeof value === 'string' ? value : '';
 const number = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? value : 0;
 const timestamp = (value: unknown): string | null =>
   typeof value === 'string' && !value.startsWith('0001-') && Number.isFinite(Date.parse(value)) ? value : null;
-async function fetchKomari(path: string, init?: RequestInit): Promise<Response> {
+async function fetchKomari<T>(path: string, init: RequestInit | undefined, consume: (response: Response) => Promise<T>): Promise<T> {
   const controller = new AbortController(), external = init?.signal;
   const abort = (): void => { controller.abort(external?.reason); };
-  if (external?.aborted) abort();
-  else external?.addEventListener('abort', abort, { once: true });
+  if (external?.aborted) abort(); else external?.addEventListener('abort', abort, { once: true });
   const timeout = setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), REQUEST_TIMEOUT_MS);
+  let response: Response | undefined;
+  let rejectCancelled: (reason?: unknown) => void = () => undefined; const cancelled = new Promise<never>((_, reject) => { rejectCancelled = reject; });
+  const cancel = (): void => { try { void response?.body?.cancel(controller.signal.reason).catch(() => undefined); } catch {} rejectCancelled(controller.signal.reason); };
+  controller.signal.addEventListener('abort', cancel, { once: true }); if (controller.signal.aborted) cancel();
   try {
-    return await fetch(path, {
-      cache: 'no-store', credentials: 'same-origin', ...init, signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timeout); external?.removeEventListener('abort', abort);
-  }
+    const request = fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init, signal: controller.signal })
+      .then((value) => { response = value; controller.signal.throwIfAborted(); return consume(value); });
+    return await Promise.race([request, cancelled]);
+  } finally { clearTimeout(timeout); external?.removeEventListener('abort', abort); controller.signal.removeEventListener('abort', cancel); }
 }
-function postJson(body: unknown): RequestInit {
-  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-}
+const postJson = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 async function readJson(response: Response, path: string): Promise<unknown> {
   try {
     return await response.json() as unknown;
@@ -52,10 +51,11 @@ function responseError(response: Response, path: string, body: unknown): Error {
   return new Error(message || `${path}: ${response.ok ? 'Unexpected API response' : `HTTP ${response.status}`}`);
 }
 async function requestData<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetchKomari(path, init);
-  const body = await readJson(response, path);
-  if (!response.ok || !isObject(body) || body.status !== 'success') throw responseError(response, path, body);
-  return body.data as T;
+  return fetchKomari(path, init, async (response) => {
+    const body = await readJson(response, path);
+    if (!response.ok || !isObject(body) || body.status !== 'success') throw responseError(response, path, body);
+    return body.data as T;
+  });
 }
 function readThemeSettings(publicSettings: unknown): RawThemeSettings {
   if (!isObject(publicSettings)) throw new Error('/api/public: Expected a settings object');
@@ -69,7 +69,7 @@ export async function loadDashboard(signal?: AbortSignal): Promise<{
 }> {
   const [publicSettings, me] = await Promise.all([
     requestData<RawPublicSettings>('/api/public', { signal }),
-    fetchKomari('/api/me', { signal }).then(async (response) => {
+    fetchKomari('/api/me', { signal }, async (response) => {
       const body = await readJson(response, '/api/me');
       if (!response.ok || !isObject(body) || typeof body.logged_in !== 'boolean') {
         throw responseError(response, '/api/me', body);
@@ -91,9 +91,8 @@ export async function login(credentials: {
   password: string;
   twoFactorCode?: string;
 }): Promise<{ status: LoginResultStatus }> {
-  let response: Response;
   try {
-    response = await fetchKomari('/api/login', {
+    return await fetchKomari('/api/login', {
       ...postJson({
         username: credentials.username,
         password: credentials.password,
@@ -101,33 +100,34 @@ export async function login(credentials: {
       }),
       mode: 'same-origin',
       redirect: 'manual',
+    }, async (response) => {
+      if (response.status === 429) return { status: 'rate_limited' };
+      if (response.status === 408) return { status: 'timeout' };
+      if (response.status >= 500) return { status: 'server_error' };
+      if (response.type === 'opaqueredirect') return { status: 'protocol_error' };
+      let body: unknown;
+      try {
+        body = await response.json() as unknown;
+      } catch (error) {
+        if (error instanceof Error && error.name === 'TimeoutError') return { status: 'timeout' };
+        return { status: error instanceof SyntaxError ? 'protocol_error' : 'network_error' };
+      }
+      if (response.status === 200 && isObject(body) && body.status === 'success') return { status: 'success' };
+      // Komari 1.6.2 exposes exact messages rather than error codes for these refusals.
+      if (response.status === 401 && isObject(body) && body.status === 'error') {
+        switch (body.message) {
+          case 'Invalid credentials': return { status: 'invalid_credentials' };
+          case '2FA code is required': return { status: '2fa_required' };
+          case 'Invalid 2FA code': return { status: '2fa_invalid' };
+        }
+      }
+      if (response.status === 403 && isObject(body) && body.status === 'error'
+        && body.message === 'Password login is disabled') return { status: 'password_disabled' };
+      return { status: 'protocol_error' };
     });
   } catch (error) {
     return { status: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network_error' };
   }
-  if (response.status === 429) return { status: 'rate_limited' };
-  if (response.status === 408) return { status: 'timeout' };
-  if (response.status >= 500) return { status: 'server_error' };
-  if (response.type === 'opaqueredirect') return { status: 'protocol_error' };
-  let body: unknown;
-  try {
-    body = await response.json() as unknown;
-  } catch (error) {
-    if (error instanceof Error && error.name === 'TimeoutError') return { status: 'timeout' };
-    return { status: error instanceof SyntaxError ? 'protocol_error' : 'network_error' };
-  }
-  if (response.status === 200 && isObject(body) && body.status === 'success') return { status: 'success' };
-  // Komari 1.6.2 exposes exact messages rather than error codes for these refusals.
-  if (response.status === 401 && isObject(body) && body.status === 'error') {
-    switch (body.message) {
-      case 'Invalid credentials': return { status: 'invalid_credentials' };
-      case '2FA code is required': return { status: '2fa_required' };
-      case 'Invalid 2FA code': return { status: '2fa_invalid' };
-    }
-  }
-  if (response.status === 403 && isObject(body) && body.status === 'error'
-    && body.message === 'Password login is disabled') return { status: 'password_disabled' };
-  return { status: 'protocol_error' };
 }
 export async function saveThemeSettings(changes: RawThemeSettings): Promise<void> {
   const publicSettings = await requestData<RawPublicSettings>('/api/public');

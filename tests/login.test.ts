@@ -30,6 +30,25 @@ const cases: Array<[string, LoginResultStatus, LoginResponseFactory]> = [
   }))],
 ];
 
+function stallDashboardBodies() {
+  const signals: AbortSignal[] = [];
+  let reads = 0, cancellations = 0;
+  let bodiesReady = (): void => undefined;
+  const bodiesStarted = new Promise<void>((resolve) => { bodiesReady = resolve; });
+  vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+    if (!init?.signal) throw new Error('Missing request signal');
+    signals.push(init.signal);
+    return Promise.resolve({
+      ok: true, status: 200, body: { cancel: vi.fn(async () => { cancellations++; }) },
+      json: vi.fn(() => {
+        if (++reads === 2) bodiesReady();
+        return new Promise<never>(() => undefined);
+      }),
+    } as unknown as Response);
+  });
+  return { signals, bodiesStarted, cancellations: () => cancellations };
+}
+
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 for (const [name, status, respond] of cases) {
@@ -58,6 +77,33 @@ test('dashboard requests still time out when an external signal is supplied', as
   assert.equal(external.signal.aborted, false);
   assert.equal(signals.length, 2);
   assert.equal(signals.every((signal) => signal.aborted), true);
+  assert.equal(vi.getTimerCount(), 0);
+});
+
+test('dashboard requests time out while response bodies are stalled', async () => {
+  vi.useFakeTimers();
+  const stalled = stallDashboardBodies();
+  const pending = loadDashboard();
+  const rejection = expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
+  await stalled.bodiesStarted;
+  await vi.advanceTimersByTimeAsync(10_000);
+  await rejection;
+  assert.equal(stalled.signals.every((signal) => signal.aborted), true);
+  assert.equal(stalled.cancellations(), 2);
+  assert.equal(vi.getTimerCount(), 0);
+});
+
+test('an external abort immediately cancels stalled dashboard response bodies', async () => {
+  vi.useFakeTimers();
+  const stalled = stallDashboardBodies();
+  const external = new AbortController();
+  const pending = loadDashboard(external.signal);
+  const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  await stalled.bodiesStarted;
+  external.abort();
+  await rejection;
+  assert.equal(stalled.signals.every((signal) => signal.aborted), true);
+  assert.equal(stalled.cancellations(), 2);
   assert.equal(vi.getTimerCount(), 0);
 });
 

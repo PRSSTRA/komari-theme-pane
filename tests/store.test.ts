@@ -523,25 +523,44 @@ describe('signals store', () => {
     expect([loading.value, connection.value, loadingStage.value]).toEqual([false, 'stale', 'telemetry']);
   });
 
-  it('restores cold preview loading state without network or storage side effects', () => {
-    const fetch = vi.fn(), storage = new MemoryStorage(), write = vi.spyOn(storage, 'setItem');
+  it('restores cold preview state without fetch, WebSocket, or storage side effects', () => {
+    const fetch = vi.fn(), WebSocket = vi.fn();
+    const storage = new MemoryStorage(), write = vi.spyOn(storage, 'setItem');
     const localStorage = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    const state = () => ({
+      loggedIn: loggedIn.value, privateLocked: privateSite.value,
+      loading: loading.value, connection: connection.value, loadingStage: loadingStage.value,
+      glass: effectiveSettings.value.reduce_transparency, effect: siteSettings.value.loading_effect,
+    });
+    const initial = state();
     Object.defineProperty(window, 'localStorage', { configurable: true, value: storage });
     vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('WebSocket', WebSocket);
     try {
       const first = createDevPreviewBridge();
       const cleanup = registerDevPreviewBridge(first);
+      first.toggleLoggedIn();
+      first.toggleGlass();
+      first.setEffect('radar');
       first.setEmbeddedActive(false);
       first.getStageLabel('telemetry');
+      expect(state()).toMatchObject({
+        loggedIn: true, privateLocked: false, loading: false,
+        connection: 'live', loadingStage: 'telemetry', glass: true, effect: 'radar',
+      });
       cleanup();
-      expect([loading.value, connection.value, loadingStage.value]).toEqual([true, 'connecting', 'connecting']);
+      expect(state()).toEqual(initial);
       const second = createDevPreviewBridge();
       registerDevPreviewBridge(second);
+      second.toggleLoggedIn();
+      second.toggleGlass();
+      second.setEffect('chart');
       second.setEmbeddedActive(false);
       second.getStageLabel('telemetry');
       dispose();
-      expect([loading.value, connection.value, loadingStage.value]).toEqual([true, 'connecting', 'connecting']);
+      expect(state()).toEqual(initial);
       expect(fetch).not.toHaveBeenCalled();
+      expect(WebSocket).not.toHaveBeenCalled();
       expect(write).not.toHaveBeenCalled();
     } finally {
       if (localStorage) Object.defineProperty(window, 'localStorage', localStorage);
