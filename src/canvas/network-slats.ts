@@ -123,16 +123,17 @@ function networkLayout(options: NetworkSlatsOptions): NetworkSlatsMeta | null {
 }
 
 export function networkColumnAtX(x: number, meta: NetworkSlatsMeta): number {
-  if (!Number.isFinite(x)) return -1;
-  return Math.max(0, Math.min(meta.plotColumns - 1, Math.floor((x - meta.hitOriginX) / meta.pitchX)));
+  if (!Number.isFinite(x) || meta.pitchX <= 0) return -1;
+  const column = Math.floor((x - meta.hitOriginX) / meta.pitchX);
+  return column >= 0 && column < meta.plotColumns ? column : -1;
 }
 
 export function hitNetworkSlats(x: number, y: number, meta: NetworkSlatsMeta): NetworkSlatsHover {
-  if (x < 0 || x > meta.guideEndX || y < 0 || y > meta.height) return { direction: null, column: -1 };
   const column = networkColumnAtX(x, meta);
-  const row = Math.floor((y - meta.originY) / meta.pitchY);
-  if (row >= 0 && row <= meta.upBaseRow) return { direction: 'up', column };
-  if (row > meta.splitRow && row <= meta.downBaseRow) return { direction: 'down', column };
+  if (column < 0) return { direction: null, column: -1 };
+  const downTopY = meta.originY + (meta.splitRow + 1) * meta.pitchY;
+  if (y >= meta.originY && y <= meta.upBaseLineY) return { direction: 'up', column };
+  if (y >= downTopY && y <= meta.downBaseLineY) return { direction: 'down', column };
   return { direction: null, column: -1 };
 }
 

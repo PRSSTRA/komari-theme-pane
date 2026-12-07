@@ -120,14 +120,19 @@ export class DetailTransitionController {
     const transition = this.active;
     if (!transition) return;
     this.active = null;
+    this.sequence += 1;
     if (transition.frameHandle !== 0) this.clock.cancelFrame(transition.frameHandle);
     transition.request.onCancel?.();
   }
 
   dispose(): void {
     if (this.disposed) return;
-    this.cancel();
     this.disposed = true;
+    const transition = this.active;
+    this.active = null;
+    this.sequence += 1;
+    if (transition?.frameHandle) this.clock.cancelFrame(transition.frameHandle);
+    transition?.request.onCancel?.();
   }
 
   private start(
@@ -136,8 +141,12 @@ export class DetailTransitionController {
     request: DetailTransitionRequest,
   ): void {
     if (this.disposed) return;
-    this.cancel();
+    const previous = this.active;
+    this.active = null;
+    if (previous?.frameHandle) this.clock.cancelFrame(previous.frameHandle);
     const token = ++this.sequence;
+    previous?.request.onCancel?.();
+    if (this.disposed || this.sequence !== token || this.active !== null) return;
     const reduced = this.clock.reducedMotion?.() ?? false;
     const transition: ActiveTransition = {
       token,
@@ -190,6 +199,7 @@ export class DetailTransitionController {
       statusTranslateY: statusProgress === undefined ? undefined
         : showingTarget ? 3 * (1 - statusProgress) : -3 * statusProgress,
     });
+    if (this.disposed || this.active?.token !== transition.token) return;
     if (progress >= 1) {
       this.active = null;
       transition.request.onComplete?.();

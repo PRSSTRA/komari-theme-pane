@@ -1,7 +1,9 @@
 import type { DetailTab, ResolvedTheme } from '../core/types';
 import type { HistoryBuckets, LoadHistorySample, PingSeriesSample } from '../core/history';
 import { sgSmoothstep } from './easing';
-import { computeSlatWave, drawSlatRoundRect, fillEasedVignette, SLAT_GRID } from './slats';
+import { computeSlatWave, drawSlatRoundRect, SLAT_GRID } from './slats';
+import { drawDormantDetailSlats, fadeDetailSlats } from './detail-dormant';
+export { fadeDetailSlats } from './detail-dormant';
 const SLAT_WIDTH = 5.5;
 const SLAT_HEIGHT = 5.5;
 const PITCH_Y = 7.3;
@@ -169,36 +171,6 @@ export function layoutPingTracks(
   };
 }
 
-export function fadeDetailSlats(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  topEnd: number,
-  bottomStart: number,
-  theme: ResolvedTheme,
-  middle?: { readonly start: number; readonly end: number; readonly alphaScale?: number },
-): void {
-  const dark = theme === 'dark';
-  const leftWidth = Math.min(22, width * 0.08);
-  const rightWidth = Math.min(54, width * 0.2);
-  ctx.save();
-  ctx.globalCompositeOperation = 'destination-out';
-  try {
-    fillEasedVignette(ctx, 0, 0, 0, topEnd, '0, 0, 0', dark ? 0.38 : 0.42, 0, 0, width, topEnd);
-    if (middle && middle.end > middle.start && (middle.alphaScale ?? 1) > 0.005) {
-      fillEasedVignette(ctx, 0, middle.start, 0, middle.end, '0, 0, 0',
-        (dark ? 0.38 : 0.40) * (middle.alphaScale ?? 1), 0, middle.start, width, middle.end - middle.start);
-    }
-    fillEasedVignette(ctx, 0, 0, leftWidth, 0, '0, 0, 0', dark ? 0.20 : 0.22,
-      0, 0, leftWidth, height);
-    fillEasedVignette(ctx, 0, height, 0, bottomStart, '0, 0, 0', dark ? 0.36 : 0.40,
-      0, bottomStart, width, height - bottomStart);
-    fillEasedVignette(ctx, width, 0, width - rightWidth, 0, '0, 0, 0', dark ? 0.36 : 0.40,
-      width - rightWidth, 0, rightWidth, height);
-  } finally {
-    ctx.restore();
-  }
-}
 
 function palettes(theme: ResolvedTheme): Record<PaletteKey, Palette> & { loss: { rgb: Rgb; rim: string } } {
   const lightRim = 'rgba(255, 255, 255, 0.52)';
@@ -238,8 +210,9 @@ function fillLitSlat(
   ctx.fillStyle = `rgba(${rgb.join(', ')}, ${Math.min(0.96, (opacity + boost) * edgeAttenuation * alpha).toFixed(3)})`;
   ctx.fill();
   if (crest && alpha > 0.2) {
-    ctx.fillStyle = palette.rim;
+    ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = palette.rim;
     ctx.fillRect(x + radius, y, Math.max(1, SLAT_WIDTH - radius * 2), 1);
+    ctx.restore();
   }
 }
 function drawGuideLines(ctx: CanvasRenderingContext2D, theme: ResolvedTheme, endX: number, visibleHeight: number,
@@ -324,7 +297,7 @@ function drawPing(ctx: CanvasRenderingContext2D, options: PingDetailOptions, bas
     const rightFade = 0.62 + 0.38 * sgSmoothstep(options.width - 2, options.width - 46, centerX);
     const hovered = column === options.hoverColumn;
     const track = tracks.find((candidate) => row >= candidate.rowStart && row <= candidate.rowEnd);
-    const separatorAlpha = tracks.reduce((alpha, candidate, index) =>
+    const separatorAlpha = reveal * tracks.reduce((alpha, candidate, index) =>
       row === candidate.rowEnd + 1 && index < tracks.length - 1
         ? Math.min(candidate.alpha, tracks[index + 1]!.alpha) : alpha, 0);
     if (separatorAlpha >= 0.995) continue;
@@ -343,6 +316,7 @@ function drawPing(ctx: CanvasRenderingContext2D, options: PingDetailOptions, bas
       ctx.fill();
       if (kind === 'dormant') continue;
     }
+    if (alpha <= 0.01) continue;
     const wave = computeSlatWave(centerX, centerY, options.width, 420);
     const boost = hovered ? 0.14 : column === base.plotColumns - 1 ? 0.06 : 0;
     const edge = hovered ? 1 : (0.90 + 0.10 * leftFade) * (0.82 + 0.18 * rightFade);
@@ -352,9 +326,10 @@ function drawPing(ctx: CanvasRenderingContext2D, options: PingDetailOptions, bas
         : (options.theme === 'dark' ? 0.22 + wave.light * 0.08 : 0.18 + wave.light * 0.08);
       ctx.fillStyle = `rgba(${palette.loss.rgb.join(', ')}, ${Math.min(0.96, (baseAlpha + boost) * edge * alpha).toFixed(3)})`;
       ctx.fill();
-      if (kind === 'partial-loss' || row === track?.rowStart) {
-        ctx.fillStyle = palette.loss.rim;
+      if ((kind === 'partial-loss' || row === track?.rowStart) && alpha > 0.2) {
+        ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = palette.loss.rim;
         ctx.fillRect(x + base.radius, y, Math.max(1, SLAT_WIDTH - base.radius * 2), 1);
+        ctx.restore();
       }
     } else if (track) {
       fillLitSlat(ctx, palette[track.palette], x, y, base.radius, wave.light, wave.tint,
@@ -365,8 +340,8 @@ function drawPing(ctx: CanvasRenderingContext2D, options: PingDetailOptions, bas
   fadeDetailSlats(ctx, options.width, base.visibleHeight, Math.min(base.visibleHeight, topY + 4),
     Math.min(base.visibleHeight - 2, gridBottomY + 2), options.theme);
   const guideLines: Array<readonly [number, number]> = tracks.length === 1
-    ? [0, 0.25, 0.5, 0.75, 1].map((ratio) => [topY + (gridBottomY - topY) * (1 - ratio), tracks[0]!.alpha] as const)
-    : tracks.flatMap((track) => [[track.topY, track.alpha] as const, [track.bottomY, track.alpha] as const]);
+    ? [0, 0.25, 0.5, 0.75, 1].map((ratio) => [topY + (gridBottomY - topY) * (1 - ratio), tracks[0]!.alpha * reveal] as const)
+    : tracks.flatMap((track) => [[track.topY, track.alpha * reveal] as const, [track.bottomY, track.alpha * reveal] as const]);
   drawGuideLines(ctx, options.theme, base.originX + base.plotColumns * base.pitchX + 1.5, base.visibleHeight, guideLines);
   return { mode: 'ping', plotColumns: base.plotColumns, originX: base.originX, pitchX: base.pitchX,
     gridTopY: topY, gridBottomY, maxY,
@@ -394,5 +369,14 @@ export function drawDetailSlats(ctx: CanvasRenderingContext2D, options: DetailSl
   if (options.width < 20 || options.height < 20 || options.plotHeight < 20) return null;
   ctx.clearRect(0, 0, options.width, options.height);
   const base = baseLayout(options, options.mode === 'ping' && options.series.length > COLLAPSED_PING_TRACKS);
+  const hasData = options.mode === 'load'
+    ? options.sample.cpu.some((value) => value !== null) || options.sample.ram.some((value) => value !== null)
+    : options.series.length > 0;
+  if (!hasData) {
+    drawDormantDetailSlats(ctx, { ...base, pitchY: PITCH_Y, slatWidth: SLAT_WIDTH, slatHeight: SLAT_HEIGHT }, options.theme);
+    fadeDetailSlats(ctx, options.width, base.visibleHeight, base.originY + base.rowStart * PITCH_Y + 4,
+      Math.min(base.visibleHeight - 2, base.originY + base.rowEnd * PITCH_Y + SLAT_HEIGHT + 2), options.theme);
+    return null;
+  }
   return options.mode === 'load' ? drawLoad(ctx, options, base) : drawPing(ctx, options, base);
 }

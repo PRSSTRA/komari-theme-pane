@@ -1,9 +1,9 @@
 import type { LoadingEffect } from '../core/types';
 import { EFFECT_META, buildSlatLayout, drawLoadingEffectFrame, normalizeEffect } from './loading-effects';
 import type { LayoutOptions, SlatLayout } from './loading-effects';
+export { mountLoadingEffectPreviews } from './loading-previews';
 export const LOADING_INDICATOR_DELAY_MS = 120;
 export const GLOBAL_MIN_DWELL_MS = 420;
-const RETURN_EASE_POWER = 2.4;
 type Timer = ReturnType<typeof setTimeout>;
 type RevealMode = 'standard' | 'fast';
 function formatElapsed(deciseconds: number): string {
@@ -117,6 +117,7 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
   let revealTimer: Timer | null = null, dwellTimer: Timer | null = null;
   let dwellResolve: (() => void) | null = null;
   let elapsedTimer: ReturnType<typeof setInterval> | null = null;
+  let curtainExit: Animation | null = null;
   const vignette = (width: number): { startX: number; endX: number } => {
     const startX = Math.max(0, labelElement.offsetLeft || Math.min(50, width * 0.22));
     const span = Math.max(24, Math.min((labelElement.offsetWidth || 100) * 0.56, 60));
@@ -132,6 +133,13 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
     dwellTimer = null;
     dwellResolve?.();
     dwellResolve = null;
+  };
+  const cancelExit = (): boolean => {
+    const exit = curtainExit;
+    curtainExit = null;
+    exit?.cancel();
+    overlay.removeAttribute('data-closing');
+    return exit !== null;
   };
   const stopElapsed = (): void => {
     if (elapsedTimer !== null) clearInterval(elapsedTimer);
@@ -150,11 +158,12 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
   const updateElapsed = (): void => {
     elapsedElement.textContent = formatElapsed(Math.floor((performance.now() - startedAt) / 100));
   };
-  const reveal = (resetAnimation: boolean): void => {
+  const reveal = (resetAnimation: boolean, resetDwell = resetAnimation): void => {
     if (destroyed || !visible) return;
     clearReveal();
+    const wasCardVisible = cardVisible;
     cardVisible = true;
-    shownAt = performance.now();
+    if (!wasCardVisible || resetDwell) shownAt = performance.now();
     overlay.hidden = false;
     labelElement.textContent = currentLabel;
     if (options.statusElement) options.statusElement.textContent = currentLabel;
@@ -183,6 +192,7 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
       sequence += 1;
       clearDwell();
       clearReveal();
+      const wasClosing = cancelExit();
       if (showOptions.effect) setEffect(showOptions.effect);
       if (showOptions.label !== undefined) setLabel(showOptions.label);
       const resetTimer = showOptions.resetTimer ?? true;
@@ -190,12 +200,17 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
       visible = true;
       setStageActive(true);
       const delay = showOptions.delayMs ?? LOADING_INDICATOR_DELAY_MS;
-      if (cardVisible || delay <= 0) reveal(resetTimer);
+      if (cardVisible || wasClosing || delay <= 0) reveal(resetTimer, resetTimer);
       else revealTimer = setTimeout(() => reveal(true), delay);
     },
     hide: async (hideOptions = {}) => {
       if (destroyed) return;
       const immediate = hideOptions.immediate ?? false;
+      if (!visible && !immediate) {
+        hideOptions.onReveal?.();
+        return;
+      }
+      if (immediate) cancelExit();
       const ownSequence = immediate ? ++sequence : sequence;
       clearReveal();
       if (!immediate && cardVisible && !animator.reducedMotion()) {
@@ -217,10 +232,27 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
       cardVisible = false;
       stopElapsed();
       animator.stop();
-      overlay.hidden = true;
       if (options.statusElement) options.statusElement.textContent = '';
       setStageActive(false, immediate ? undefined : mode);
       hideOptions.onReveal?.(immediate ? undefined : mode);
+      if (!immediate && mode === 'standard') {
+        overlay.setAttribute('data-closing', '');
+        const exit = overlay.getAnimations?.().find((animation) =>
+          'transitionProperty' in animation && animation.transitionProperty === 'opacity');
+        if (exit) {
+          curtainExit = exit;
+          const finish = (): void => {
+            if (curtainExit !== exit) return;
+            curtainExit = null;
+            overlay.hidden = true;
+            overlay.removeAttribute('data-closing');
+          };
+          void exit.finished.then(finish, finish);
+          return;
+        }
+      }
+      overlay.hidden = true;
+      overlay.removeAttribute('data-closing');
     },
     setLabel,
     setEffect,
@@ -232,6 +264,7 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
       sequence += 1;
       clearReveal();
       clearDwell();
+      cancelExit();
       stopElapsed();
       animator.dispose();
       visible = false;
@@ -290,111 +323,4 @@ export function createEmbeddedLoader(
       animator.dispose();
     },
   };
-}
-interface PreviewItem {
-  readonly button: HTMLElement; readonly canvas: HTMLCanvasElement; readonly effect: LoadingEffect;
-  enter: EventListener; leave: EventListener;
-  focus: EventListener; blur: EventListener;
-  layout: SlatLayout | null; mode: 'idle' | 'playing' | 'returning' | 'coasting';
-  hovered: boolean; focused: boolean; phase: number; seconds: number; velocity: number;
-  returnStart: number; returnDistance: number; returnElapsed: number; returnDuration: number;
-  frameId: number | null; lastTimestamp: number;
-}
-export function mountLoadingEffectPreviews(container: HTMLElement): { redrawAll: () => void; destroy: () => void } {
-  const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
-  const items: PreviewItem[] = [];
-  const draw = (item: PreviewItem): void => {
-    const rect = item.button.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    item.canvas.width = Math.round(rect.width * dpr);
-    item.canvas.height = Math.round(rect.height * dpr);
-    item.layout ??= buildSlatLayout(rect.width, rect.height, { rippleOriginRatio: 0.5 });
-    const ctx = item.canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawLoadingEffectFrame(ctx, item.layout, { effect: item.effect, isDark: document.documentElement.classList.contains('dark'), phase: item.phase, simSec: item.seconds });
-  };
-  const stop = (item: PreviewItem): void => {
-    if (item.frameId !== null) cancelAnimationFrame(item.frameId);
-    item.frameId = null;
-  };
-  const loop = (item: PreviewItem): void => {
-    if (item.frameId !== null || motion?.matches) return;
-    item.lastTimestamp = performance.now();
-    const step = (now: number): void => {
-      const deltaMs = Math.min(64, Math.max(0, now - item.lastTimestamp)), deltaSeconds = deltaMs / 1000;
-      item.lastTimestamp = now;
-      const meta = EFFECT_META[item.effect];
-      if (meta.isChart) {
-        if (item.mode === 'playing') item.velocity = Math.min(1, item.velocity + deltaSeconds * 6.5);
-        else if (item.mode === 'coasting') item.velocity *= Math.exp(-deltaSeconds * 3.8);
-        else { item.frameId = null; return; }
-        item.seconds += deltaSeconds * item.velocity;
-        if (item.mode === 'coasting' && item.velocity <= 0.012) item.mode = 'idle';
-      } else if (item.mode === 'playing') {
-        item.velocity = Math.min(1, item.velocity + deltaSeconds * 5.8);
-        item.phase = (item.phase + (deltaMs * item.velocity) / meta.periodMs) % 1;
-      } else if (item.mode === 'returning') {
-        item.returnElapsed += deltaMs;
-        const progress = Math.min(1, item.returnElapsed / item.returnDuration);
-        const eased = 1 - Math.pow(1 - progress, RETURN_EASE_POWER);
-        item.phase = (item.returnStart + item.returnDistance * eased) % 1;
-        if (progress >= 1) {
-          item.phase = meta.midPhase ?? 0; item.velocity = 0; item.mode = 'idle';
-        }
-      } else { item.frameId = null; return; }
-      draw(item);
-      item.frameId = item.mode === 'idle' ? null : requestAnimationFrame(step);
-    };
-    item.frameId = requestAnimationFrame(step);
-  };
-  const update = (item: PreviewItem): void => {
-    const meta = EFFECT_META[item.effect];
-    if (motion?.matches) {
-      stop(item); item.mode = 'idle'; item.velocity = 0;
-      item.phase = meta.midPhase ?? 0; item.seconds = meta.midSec ?? 1.45; draw(item);
-    } else if (item.hovered || item.focused) {
-      item.mode = 'playing'; loop(item);
-    } else if (item.mode === 'playing' && meta.isChart) {
-      item.mode = item.velocity > 0.012 ? 'coasting' : 'idle';
-    } else if (item.mode === 'playing') {
-      const midpoint = meta.midPhase ?? 0;
-      const remainder = (midpoint - item.phase + 1) % 1;
-      item.returnStart = item.phase;
-      item.returnDistance = remainder < 0.08 ? remainder + 1 : remainder;
-      item.returnElapsed = 0;
-      item.returnDuration = Math.max(420, Math.min(2400, (RETURN_EASE_POWER * item.returnDistance * meta.periodMs) / Math.max(0.28, item.velocity)));
-      item.mode = 'returning';
-    }
-    if (item.mode !== 'idle') loop(item);
-  };
-  for (const button of container.querySelectorAll<HTMLElement>('[data-loading-effect]')) {
-    const canvas = button.querySelector<HTMLCanvasElement>('canvas');
-    if (!canvas) continue;
-    const effect = normalizeEffect(button.dataset.loadingEffect);
-    const meta = EFFECT_META[effect];
-    const item = { button, canvas, effect, layout: null, mode: 'idle', hovered: false, focused: false, phase: meta.midPhase ?? 0, seconds: meta.midSec ?? 1.45, velocity: 0, returnStart: 0, returnDistance: 0, returnElapsed: 0, returnDuration: 0, frameId: null, lastTimestamp: 0 } as PreviewItem;
-    item.enter = () => { item.hovered = true; update(item); }; item.leave = () => { item.hovered = false; update(item); };
-    item.focus = () => { item.focused = true; update(item); }; item.blur = () => { item.focused = false; update(item); };
-    button.addEventListener('pointerenter', item.enter); button.addEventListener('pointerleave', item.leave);
-    button.addEventListener('focus', item.focus); button.addEventListener('blur', item.blur);
-    items.push(item);
-  }
-  const redrawAll = (): void => items.forEach(draw);
-  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { items.forEach((item) => { item.layout = null; draw(item); }); }) : null;
-  items.forEach((item) => resize?.observe(item.button));
-  const theme = typeof MutationObserver === 'function' ? new MutationObserver(redrawAll) : null;
-  theme?.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-  const syncMotion = (): void => items.forEach(update);
-  motion?.addEventListener('change', syncMotion);
-  redrawAll();
-  return { redrawAll, destroy: () => {
-    resize?.disconnect(); theme?.disconnect(); motion?.removeEventListener('change', syncMotion);
-    for (const item of items) {
-      stop(item);
-      item.button.removeEventListener('pointerenter', item.enter); item.button.removeEventListener('pointerleave', item.leave);
-      item.button.removeEventListener('focus', item.focus); item.button.removeEventListener('blur', item.blur);
-    }
-  } };
 }

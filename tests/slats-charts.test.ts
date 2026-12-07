@@ -9,7 +9,6 @@ import {
 } from '../src/canvas/network-slats';
 import {
   drawDetailSlats,
-  detailColumnAtX,
   detailPlotHeight,
   fadeDetailSlats,
   layoutPingTracks,
@@ -44,11 +43,12 @@ function recordingContext(calls: string[] = []): CanvasRenderingContext2D {
     },
     set strokeStyle(_value: string | CanvasGradient | CanvasPattern) {},
     set lineWidth(_value: number) {},
+    set globalAlpha(value: number) { calls.push(`globalAlpha:${value}`); },
     set globalCompositeOperation(value: GlobalCompositeOperation) { calls.push(value); },
   } as unknown as CanvasRenderingContext2D;
 }
 
-function networkMeta(): NetworkSlatsMeta {
+function networkMeta(detail = true): NetworkSlatsMeta {
   const frames: LiveNetworkFrame[] = Array.from({ length: 24 }, (_, index) => ({
     time: `12:00:${String(index).padStart(2, '0')}`,
     up: index + 1,
@@ -61,7 +61,7 @@ function networkMeta(): NetworkSlatsMeta {
     topClearY: 38,
     frames,
     theme: 'dark',
-    detail: true,
+    detail,
     nodeId: 'node-1',
   });
   if (!meta) throw new Error('expected network layout');
@@ -119,9 +119,12 @@ describe('Micro Slats destination-out fades', () => {
 });
 
 describe('network and detail chart geometry', () => {
+  const miss = { direction: null, column: -1 } as const;
+
   it('keeps missing load samples as unlit gaps', () => {
     expect(loadColumnTops([50, null, 0, 100], 2, 11)).toEqual([7, 12, 12, 2]);
   });
+
   it('computes expandable N-track height and stable tracks', () => {
     const series = Array.from({ length: 5 }, (_, index) => pingSeries(index + 1, [40], [0]));
     expect(detailPlotHeight('ping', 5, false)).toBe(212);
@@ -150,18 +153,73 @@ describe('network and detail chart geometry', () => {
     expect(pingCellKind(50, 25, crest + 1, track, crest)).toBe('latency');
   });
 
-  it('clamps columns and excludes the right tick gutter from pointer hits', () => {
-    const meta = networkMeta();
-    expect(networkColumnAtX(-100, meta)).toBe(0);
-    expect(networkColumnAtX(10_000, meta)).toBe(meta.plotColumns - 1);
-    expect(detailColumnAtX(-10, meta.pitchX, 34)).toBe(-1);
-    expect(detailColumnAtX(10_000, meta.pitchX, 34)).toBe(-1);
-    expect(hitNetworkSlats(meta.guideEndX + 1, meta.upBarTopY, meta)).toEqual({
-      direction: null,
-      column: -1,
-    });
-    expect(hitNetworkSlats(0, meta.upBarTopY, meta).column).toBe(0);
+  it.each([
+    ['homepage', false],
+    ['detail', true],
+  ] as const)('rejects %s network hits outside its plot and maps valid samples', (_name, detail) => {
+    const meta = networkMeta(detail);
+    const validX = meta.hitOriginX + meta.pitchX * 3.5;
+    expect(networkColumnAtX(meta.hitOriginX - 0.01, meta)).toBe(-1);
+    expect(networkColumnAtX(meta.hitOriginX + meta.plotColumns * meta.pitchX, meta)).toBe(-1);
+    expect(hitNetworkSlats(meta.hitOriginX - 0.01, meta.upBarTopY, meta)).toEqual(miss);
+    expect(hitNetworkSlats(meta.hitOriginX + meta.plotColumns * meta.pitchX, meta.upBarTopY, meta)).toEqual(miss);
+    expect(hitNetworkSlats(validX, meta.originY - 0.01, meta)).toEqual(miss);
+    expect(hitNetworkSlats(validX, meta.downBaseLineY + 0.01, meta)).toEqual(miss);
+    expect(hitNetworkSlats(validX, meta.upBarTopY, meta)).toEqual({ direction: 'up', column: 3 });
+    expect(hitNetworkSlats(validX, meta.downBarTopY, meta)).toEqual({ direction: 'down', column: 3 });
   });
+
+  it.each(['load', 'ping'] as const)('renders dormant %s slats without guides or hit metadata', (mode) => {
+    const calls: string[] = [];
+    const common = { width: 320, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark' as const };
+    const meta = mode === 'load'
+      ? drawDetailSlats(recordingContext(calls), {
+        ...common, mode, sample: {
+          buckets: buckets(0), usesCurrentRamCapacity: false, cpu: [], ram: [], up: [], down: [],
+        },
+      })
+      : drawDetailSlats(recordingContext(calls), { ...common, mode, series: [], expanded: false });
+    expect(meta).toBeNull();
+    expect(calls).toContain('destination-out');
+    expect(calls).toContain('fillEasedVignette');
+    expect(calls).not.toContain('stroke');
+  });
+
+  it('attenuates data caps, packet-loss rims, guides, and separators with reveal', () => {
+    const hiddenPing: string[] = [];
+    drawDetailSlats(recordingContext(hiddenPing), {
+      mode: 'ping', width: 320, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark',
+      reveal: 0, series: [pingSeries(1, [null, 50], [100, 25])], expanded: false,
+    });
+    expect(hiddenPing.some((call) => call.startsWith('fillStyle:rgba(218, 114, 105,'))).toBe(false);
+    expect(hiddenPing).toContain('globalAlpha:0');
+
+    const lowPing: string[] = [];
+    drawDetailSlats(recordingContext(lowPing), {
+      mode: 'ping', width: 320, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark',
+      reveal: 0.15, series: [pingSeries(1, [null, 50], [100, 25])], expanded: false,
+    });
+    expect(lowPing).not.toContain('fillStyle:rgba(255, 198, 192, 0.62)');
+    expect(lowPing).toContain('globalAlpha:0.15');
+
+    const lowLoad: string[] = [];
+    drawDetailSlats(recordingContext(lowLoad), {
+      mode: 'load', width: 320, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark',
+      reveal: 0.15, sample: {
+        buckets: buckets(1), usesCurrentRamCapacity: false, cpu: [100], ram: [100], up: [null], down: [null],
+      },
+    });
+    expect(lowLoad).not.toContain('fillStyle:rgba(218, 240, 255, 0.56)');
+
+    const full: string[] = [];
+    drawDetailSlats(recordingContext(full), {
+      mode: 'ping', width: 320, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark',
+      reveal: 1, series: [pingSeries(1, [null, 50], [100, 25])], expanded: false,
+    });
+    expect(full.some((call) => call.startsWith('fillStyle:rgba(218, 114, 105,'))).toBe(true);
+    expect(full).toContain('fillStyle:rgba(255, 198, 192, 0.62)');
+  });
+
   it('emits the legacy network, load, and packet-loss fill palettes', () => {
     const networkStyles: string[] = [];
     const frame: LiveNetworkFrame = {
@@ -192,7 +250,6 @@ describe('network and detail chart geometry', () => {
     });
     expect(pingStyles.some((style) => style.startsWith('fillStyle:rgba(218, 114, 105,'))).toBe(true);
   });
-
 });
 
 describe('detail transition controller', () => {
@@ -250,6 +307,62 @@ describe('detail transition controller', () => {
     expect(controller.running).toBe(false);
     controller.switchRange(168, { durationMs: 10, onFrame: vi.fn() });
     expect(test.callbacks.size).toBe(1);
+  });
+
+  it('does not schedule another frame when onFrame cancels the transition', () => {
+    const test = harness();
+    const controller = new DetailTransitionController(test.clock);
+    controller.switchTab('ping', {
+      durationMs: 100,
+      onFrame: () => controller.cancel(),
+    });
+    test.advance(20);
+    expect(controller.running).toBe(false);
+    expect(test.callbacks.size).toBe(0);
+  });
+
+  it('keeps a new range transition started from the outgoing final frame', () => {
+    const test = harness();
+    const controller = new DetailTransitionController(test.clock);
+    controller.switchTab('ping', {
+      durationMs: 100,
+      onFrame: (frame) => {
+        if (frame.progress === 1) {
+          controller.switchRange(6, { durationMs: 50, onFrame: vi.fn() });
+        }
+      },
+    });
+    test.advance(100);
+    expect(controller.running).toBe(true);
+    expect(test.callbacks.size).toBe(1);
+  });
+
+  it('preserves a transition started by a cancellation callback', () => {
+    const test = harness();
+    const nestedFrame = vi.fn();
+    const controller = new DetailTransitionController(test.clock);
+    controller.fadeState('loading', {
+      onFrame: vi.fn(),
+      onCancel: () => controller.switchTab('ping', { onFrame: nestedFrame }),
+    });
+    controller.switchRange(24, { onFrame: vi.fn() });
+    test.advance(20);
+    expect(nestedFrame).toHaveBeenCalledOnce();
+    expect(controller.running).toBe(true);
+  });
+
+  it('marks disposed and cancels RAF before invoking cancellation callbacks', () => {
+    const test = harness();
+    const controller = new DetailTransitionController(test.clock);
+    const onCancel = vi.fn(() => {
+      expect(test.cancelled).toHaveLength(1);
+      controller.switchTab('load', { onFrame: vi.fn() });
+    });
+    controller.fadeState('loading', { onFrame: vi.fn(), onCancel });
+    controller.dispose();
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(test.callbacks.size).toBe(0);
+    expect(controller.running).toBe(false);
   });
 
   it('cancels superseded and disposed transitions without leaking callbacks', () => {

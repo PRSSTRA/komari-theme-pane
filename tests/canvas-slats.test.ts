@@ -153,6 +153,15 @@ describe('loading controllers', () => {
     vi.restoreAllMocks();
   });
 
+  const installOpacityExit = (overlay: HTMLElement) => {
+    let finish: () => void = () => {};
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    const cancel = vi.fn();
+    const animation = { transitionProperty: 'opacity', finished, cancel } as unknown as Animation;
+    Object.defineProperty(overlay, 'getAnimations', { configurable: true, value: () => [animation] });
+    return { cancel, finish };
+  };
+
   it('delays the global indicator by 120ms', () => {
     const overlay = createOverlay();
     const loader = createGlobalLoader(overlay);
@@ -166,19 +175,48 @@ describe('loading controllers', () => {
     loader.destroy();
   });
 
-  it('holds a visible global indicator for at least 420ms', async () => {
+  it('does not restart minimum dwell when show opts out of resetting the timer', async () => {
     const overlay = createOverlay();
     const loader = createGlobalLoader(overlay);
     loader.show({ delayMs: 0 });
-    vi.advanceTimersByTime(100);
+    vi.advanceTimersByTime(300);
+    loader.show({ delayMs: 0, resetTimer: false });
     const hidden = loader.hide();
-    expect(GLOBAL_MIN_DWELL_MS).toBe(420);
-    vi.advanceTimersByTime(319);
+    vi.advanceTimersByTime(119);
     expect(overlay.hidden).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await hidden;
     expect(overlay.hidden).toBe(true);
-    loader.destroy();
+  });
+
+  it('hides only after the standard opacity exit finishes', async () => {
+    const overlay = createOverlay();
+    const exit = installOpacityExit(overlay);
+    const loader = createGlobalLoader(overlay);
+    loader.show({ delayMs: 0 });
+    vi.advanceTimersByTime(GLOBAL_MIN_DWELL_MS);
+    await loader.hide();
+    expect(overlay.hidden).toBe(false);
+    expect(overlay.hasAttribute('data-closing')).toBe(true);
+    exit.finish();
+    await Promise.resolve();
+    expect(overlay.hidden).toBe(true);
+  });
+
+  it('cancels an opacity exit when shown again', async () => {
+    const overlay = createOverlay();
+    const exit = installOpacityExit(overlay);
+    const loader = createGlobalLoader(overlay);
+    loader.show({ delayMs: 0 });
+    vi.advanceTimersByTime(GLOBAL_MIN_DWELL_MS);
+    await loader.hide();
+    loader.show({ delayMs: 0, resetTimer: false });
+    expect(exit.cancel).toHaveBeenCalledOnce();
+    expect(overlay.hidden).toBe(false);
+    expect(overlay.hasAttribute('data-closing')).toBe(false);
+    exit.finish();
+    await Promise.resolve();
+    expect(overlay.hidden).toBe(false);
   });
 
   it('cancels global RAF, timers, observers, and motion listeners on destroy', () => {
@@ -205,6 +243,35 @@ describe('loading controllers', () => {
     expect(host.hidden).toBe(true);
     expect(animationFrame).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps click focus idle but lets focus-visible drive the preview', () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<button data-loading-effect="drive"><canvas></canvas></button>';
+    const button = container.querySelector('button');
+    if (!button) throw new Error('preview button missing');
+    const focusVisible = vi.spyOn(button, 'matches').mockReturnValue(false);
+    mountLoadingEffectPreviews(container);
+    button.dispatchEvent(new Event('focus'));
+    expect(animationFrame).not.toHaveBeenCalled();
+    focusVisible.mockReturnValue(true);
+    button.dispatchEvent(new Event('focus'));
+    expect(animationFrame).toHaveBeenCalledOnce();
+  });
+
+  it('cancels a pending preview frame when pointer leaves before progress starts', () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<button data-loading-effect="drive"><canvas></canvas></button>';
+    const button = container.querySelector('button');
+    if (!button) throw new Error('preview button missing');
+    vi.spyOn(button, 'matches').mockReturnValue(false);
+    mountLoadingEffectPreviews(container);
+    button.dispatchEvent(new Event('focus'));
+    button.dispatchEvent(new Event('pointerenter'));
+    expect(animationFrame).toHaveBeenCalledOnce();
+    button.dispatchEvent(new Event('pointerleave'));
+    expect(cancelAnimationFrame).toHaveBeenCalledWith(17);
+    expect(animationFrame).toHaveBeenCalledOnce();
   });
 
   it('removes preview listeners and cancels its RAF on destroy', () => {
