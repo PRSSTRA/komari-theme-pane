@@ -7,6 +7,7 @@ export default defineConfig(({ command, mode }) => {
   return {
     plugins: [tailwindcss()],
     base: command === 'build' ? `/themes/${manifest.short}/dist/` : '/',
+    oxc: { jsx: { runtime: 'automatic', importSource: 'preact' } },
     server: {
       headers: { 'Cache-Control': 'no-store' },
       ...(VITE_API_TARGET ? {

@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": ["**/*.js", "**/*.mjs", "**/*.cjs", "scripts/", "dist/"],
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "no-unused-vars": "error",
+    "no-unreachable": "error"
+  }
+}
