@@ -80,6 +80,7 @@ export function DetailModal({
   const pingCapabilityRef = useRef(hasPing === true);
   const fallbackNotifiedRef = useRef(false);
   const onOpenChangeRef = useRef(onOpenChange);
+  const openRef = useRef(open);
   const [tab, setTab] = useState<DetailTab>(hasPing === true ? initialTab : 'load');
   const tabRef = useRef(tab);
   const [hours, setHours] = useState<HistoryHours>(initialHours);
@@ -87,13 +88,19 @@ export function DetailModal({
   const [status, setStatus] = useState<DetailHistoryStatus>('loading');
   const [history, setHistory] = useState<LoadHistory | PingHistory>();
   const [presentationId, setPresentationId] = useState(0);
+  const [displayedNode, setDisplayedNode] = useState<NormalizedNode | null>(() => open ? node : null);
   onOpenChangeRef.current = onOpenChange;
   tabRef.current = tab;
+  openRef.current = open;
   if (fetcherRef.current !== fetchHistory) {
     fetcherRef.current = fetchHistory;
     cacheRef.current.clear();
     failedKeysRef.current.clear();
   }
+
+  useEffect(() => {
+    if (open && node) setDisplayedNode(node);
+  }, [open, node]);
 
   const dismiss = (): void => {
     sequenceRef.current += 1;
@@ -118,14 +125,19 @@ export function DetailModal({
     const dialog = dialogRef.current;
     const panel = panelRef.current;
     if (!dialog || !panel) return;
+    const clearDisplayedNode = (): void => {
+      if (!openRef.current) setDisplayedNode(null);
+    };
     const lifecycle = createDialogLifecycle({
       dialog,
       panel,
       onRequestClose: dismiss,
       initialFocus: (sheetMode) => sheetMode ? panel.querySelector<HTMLElement>('button') : null,
     });
+    dialog.addEventListener('close', clearDisplayedNode);
     lifecycleRef.current = lifecycle;
     return () => {
+      dialog.removeEventListener('close', clearDisplayedNode);
       lifecycleRef.current = null;
       lifecycle.dispose();
     };
@@ -135,7 +147,10 @@ export function DetailModal({
     const lifecycle = lifecycleRef.current;
     if (!lifecycle) return;
     if (open) setPresentationId(lifecycle.present(invoker));
-    else if (wasOpenRef.current) lifecycle.dismiss();
+    else if (wasOpenRef.current) {
+      lifecycle.dismiss();
+      if (!dialogRef.current?.open && !openRef.current) setDisplayedNode(null);
+    }
     wasOpenRef.current = open;
   }, [open]);
 
@@ -236,15 +251,17 @@ export function DetailModal({
     onHoursChange?.(next);
   };
 
+  const renderedNode = open && node ? node : displayedNode ?? node;
+
   return (
     <dialog ref={dialogRef} id="detail-modal" data-open={String(open)} closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
       <div ref={panelRef} id="detail-dialog" data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-5">
-        {node && <>
-          <DetailHeader open={open} presentationId={presentationId} node={node} lang={lang} loggedIn={loggedIn} pinned={pinned} onPinnedChange={(next) => onPinnedChange?.(node.uuid, next)} onClose={dismiss} copyLink={copyLink} />
+        {renderedNode && <>
+          <DetailHeader open={open} presentationId={presentationId} node={renderedNode} lang={lang} loggedIn={loggedIn} pinned={pinned} onPinnedChange={(next) => onPinnedChange?.(renderedNode.uuid, next)} onClose={dismiss} copyLink={copyLink} />
           <div class="sg-detail-sheet-body sg-scroll-thin">
-            <DetailHistoryCard active={open} node={node} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} loadingEffect={loadingEffect} onTabChange={changeTab} onHoursChange={changeHours} />
-            <DetailLiveNetCard active={open} node={node} frames={frames} theme={theme} lang={lang} />
-            <DetailSpecsGrid node={node} loggedIn={loggedIn} lang={lang} />
+            <DetailHistoryCard active={open} node={renderedNode} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} loadingEffect={loadingEffect} onTabChange={changeTab} onHoursChange={changeHours} />
+            <DetailLiveNetCard active={open} node={renderedNode} frames={frames} theme={theme} lang={lang} />
+            <DetailSpecsGrid node={renderedNode} loggedIn={loggedIn} lang={lang} />
           </div>
         </>}
       </div>

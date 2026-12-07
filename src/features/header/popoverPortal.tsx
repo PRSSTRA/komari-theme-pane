@@ -1,11 +1,20 @@
 import type { ComponentChildren, RefObject } from 'preact';
 import { createPortal } from 'preact/compat';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
 const MOBILE_QUERY = '(pointer: coarse) and (max-width: 767px)';
 const EXIT_MS = 180;
 const VIEWPORT_PADDING = 12;
 const POPOVER_GAP = 8;
+const SWIPE_THRESHOLD = 8;
+const CLICK_SUPPRESSION_MS = 700;
+
+interface BackdropTouch {
+  readonly identifier: number;
+  readonly startX: number;
+  readonly startY: number;
+  swiped: boolean;
+}
 
 export type HeaderPopoverPlacement = 'bottom-start' | 'bottom-end';
 
@@ -155,6 +164,35 @@ export function useAnchoredMobilePopover({
 
 export function MobilePopoverPortal({ children, visible, onDismiss }: MobilePopoverPortalProps) {
   const host = document.getElementById('sg-stage') ?? document.body;
+  const touchRef = useRef<BackdropTouch | null>(null);
+  const suppressionRef = useRef<(() => void) | null>(null);
+
+  const clearSuppression = (): void => {
+    suppressionRef.current?.();
+    suppressionRef.current = null;
+  };
+  const suppressNextClick = (): void => {
+    clearSuppression();
+    const consume = (event: MouseEvent): void => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      clear();
+    };
+    const timer = window.setTimeout(clear, CLICK_SUPPRESSION_MS);
+    function clear(): void {
+      window.clearTimeout(timer);
+      document.removeEventListener('click', consume, true);
+      if (suppressionRef.current === clear) suppressionRef.current = null;
+    }
+    suppressionRef.current = clear;
+    document.addEventListener('click', consume, true);
+  };
+
+  useEffect(() => () => {
+    touchRef.current = null;
+    clearSuppression();
+  }, []);
+
   return createPortal(
     <>
       <div
@@ -172,9 +210,49 @@ export function MobilePopoverPortal({ children, visible, onDismiss }: MobilePopo
           touchAction: 'pan-y',
         }}
         onPointerDown={(event) => event.stopPropagation()}
+        onTouchStart={(event) => {
+          if (event.touches.length !== 1) {
+            touchRef.current = null;
+            return;
+          }
+          const touch = event.touches[0]!;
+          touchRef.current = {
+            identifier: touch.identifier,
+            startX: touch.clientX,
+            startY: touch.clientY,
+            swiped: false,
+          };
+        }}
+        onTouchMove={(event) => {
+          const tracked = touchRef.current;
+          if (!tracked || tracked.swiped) return;
+          const touch = [...event.touches].find(({ identifier }) => identifier === tracked.identifier);
+          if (!touch || Math.hypot(touch.clientX - tracked.startX, touch.clientY - tracked.startY) <= SWIPE_THRESHOLD) return;
+          tracked.swiped = true;
+          event.preventDefault();
+          event.stopPropagation();
+          suppressNextClick();
+          onDismiss();
+        }}
+        onTouchEnd={(event) => {
+          const tracked = touchRef.current;
+          if (!tracked || ![...event.changedTouches].some(({ identifier }) => identifier === tracked.identifier)) return;
+          touchRef.current = null;
+          if (!tracked.swiped) return;
+          event.preventDefault();
+          event.stopPropagation();
+          suppressNextClick();
+        }}
+        onTouchCancel={(event) => {
+          const tracked = touchRef.current;
+          if (!tracked || ![...event.changedTouches].some(({ identifier }) => identifier === tracked.identifier)) return;
+          touchRef.current = null;
+          clearSuppression();
+        }}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
+          clearSuppression();
           onDismiss();
         }}
         onWheel={onDismiss}

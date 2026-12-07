@@ -7,6 +7,7 @@ import type * as NetworkSlatsModule from '../src/canvas/network-slats';
 import type { LoadHistory, PingHistory, PingSeriesSample } from '../src/core/history';
 import type { NormalizedNode } from '../src/core/types';
 import { DetailModal, type DetailHistoryFetcher } from '../src/features/detail/DetailModal';
+import { buildPingReadout } from '../src/features/detail/detailReadout';
 
 const controls = vi.hoisted(() => ({
   drawDetail: vi.fn(),
@@ -427,23 +428,24 @@ describe('DetailModal', () => {
     expect(readout).not.toContain('88.0%');
   });
 
-  it('preserves per-track asynchronous bucket ranges and ignores a later empty bucket', async () => {
-    const origin = Date.UTC(2026, 0, 1, 10, 0);
+  it('shows seconds and preserves distinct per-track ranges within the same minute', async () => {
+    const origin = new Date(2026, 0, 1, 10, 0, 0).getTime();
     const base = pingHistory([
       { name: 'Route A', value: 12 },
       { name: 'Route B', value: 86 },
       { name: 'Empty Route C', value: null, loss: null },
     ]);
+    const windows = [[5, 15], [35, 45], [50, 55]] as const;
     const history: PingHistory = {
       ...base,
       sample: (count) => ({
         series: base.sample(count).series.map((series, seriesIndex) => {
-          const offset = seriesIndex * 5 * 60_000;
+          const window = windows[seriesIndex]!;
           return {
             ...series,
             buckets: {
-              starts: Array.from({ length: count }, (_, index) => origin + offset + index * 60_000),
-              ends: Array.from({ length: count }, (_, index) => origin + offset + (index + 1) * 60_000),
+              starts: Array<number>(count).fill(origin + window[0] * 1000),
+              ends: Array<number>(count).fill(origin + window[1] * 1000),
               columns: null,
             },
             values: seriesIndex === 2 ? Array<number | null>(count).fill(null) : series.values,
@@ -460,11 +462,40 @@ describe('DetailModal', () => {
     flushAllRafs();
     const canvas = document.querySelector<HTMLCanvasElement>('#detail-slats-canvas') as HTMLCanvasElement;
     hoverHistoryCanvas(canvas);
-    const clock = (timestamp: number): string => new Date(timestamp).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' });
+    const clock = (timestamp: number): string => {
+      const date = new Date(timestamp);
+      return [date.getHours(), date.getMinutes(), date.getSeconds()]
+        .map((part) => String(part).padStart(2, '0')).join(':');
+    };
     const readout = document.querySelector('#detail-slats-tip')?.textContent ?? '';
-    expect(readout).toContain(`${clock(origin + 60_000)}–${clock(origin + 120_000)}`);
-    expect(readout).toContain(`${clock(origin + 6 * 60_000)}–${clock(origin + 7 * 60_000)}`);
-    expect(readout).not.toContain(clock(origin + 11 * 60_000));
+    expect(readout).toContain(`${clock(origin + 5_000)}–${clock(origin + 15_000)}`);
+    expect(readout).toContain(`${clock(origin + 35_000)}–${clock(origin + 45_000)}`);
+    expect(readout).not.toContain(clock(origin + 50_000));
+  });
+
+  it('merges Ping ranges only when their raw bucket timestamps are equal', () => {
+    const origin = new Date(2026, 0, 1, 10, 0, 0).getTime();
+    const shared = {
+      starts: [origin + 5_000],
+      ends: [origin + 15_000],
+      columns: null,
+    };
+    const series = [
+      { ...pingSeries(1, { name: 'Route A', value: 12 }, 1), buckets: shared },
+      { ...pingSeries(2, { name: 'Route B', value: 86 }, 1), buckets: shared },
+    ];
+    const readout = buildPingReadout({
+      series,
+      trackBounds: [{ alpha: 1 }, { alpha: 1 }],
+      column: 0,
+      plotColumns: 1,
+      focus: -1,
+      historyStart: origin,
+      historyEnd: origin + 60_000,
+      lang: 'en',
+    });
+    expect(readout.time).toMatch(/^\d{2}:\d{2}:\d{2}–\d{2}:\d{2}:\d{2}$/);
+    expect(readout.items.every((item) => !item.includes(' @ '))).toBe(true);
   });
 
   it('renders sampling text and complete history and live-network axes', async () => {
@@ -599,6 +630,71 @@ describe('DetailModal', () => {
       dialogRemoveListener.mock.contexts[index] === dialog
       && type === dialogCancelRegistration?.call[0]
       && listener === dialogCancelRegistration.call[1])).toBe(true);
+  });
+
+  it('retains the displayed node through exit while stopping active resources, then clears on close', async () => {
+    vi.mocked(matchMedia).mockImplementation(() => ({
+      matches: false,
+      media: '(prefers-reduced-motion: reduce)',
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: media.add,
+      removeEventListener: media.remove,
+      dispatchEvent: vi.fn(() => true),
+    } as MediaQueryList));
+    const pending = deferred<LoadHistory | PingHistory>();
+    const fetchHistory = vi.fn<DetailHistoryFetcher>(() => pending.promise);
+    const props = { loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory };
+    const view = render(<DetailModal {...props} open node={node()} />);
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
+    const dialog = view.container.querySelector<HTMLDialogElement>('#detail-modal') as HTMLDialogElement;
+    const panel = view.container.querySelector<HTMLDivElement>('#detail-dialog') as HTMLDivElement;
+    vi.spyOn(dialog, 'getAnimations').mockReturnValue([]);
+    vi.spyOn(panel, 'getAnimations').mockReturnValue([]);
+    const signals = fetchHistory.mock.calls.map((call) => call[3]);
+    const pendingRafs = [...raf.callbacks.keys()];
+    const observers = [...TestResizeObserver.instances];
+
+    view.rerender(<DetailModal {...props} open={false} node={null} />);
+
+    expect(dialog.open).toBe(true);
+    expect(panel.textContent).toContain('Tokyo Edge');
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    expect(pendingRafs.every((id) => raf.cancelled.has(id))).toBe(true);
+    for (const observer of observers) expect(observer.disconnect).toHaveBeenCalled();
+
+    act(() => { dialog.close(); });
+    expect(panel.textContent).not.toContain('Tokyo Edge');
+    expect(panel.children).toHaveLength(0);
+  });
+
+  it('ignores a stale close event after reopening with a new node during exit', () => {
+    vi.mocked(matchMedia).mockImplementation(() => ({
+      matches: false,
+      media: '(prefers-reduced-motion: reduce)',
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: media.add,
+      removeEventListener: media.remove,
+      dispatchEvent: vi.fn(() => true),
+    } as MediaQueryList));
+    const props = { loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
+    const view = render(<DetailModal {...props} open node={node()} />);
+    const dialog = view.container.querySelector<HTMLDialogElement>('#detail-modal') as HTMLDialogElement;
+    const panel = view.container.querySelector<HTMLDivElement>('#detail-dialog') as HTMLDivElement;
+    vi.spyOn(dialog, 'getAnimations').mockReturnValue([]);
+    vi.spyOn(panel, 'getAnimations').mockReturnValue([]);
+
+    view.rerender(<DetailModal {...props} open={false} node={null} />);
+    expect(panel.textContent).toContain('Tokyo Edge');
+    view.rerender(<DetailModal {...props} open node={node({ uuid: 'node-b', name: 'Osaka Edge' })} />);
+    act(() => { dialog.dispatchEvent(new Event('close')); });
+
+    expect(dialog.open).toBe(true);
+    expect(panel.textContent).toContain('Osaka Edge');
+    expect(panel.textContent).not.toContain('Tokyo Edge');
   });
 
   it('resets isolated and expanded Ping interaction state on close while retaining the node prop', async () => {

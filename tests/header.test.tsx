@@ -15,6 +15,7 @@ import { Navbar } from '../src/features/header/Navbar';
 import { ProbeStatusPopover } from '../src/features/header/ProbeStatusPopover';
 import { sanitizeNoticeHtml, SiteNotice } from '../src/features/header/SiteNotice';
 import { ToolbarControls } from '../src/features/header/ToolbarControls';
+import { MobilePopoverPortal } from '../src/features/header/popoverPortal';
 
 class ResizeObserverStub implements ResizeObserver {
   static disconnect = vi.fn();
@@ -52,6 +53,27 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
     bottom: top + height,
     toJSON: () => ({}),
   };
+}
+
+interface TestTouch {
+  readonly identifier: number;
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
+function dispatchTouch(
+  target: Element,
+  type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel',
+  touches: readonly TestTouch[],
+  changedTouches: readonly TestTouch[] = touches,
+): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperties(event, {
+    touches: { value: touches },
+    changedTouches: { value: changedTouches },
+  });
+  act(() => { target.dispatchEvent(event); });
+  return event;
 }
 
 beforeEach(() => {
@@ -234,6 +256,33 @@ describe('mutually exclusive header popovers', () => {
     fireEvent.click(screen.getByRole('button', { name: /默认/ }));
     fireEvent.pointerDown(screen.getByRole('button', { name: 'outside' }));
     expect(activePopover.value).toBeNull();
+  });
+});
+
+describe('mobile popover backdrop gestures', () => {
+  it('ignores foreign touches, closes on the tracked swipe, and consumes the trailing click', () => {
+    const onDismiss = vi.fn();
+    const underlay = document.createElement('button');
+    const underlayClick = vi.fn();
+    underlay.addEventListener('click', underlayClick);
+    document.body.append(underlay);
+    render(<MobilePopoverPortal visible onDismiss={onDismiss}><div>menu</div></MobilePopoverPortal>);
+    const backdrop = document.querySelector('[data-header-popover-backdrop="true"]') as HTMLElement;
+    const tracked = { identifier: 7, clientX: 10, clientY: 20 };
+
+    dispatchTouch(backdrop, 'touchstart', [tracked]);
+    dispatchTouch(backdrop, 'touchmove', [{ identifier: 9, clientX: 80, clientY: 20 }]);
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    dispatchTouch(backdrop, 'touchmove', [{ identifier: 7, clientX: 25, clientY: 20 }]);
+    expect(onDismiss).toHaveBeenCalledOnce();
+    const end = dispatchTouch(backdrop, 'touchend', [], [{ identifier: 7, clientX: 25, clientY: 20 }]);
+    expect(end.defaultPrevented).toBe(true);
+
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    act(() => { underlay.dispatchEvent(click); });
+    expect(click.defaultPrevented).toBe(true);
+    expect(underlayClick).not.toHaveBeenCalled();
   });
 });
 

@@ -3,6 +3,11 @@ import { bilingual } from '../../core/i18n';
 import type { LangCode } from '../../core/types';
 
 interface TrackBound { readonly alpha: number }
+interface BucketWindow {
+  readonly start: number;
+  readonly end: number;
+  readonly range: string;
+}
 
 interface PingReadoutOptions {
   readonly series: readonly PingSeriesSample[];
@@ -20,25 +25,24 @@ export interface PingReadout {
   readonly items: readonly string[];
 }
 
-function clock(timestamp: number, lang: LangCode): string {
-  return new Date(timestamp).toLocaleTimeString(lang === 'zh-CN' ? 'zh-CN' : 'en', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+function clock(timestamp: number): string {
+  const date = new Date(timestamp);
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-function bucketRange(buckets: HistoryBuckets, index: number, lang: LangCode): string {
+function bucketWindow(buckets: HistoryBuckets, index: number): BucketWindow | null {
   const start = buckets.starts[index];
-  if (start === undefined) return '';
-  const end = buckets.ends[index];
-  if (end === undefined || end === start) return clock(start, lang);
-  return `${clock(start, lang)}–${clock(end, lang)}`;
+  if (start === undefined) return null;
+  const end = buckets.ends[index] ?? start;
+  const range = end === start ? clock(start) : `${clock(start)}–${clock(end)}`;
+  return { start, end, range };
 }
 
 function fallbackTime(options: PingReadoutOptions): string {
   const span = Math.max(0, options.historyEnd - options.historyStart);
   const timestamp = options.historyStart + (options.column + 0.5) * span / Math.max(1, options.plotColumns);
-  return clock(timestamp, options.lang);
+  return clock(timestamp);
 }
 
 export function buildPingReadout(options: PingReadoutOptions): PingReadout {
@@ -50,17 +54,21 @@ export function buildPingReadout(options: PingReadoutOptions): PingReadout {
     const value = series.values[index];
     const loss = series.losses[index];
     const hasReading = value != null || loss != null;
-    return { series, value, loss, range: hasReading ? bucketRange(series.buckets, index, options.lang) : '' };
+    return { series, value, loss, window: hasReading ? bucketWindow(series.buckets, index) : null };
   });
-  const ranges = inspected.map(({ range }) => range).filter(Boolean);
-  const commonRange = ranges.length > 0 && ranges.every((range) => range === ranges[0]) ? ranges[0]! : '';
-  const items = inspected.map(({ series, value, loss, range }) => {
+  const firstWindow = inspected.find(({ window }) => window !== null)?.window;
+  const commonRange = firstWindow
+    && inspected.every(({ window }) => window === null
+      || (window.start === firstWindow.start && window.end === firstWindow.end))
+    ? firstWindow.range
+    : '';
+  const items = inspected.map(({ series, value, loss, window }) => {
     const timedOut = loss != null && loss >= 100;
     const reading = timedOut
       ? bilingual(options.lang, '超时', 'Timeout')
       : value == null ? '—' : `${Math.round(value)}ms`;
     const lossText = !timedOut && loss != null && loss > 0 ? ` (${loss.toFixed(1)}%)` : '';
-    const rangeText = !commonRange && range ? ` @ ${range}` : '';
+    const rangeText = !commonRange && window ? ` @ ${window.range}` : '';
     return `${series.name} ${reading}${lossText}${rangeText}`;
   });
   return { time: commonRange || fallbackTime(options), items };
