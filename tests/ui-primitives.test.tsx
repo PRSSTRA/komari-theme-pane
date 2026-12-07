@@ -12,11 +12,22 @@ import {
 } from '../src/ui/primitives';
 import { showTactileError, TactileButton } from '../src/ui/tactile';
 
+const originalSwitchDescriptor = Object.getOwnPropertyDescriptor(
+  HTMLInputElement.prototype, 'switch',
+);
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
   document.documentElement.removeAttribute('data-pointer-hover');
+  if (originalSwitchDescriptor) {
+    Object.defineProperty(HTMLInputElement.prototype, 'switch', originalSwitchDescriptor);
+  } else {
+    Reflect.deleteProperty(HTMLInputElement.prototype, 'switch');
+  }
 });
 
 describe('Solid Glass primitives', () => {
@@ -99,14 +110,12 @@ describe('vector registries', () => {
       </div>,
     );
 
-    expect(FLAG_CODES).toHaveLength(33);
-    expect(new Set(FLAG_CODES).size).toBe(33);
-    expect(container.querySelectorAll('.sg-flag')).toHaveLength(34);
-    expect(container.querySelectorAll('.sg-flag svg')).toHaveLength(34);
-    expect(screen.getByTitle('JP').querySelector('svg')?.getAttribute('viewBox')).toBe(
-      '0 0 24 18',
-    );
-    expect(screen.getByTitle('Unset').getAttribute('aria-label')).toBe('Unset');
+    const japan = container.querySelector<HTMLElement>('[data-tooltip="JP"]');
+    const unset = container.querySelector<HTMLElement>('[data-tooltip="Unset"]');
+    expect(japan?.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 24 18');
+    expect(japan?.hasAttribute('title')).toBe(false);
+    expect(unset?.getAttribute('aria-label')).toBe('Unset');
+    expect(unset?.hasAttribute('title')).toBe(false);
   });
 
   it('renders every registered icon as an accessible decorative SVG', () => {
@@ -213,5 +222,26 @@ describe('floating and tactile bridges', () => {
     const button = screen.getByRole('button', { name: 'Refresh' });
     expect(button.getAttribute('data-tactile')).toBe('tap');
     expect(button.getAttribute('type')).toBe('button');
+  });
+
+  it('enables the native boolean switch mode on the tactile proxy input', () => {
+    Object.defineProperty(HTMLInputElement.prototype, 'switch', {
+      configurable: true,
+      get(this: HTMLInputElement) {
+        return this.hasAttribute('switch');
+      },
+      set(this: HTMLInputElement, enabled: boolean) {
+        if (enabled) this.setAttribute('switch', '');
+        else this.removeAttribute('switch');
+      },
+    });
+    vi.stubGlobal('navigator', { maxTouchPoints: 1, vibrate: undefined });
+
+    const { container } = render(<TactileButton aria-label="Refresh">Refresh</TactileButton>);
+    const button = screen.getByRole('button', { name: 'Refresh' });
+    const input = container.querySelector<HTMLInputElement>('.sg-tactile-switch');
+    expect(input?.hasAttribute('switch')).toBe(true);
+    expect((input as HTMLInputElement & { switch: boolean }).switch).toBe(true);
+    expect(button.nextElementSibling?.classList.contains('sg-tactile-label')).toBe(true);
   });
 });

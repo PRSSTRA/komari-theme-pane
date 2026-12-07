@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { NormalizedNode } from '../src/core/types';
+import type { MapOverlapMode, NormalizedNode } from '../src/core/types';
 import {
   decodeWorldMask,
   projectNode,
@@ -33,6 +33,17 @@ const context = {
   strokeStyle: '',
   lineWidth: 1,
 } as unknown as CanvasRenderingContext2D;
+
+const originalSwitchDescriptor = Object.getOwnPropertyDescriptor(
+  HTMLInputElement.prototype, 'switch',
+);
+
+function domRect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    x: left, y: top, top, left, right: left + width, bottom: top + height, width, height,
+    toJSON: () => ({}),
+  };
+}
 
 class ResizeObserverStub implements ResizeObserver {
   static instances: ResizeObserverStub[] = [];
@@ -101,9 +112,31 @@ function node(uuid: string, overrides: Partial<NormalizedNode> = {}): Normalized
   };
 }
 
-function panel(nodes: readonly NormalizedNode[], onSelectNode = vi.fn()) {
-  return <WorldMapPanel nodes={nodes} overlapMode="spread" theme="dark" lang="en"
+function panel(
+  nodes: readonly NormalizedNode[],
+  onSelectNode = vi.fn(),
+  overlapMode: MapOverlapMode = 'spread',
+) {
+  return <WorldMapPanel nodes={nodes} overlapMode={overlapMode} theme="dark" lang="en"
     showClock showSolarTerminator onSelectNode={onSelectNode}/>;
+}
+
+function trustedPointer(
+  type: string, clientX: number, clientY: number, pointerId = 1, pointerType = 'touch',
+): PointerEvent {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX,
+    clientY,
+    detail: type === 'click' ? 1 : 0,
+  });
+  Object.defineProperties(event, {
+    isTrusted: { value: true },
+    pointerId: { value: pointerId },
+    pointerType: { value: pointerType },
+  });
+  return event as PointerEvent;
 }
 
 beforeEach(() => {
@@ -115,23 +148,29 @@ beforeEach(() => {
   }));
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context);
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-    x: 0,
-    y: 0,
-    top: 0,
-    left: 0,
-    right: 1024,
-    bottom: 473,
-    width: 1024,
-    height: 473,
-    toJSON: () => ({}),
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.hasAttribute('data-map-tip-list')) return domRect(0, 0, 200, 60);
+    if (this.hasAttribute('data-pick-node')) {
+      const list = this.parentElement;
+      const rows = list ? [...list.querySelectorAll('[data-pick-node]')] : [];
+      const index = rows.indexOf(this);
+      const top = index * 20 - (list?.scrollTop ?? 0);
+      return domRect(0, top, 200, 20);
+    }
+    return domRect(0, 0, 1024, 473);
   });
 });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  if (originalSwitchDescriptor) {
+    Object.defineProperty(HTMLInputElement.prototype, 'switch', originalSwitchDescriptor);
+  } else {
+    Reflect.deleteProperty(HTMLInputElement.prototype, 'switch');
+  }
 });
 
 describe('world mask', () => {
@@ -177,7 +216,7 @@ describe('map clusters', () => {
 });
 
 describe('WorldMapPanel', () => {
-  it('selects a marker by canvas click and by arrow-key navigation', () => {
+  it('opens a keyboard tooltip before detail and returns a mounted keyboard invoker', () => {
     const onSelectNode = vi.fn();
     const first = node('first', { lng: 0, lat: 0 });
     const second = node('second', { lng: 100, lat: 0 });
@@ -190,7 +229,149 @@ describe('WorldMapPanel', () => {
     keyboard.focus();
     fireEvent.keyDown(keyboard, { key: 'ArrowRight' });
     fireEvent.keyDown(keyboard, { key: 'Enter' });
+    const row = view.container.querySelector<HTMLButtonElement>('[data-pick-node="second"]')!;
+    expect(onSelectNode).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(row);
+
+    fireEvent.click(row);
     expect(onSelectNode).toHaveBeenLastCalledWith('second', keyboard);
+    expect(keyboard.isConnected).toBe(true);
+    expect(view.container.querySelector('#map-tooltip')).toBeNull();
+  });
+
+  it('vibrates only for trusted released touch hits, not drags or blank releases', () => {
+    const vibrate = vi.fn();
+    vi.stubGlobal('navigator', { maxTouchPoints: 1, vibrate });
+    const view = render(panel([node('touch')]));
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
+
+    fireEvent(canvas, trustedPointer('pointerdown', 415, 264));
+    fireEvent(canvas, trustedPointer('pointerup', 415, 264));
+    fireEvent(canvas, trustedPointer('click', 415, 264));
+    expect(vibrate).toHaveBeenCalledWith(10);
+
+    fireEvent(canvas, trustedPointer('pointerdown', 415, 264, 2));
+    fireEvent(canvas, trustedPointer('pointermove', 435, 264, 2));
+    fireEvent(canvas, trustedPointer('pointerup', 435, 264, 2));
+    fireEvent(canvas, trustedPointer('click', 435, 264, 2));
+    fireEvent(canvas, trustedPointer('pointerdown', 10, 10, 3));
+    fireEvent(canvas, trustedPointer('pointerup', 10, 10, 3));
+    fireEvent(canvas, trustedPointer('click', 10, 10, 3));
+    expect(vibrate).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the native switch proxy for a trusted touch hit when vibration is unavailable', () => {
+    Object.defineProperty(HTMLInputElement.prototype, 'switch', {
+      configurable: true,
+      get(this: HTMLInputElement) {
+        return this.hasAttribute('switch');
+      },
+      set(this: HTMLInputElement, enabled: boolean) {
+        if (enabled) this.setAttribute('switch', '');
+        else this.removeAttribute('switch');
+      },
+    });
+    vi.stubGlobal('navigator', { maxTouchPoints: 1, vibrate: undefined });
+    const view = render(panel([node('native-touch')]));
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
+    const input = view.container.querySelector<HTMLInputElement>('.sg-tactile-switch')!;
+    fireEvent(canvas, trustedPointer('pointerdown', 415, 264));
+    fireEvent(canvas, trustedPointer('pointerup', 415, 264));
+    const click = trustedPointer('click', 415, 264);
+    fireEvent(canvas, click);
+    expect(click.defaultPrevented).toBe(false);
+    expect(input.hasAttribute('switch')).toBe(true);
+  });
+
+  it('cancels stale hover work when pinning and retains the pointer corridor and focused tooltip', () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+    const nodes = [node('near-a'), node('near-b', { cpu: 30 })];
+    const view = render(panel(nodes, vi.fn(), 'cluster'));
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
+
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
+    fireEvent(canvas, trustedPointer('pointerdown', 415, 264));
+    fireEvent(canvas, trustedPointer('pointerup', 415, 264));
+    fireEvent(canvas, trustedPointer('click', 415, 264));
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(view.container.querySelector('#map-tooltip')?.getAttribute('role')).toBe('dialog');
+
+    fireEvent(canvas, trustedPointer('click', 415, 264));
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
+    act(() => { vi.advanceTimersByTime(90); });
+    const tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    vi.spyOn(tooltip, 'getBoundingClientRect').mockReturnValue(domRect(430, 204, 180, 120));
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 428, clientY: 264 });
+    act(() => { vi.advanceTimersByTime(250); });
+    expect(view.container.querySelector('#map-tooltip')).toBe(tooltip);
+
+    fireEvent.pointerEnter(tooltip, { pointerType: 'mouse' });
+    tooltip.querySelector<HTMLButtonElement>('[data-pick-node]')!.focus();
+    fireEvent.pointerLeave(tooltip, { pointerType: 'mouse' });
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(view.container.querySelector('#map-tooltip')).toBe(tooltip);
+  });
+
+  it('tracks keyboard selection and focused rows by UUID and restores inner-list position', () => {
+    const initial = Array.from({ length: 6 }, (_, index) =>
+      node(`n${index}`, { cpu: 10 + index * 10 }));
+    const view = render(panel(initial, vi.fn(), 'cluster'));
+    const keyboard = view.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!;
+    keyboard.focus();
+    fireEvent.keyDown(keyboard, { key: 'Enter' });
+    const list = view.container.querySelector<HTMLDivElement>('[data-map-tip-list]')!;
+    const focused = view.container.querySelector<HTMLButtonElement>('[data-pick-node="n3"]')!;
+    list.scrollTop = 20;
+    focused.focus();
+
+    const updated = [
+      node('inserted', { cpu: 99 }),
+      node('n5', { cpu: 60 }),
+      node('n4', { cpu: 50 }),
+      node('n3', { cpu: 40 }),
+      node('n2', { cpu: 30 }),
+      node('n1', { cpu: 20 }),
+      node('n0', { cpu: 10, lng: 80 }),
+    ];
+    view.rerender(panel(updated, vi.fn(), 'cluster'));
+
+    const currentFocused = view.container.querySelector<HTMLButtonElement>('[data-pick-node="n3"]')!;
+    expect(currentFocused).toBe(focused);
+    expect(document.activeElement).toBe(focused);
+    expect(list.scrollTop).toBe(40);
+    expect(list.querySelectorAll('[data-pick-node]')).toHaveLength(7);
+    expect(view.container.querySelector('#map-keyboard-label')?.textContent).toContain('n0');
+  });
+
+  it('renders complete online and offline snapshots and a globe for mixed-region clusters', () => {
+    const online = node('snapshot', { cpu: 21.25, netOut: 1 });
+    const view = render(panel([online]));
+    const keyboard = view.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!;
+    fireEvent.click(keyboard);
+    let tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    const flag = tooltip.querySelector<HTMLElement>('.sg-flag[data-tooltip="US"]');
+    expect(flag?.hasAttribute('title')).toBe(false);
+    expect(tooltip.querySelector('[data-map-status]')).not.toBeNull();
+    expect(tooltip.textContent).toContain('CPU 21.3%');
+    expect(tooltip.textContent).toContain('↑ 1.0 MB/s');
+
+    view.rerender(panel([node('snapshot', { online: false, cpu: 0, netOut: 0 })]));
+    tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    expect(tooltip.textContent).toContain('CPU —');
+    expect(tooltip.textContent).toContain('↑ 0 B/s');
+
+    view.unmount();
+    const mixed = render(panel([
+      node('us', { region: 'US' }),
+      node('jp', { region: 'JP', city: 'Tokyo' }),
+    ], vi.fn(), 'cluster'));
+    const mixedKeyboard = mixed.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!;
+    fireEvent.click(mixedKeyboard);
+    const mixedTooltip = mixed.container.querySelector<HTMLElement>('#map-tooltip')!;
+    expect(mixedTooltip.querySelector('[data-map-cluster-globe]')).not.toBeNull();
+    expect(mixedTooltip.querySelectorAll('.sg-flag')).toHaveLength(2);
   });
 
   it('cleans up animation, clock, hover, observer, document, and window resources', () => {
@@ -203,7 +384,7 @@ describe('WorldMapPanel', () => {
     fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
     view.unmount();
 
-    expect(cancelAnimationFrame).toHaveBeenCalled();
+    expect(window.cancelAnimationFrame).toHaveBeenCalled();
     expect(clearInterval).toHaveBeenCalled();
     expect(clearTimeout).toHaveBeenCalled();
     expect(ResizeObserverStub.instances[0]?.disconnect).toHaveBeenCalled();

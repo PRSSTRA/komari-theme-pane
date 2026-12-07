@@ -63,7 +63,7 @@ export function FlagBadge({
     return h('span', {
       class: classes,
       'aria-label': label,
-      title: label,
+      'data-tooltip': label,
       dangerouslySetInnerHTML: { __html: svg },
     });
   }
@@ -74,7 +74,7 @@ export function FlagBadge({
       class: classes,
       style: { background: 'var(--muted)', color: 'var(--muted-foreground)' },
       'aria-label': label,
-      title: label,
+      'data-tooltip': label,
     },
     h(
       'svg',

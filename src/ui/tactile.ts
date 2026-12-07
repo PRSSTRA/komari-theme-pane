@@ -310,10 +310,10 @@ export interface TactileButtonProps
 }
 
 function tactileLabelVNode() {
-  const switchProps: JSX.InputHTMLAttributes<HTMLInputElement> & { switch: string } = {
+  const switchProps: JSX.InputHTMLAttributes<HTMLInputElement> & { switch: boolean } = {
     class: 'sg-tactile-switch',
     type: 'checkbox',
-    switch: '',
+    switch: true,
     tabIndex: -1,
     'aria-hidden': 'true',
   };
