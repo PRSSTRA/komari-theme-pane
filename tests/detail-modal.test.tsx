@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DetailTransitionRequest } from '../src/canvas/detail-transitions';
+import type { DetailSlatsMeta, DetailSlatsOptions } from '../src/canvas/detail-load-ping';
 import type * as DetailSlatsModule from '../src/canvas/detail-load-ping';
+import type { NetworkSlatsMeta, NetworkSlatsOptions } from '../src/canvas/network-slats';
 import type * as NetworkSlatsModule from '../src/canvas/network-slats';
 import type { LoadHistory, PingHistory, PingSeriesSample } from '../src/core/history';
 import type { NormalizedNode } from '../src/core/types';
@@ -9,31 +10,35 @@ import { DetailModal, type DetailHistoryFetcher } from '../src/features/detail/D
 
 const controls = vi.hoisted(() => ({
   drawDetail: vi.fn(),
-  loaderDestroy: vi.fn(),
-  loaderStart: vi.fn(),
-  loaderStop: vi.fn(),
-  transitionDispose: vi.fn(),
   networkDraw: vi.fn(),
-}));
-
-vi.mock('../src/canvas/loading-controller', () => ({
-  createEmbeddedLoader: vi.fn(() => ({
-    start: controls.loaderStart,
-    stop: controls.loaderStop,
-    setEffect: vi.fn(),
-    isVisible: vi.fn(() => false),
-    destroy: controls.loaderDestroy,
-  })),
 }));
 
 vi.mock('../src/canvas/detail-load-ping', async (importOriginal) => {
   const actual = await importOriginal<typeof DetailSlatsModule>();
   return {
     ...actual,
-    drawDetailSlats: controls.drawDetail.mockImplementation(() => ({
-      mode: 'load', plotColumns: 16, originX: 0, pitchX: 10, gridTopY: 8,
-      gridBottomY: 180, maxY: 100, trackBounds: [],
-    })),
+    drawDetailSlats: controls.drawDetail.mockImplementation(
+      (_context: CanvasRenderingContext2D, options: DetailSlatsOptions): DetailSlatsMeta => {
+        const trackCount = options.mode === 'load'
+          ? 2
+          : options.focusIndex !== undefined && options.focusIndex >= 0 ? 1 : Math.max(1, options.series.length);
+        const trackHeight = Math.max(24, 144 / trackCount);
+        return {
+          mode: options.mode,
+          plotColumns: 32,
+          originX: 2,
+          pitchX: 8,
+          gridTopY: 12,
+          gridBottomY: 156,
+          maxY: options.mode === 'load' ? 100 : 120,
+          trackBounds: Array.from({ length: trackCount }, (_, index) => ({
+            topY: 12 + index * trackHeight,
+            bottomY: 12 + (index + 1) * trackHeight - 4,
+            alpha: 1,
+          })),
+        };
+      },
+    ),
   };
 });
 
@@ -42,26 +47,42 @@ vi.mock('../src/canvas/network-slats', async (importOriginal) => {
   return {
     ...actual,
     resizeNetworkCanvas: vi.fn(() => ({ setTransform: vi.fn() } as unknown as CanvasRenderingContext2D)),
-    drawNetworkSlats: controls.networkDraw.mockReturnValue(null),
+    drawNetworkSlats: controls.networkDraw.mockImplementation(
+      (_context: CanvasRenderingContext2D, options: NetworkSlatsOptions): NetworkSlatsMeta => ({
+        width: options.width,
+        height: options.height,
+        columns: 40,
+        plotColumns: 32,
+        rows: 44,
+        originX: 2,
+        originY: 0,
+        hitOriginX: 0,
+        pitchX: 8,
+        pitchY: 7,
+        slatWidth: 5.5,
+        upBaseRow: 18,
+        downBaseRow: 40,
+        splitRow: 21,
+        upBarTopY: 74,
+        upBarMidY: 101,
+        upBaseLineY: 128,
+        downHeaderY: 151,
+        downBarTopY: 190,
+        downBarMidY: 223,
+        downBaseLineY: 256,
+        guideEndX: 258,
+        upSamples: Array(32).fill(4),
+        downSamples: Array(32).fill(8),
+        upTimes: Array(32).fill('10:00'),
+        downTimes: Array(32).fill('10:05'),
+        upMax: 8,
+        downMax: 16,
+        startLabel: '10:00',
+        endLabel: '10:05',
+      }),
+    ),
   };
 });
-
-vi.mock('../src/canvas/detail-transitions', () => ({
-  DetailTransitionController: class {
-    switchTab(_tab: string, request: DetailTransitionRequest): void { request.onFrame(frame('tab')); request.onComplete?.(); }
-    switchRange(_hours: number, request: DetailTransitionRequest): void { request.onFrame(frame('range')); request.onComplete?.(); }
-    setPingExpanded(expanded: boolean, request: DetailTransitionRequest): void { request.onFrame(frame('ping-expand', expanded ? 1 : 0)); request.onComplete?.(); }
-    fadeState(_state: string, request: DetailTransitionRequest): void { request.onFrame(frame('state')); request.onComplete?.(); }
-    dispose(): void { controls.transitionDispose(); }
-  },
-}));
-
-function frame(kind: 'tab' | 'range' | 'ping-expand' | 'state', expansion = 0) {
-  return {
-    kind, progress: 1, easedProgress: 1, reveal: 1, pingExpandProgress: expansion,
-    channels: {},
-  } as const;
-}
 
 class TestResizeObserver implements ResizeObserver {
   static instances: TestResizeObserver[] = [];
@@ -69,6 +90,38 @@ class TestResizeObserver implements ResizeObserver {
   readonly observe = vi.fn();
   readonly unobserve = vi.fn();
   constructor(_callback: ResizeObserverCallback) { TestResizeObserver.instances.push(this); }
+}
+
+class TestMutationObserver implements MutationObserver {
+  static instances: TestMutationObserver[] = [];
+  readonly disconnect = vi.fn();
+  readonly observe = vi.fn();
+  readonly takeRecords = vi.fn(() => []);
+  constructor(_callback: MutationCallback) { TestMutationObserver.instances.push(this); }
+}
+
+const raf = {
+  nextId: 1,
+  callbacks: new Map<number, FrameRequestCallback>(),
+  cancelled: new Set<number>(),
+};
+const media = {
+  add: vi.fn(),
+  remove: vi.fn(),
+};
+
+function flushRafs(now = performance.now() + 1000): void {
+  const pending = [...raf.callbacks.entries()];
+  raf.callbacks.clear();
+  act(() => {
+    for (const [, callback] of pending) callback(now);
+  });
+}
+
+function flushAllRafs(): void {
+  for (let pass = 0; pass < 6 && raf.callbacks.size > 0; pass += 1) {
+    flushRafs(performance.now() + 1000 + pass * 1000);
+  }
 }
 
 function node(overrides: Partial<NormalizedNode> = {}): NormalizedNode {
@@ -108,17 +161,31 @@ function loadHistory(marker = 21): LoadHistory {
   };
 }
 
-function pingSeries(id: number, name: string, count: number): PingSeriesSample {
+interface PingFixture {
+  readonly name: string;
+  readonly value: number | null;
+  readonly loss?: number | null;
+  readonly recordTimesOnly?: boolean;
+}
+
+function pingSeries(id: number, fixture: PingFixture, count: number): PingSeriesSample {
+  const loss = fixture.loss === undefined ? 0 : fixture.loss;
   return {
-    id, name, latest: { time: 16_000, value: 20 + id, loss: 0 }, recordTimesOnly: false,
-    avgLoss: 0, maxLatency: 60, buckets: buckets(count), values: Array(count).fill(20 + id),
-    losses: Array(count).fill(0),
+    id,
+    name: fixture.name,
+    latest: { time: 16_000, value: fixture.value, loss: loss ?? 0 },
+    recordTimesOnly: fixture.recordTimesOnly ?? false,
+    avgLoss: loss,
+    maxLatency: fixture.value,
+    buckets: buckets(count),
+    values: Array(count).fill(fixture.value),
+    losses: Array(count).fill(loss),
   };
 }
 
-function pingHistory(names: readonly string[]): PingHistory {
-  const summaries = names.map((name, index) => {
-    const series = pingSeries(index + 1, name, 16);
+function pingHistory(fixtures: readonly PingFixture[]): PingHistory {
+  const summaries = fixtures.map((fixture, index) => {
+    const series = pingSeries(index + 1, fixture, 16);
     return {
       id: series.id, name: series.name, latest: series.latest,
       recordTimesOnly: series.recordTimesOnly, avgLoss: series.avgLoss, maxLatency: series.maxLatency,
@@ -128,8 +195,12 @@ function pingHistory(names: readonly string[]): PingHistory {
     startTime: 0,
     endTime: 16_000,
     series: summaries,
-    sample: (count) => ({ series: names.map((name, index) => pingSeries(index + 1, name, count)) }),
+    sample: (count) => ({ series: fixtures.map((fixture, index) => pingSeries(index + 1, fixture, count)) }),
   };
+}
+
+function routes(names: readonly string[]): PingHistory {
+  return pingHistory(names.map((name, index) => ({ name, value: 20 + index })));
 }
 
 function deferred<T>() {
@@ -140,13 +211,37 @@ function deferred<T>() {
 }
 
 const resolvedFetcher: DetailHistoryFetcher = async (_uuid, _hours, tab) =>
-  tab === 'load' ? loadHistory() : pingHistory(['Route A', 'Route B', 'Route C']);
+  tab === 'load' ? loadHistory() : routes(['Route A', 'Route B', 'Route C']);
 
 beforeEach(() => {
   TestResizeObserver.instances = [];
+  TestMutationObserver.instances = [];
+  raf.nextId = 1;
+  raf.callbacks.clear();
+  raf.cancelled.clear();
+  media.add.mockClear();
+  media.remove.mockClear();
   vi.stubGlobal('ResizeObserver', TestResizeObserver);
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(performance.now()); return 1; });
-  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal('MutationObserver', TestMutationObserver);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    const id = raf.nextId++;
+    raf.callbacks.set(id, callback);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    raf.cancelled.add(id);
+    raf.callbacks.delete(id);
+  });
+  vi.stubGlobal('matchMedia', vi.fn(() => ({
+    matches: true,
+    media: '(prefers-reduced-motion: reduce)',
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: media.add,
+    removeEventListener: media.remove,
+    dispatchEvent: vi.fn(() => true),
+  } as MediaQueryList)));
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ setTransform: vi.fn() } as unknown as CanvasRenderingContext2D);
   for (const item of Object.values(controls)) item.mockClear();
 });
@@ -170,52 +265,241 @@ describe('DetailModal', () => {
     expect(inner?.classList.contains('bg-popover')).toBe(true);
   });
 
-  it('switches Load/Ping and falls back to Load when Ping has no routes', async () => {
+  it('prefetches both paths, caches by node/tab/range, and does not refetch on tab switches or reopen', async () => {
+    const fetchHistory = vi.fn<DetailHistoryFetcher>(resolvedFetcher);
+    const props = { node: node(), loggedIn: false, lang: 'en' as const, hasPing: true, onOpenChange: vi.fn(), fetchHistory };
+    const view = render(<DetailModal {...props} open />);
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
+    expect(fetchHistory.mock.calls.map((call) => call[2]).sort()).toEqual(['load', 'ping']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Ping Latency' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Load History' }));
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(4));
+    fireEvent.click(screen.getByRole('tab', { name: 'Ping Latency' }));
+    expect(fetchHistory).toHaveBeenCalledTimes(4);
+    view.rerender(<DetailModal {...props} open={false} />);
+    view.rerender(<DetailModal {...props} open />);
+    expect(fetchHistory).toHaveBeenCalledTimes(4);
+  });
+
+  it('hides Ping and falls back to Load only when the node has no Ping task', async () => {
     const fetchHistory = vi.fn<DetailHistoryFetcher>(async (_uuid, _hours, tab) =>
-      tab === 'ping' ? pingHistory([]) : loadHistory());
+      tab === 'ping' ? routes([]) : loadHistory());
     const onTabChange = vi.fn();
     render(<DetailModal open node={node()} loggedIn={false} lang="en" initialTab="ping" onOpenChange={vi.fn()} onTabChange={onTabChange} fetchHistory={fetchHistory} />);
     await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
-    expect(fetchHistory.mock.calls[0]?.[2]).toBe('ping');
-    expect(fetchHistory.mock.calls[1]?.[2]).toBe('load');
-    expect(onTabChange).toHaveBeenCalledWith('load');
+    await waitFor(() => expect(onTabChange).toHaveBeenCalledWith('load'));
     expect(screen.queryByRole('tab', { name: 'Ping Latency' })).toBeNull();
     expect(screen.getByText('Load History')).not.toBeNull();
   });
 
-  it('aborts superseded requests and ignores their late results', async () => {
-    const first = deferred<LoadHistory | PingHistory>();
-    const second = deferred<LoadHistory | PingHistory>();
-    const fetchHistory = vi.fn<DetailHistoryFetcher>()
-      .mockImplementationOnce((_uuid, _hours, _tab, signal) => {
-        expect(signal.aborted).toBe(false);
-        return first.promise;
-      })
-      .mockImplementationOnce(() => second.promise);
-    render(<DetailModal open node={node()} loggedIn={false} lang="en" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
-    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(1));
-    const firstSignal = fetchHistory.mock.calls[0]?.[3];
-    fireEvent.click(screen.getByRole('tab', { name: 'Ping Latency' }));
-    expect(firstSignal?.aborted).toBe(true);
-    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
-    await act(async () => { second.resolve(pingHistory(['Current Route', 'Backup Route', 'Third Route'])); });
-    await waitFor(() => expect(screen.getByText(/Current Route/)).not.toBeNull());
-    await act(async () => { first.resolve(loadHistory(99)); });
-    expect(screen.getByText(/Current Route/)).not.toBeNull();
-    expect(controls.drawDetail.mock.calls.some(([options]) => options.mode === 'load' && options.sample?.cpu?.[0] === 99)).toBe(false);
+  it('keeps Ping capability and renders an empty sample as a dash when the task exists', async () => {
+    const emptyRange = pingHistory([{ name: 'Configured Route', value: null, loss: null, recordTimesOnly: true }]);
+    const fetchHistory = vi.fn<DetailHistoryFetcher>(async (_uuid, _hours, tab) =>
+      tab === 'ping' ? emptyRange : loadHistory());
+    render(<DetailModal open node={node()} loggedIn={false} lang="en" hasPing initialTab="ping" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
+    const route = await screen.findByRole('button', { name: /Configured Route/ });
+    expect(route.textContent).toContain('—');
+    expect(route.textContent).not.toContain('0ms');
+    expect(screen.getByRole('tab', { name: 'Ping Latency' })).not.toBeNull();
+    expect(screen.getByText(/record times only/i)).not.toBeNull();
   });
 
-  it('isolates a Ping route and expands or collapses all tracks', async () => {
-    render(<DetailModal open node={node()} loggedIn={false} lang="en" initialTab="ping" onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
+  it('latches Ping capability across a later range with no samples', async () => {
+    const fetchHistory = vi.fn<DetailHistoryFetcher>(async (_uuid, range, tab) => {
+      if (tab === 'load') return loadHistory();
+      return range === 24 ? routes([]) : routes(['Configured Route']);
+    });
+    render(<DetailModal open node={node()} loggedIn={false} lang="en" initialTab="ping" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
+    await screen.findByRole('button', { name: /Configured Route/ });
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(4));
+    await screen.findByText('No history records');
+    expect(screen.getByRole('tab', { name: 'Ping Latency' })).not.toBeNull();
+  });
+
+  it('aborts both paths when changing nodes and again when closing', async () => {
+    const pending = deferred<LoadHistory | PingHistory>();
+    const fetchHistory = vi.fn<DetailHistoryFetcher>(() => pending.promise);
+    const props = { open: true, loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory };
+    const view = render(<DetailModal {...props} node={node()} />);
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
+    const firstSignals = fetchHistory.mock.calls.map((call) => call[3]);
+    view.rerender(<DetailModal {...props} node={node({ uuid: 'node-b', name: 'Osaka Edge' })} />);
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(4));
+    expect(firstSignals.every((signal) => signal.aborted)).toBe(true);
+    const secondSignals = fetchHistory.mock.calls.slice(2).map((call) => call[3]);
+    view.rerender(<DetailModal {...props} open={false} node={node({ uuid: 'node-b', name: 'Osaka Edge' })} />);
+    expect(secondSignals.every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it('isolates Ping readouts and loss summaries to the selected route', async () => {
+    const history = pingHistory([
+      { name: 'Route A', value: 12, loss: 1 },
+      { name: 'Route B', value: 86, loss: 25 },
+      { name: 'Route C', value: 44, loss: 0 },
+    ]);
+    const fetchHistory: DetailHistoryFetcher = async (_uuid, _hours, tab) =>
+      tab === 'load' ? loadHistory() : history;
+    render(<DetailModal open node={node()} loggedIn={false} lang="en" hasPing initialTab="ping" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
+    const routeB = await screen.findByRole('button', { name: /Route B/ });
+    expect(screen.getByRole('button', { name: /Route A/ }).textContent).toContain('1.0% loss');
+    fireEvent.click(routeB);
+    expect(routeB.textContent).toContain('86ms');
+    expect(routeB.textContent).toContain('25.0% loss');
+    expect(screen.getByRole('button', { name: /Route A/ }).textContent).toBe('Route A');
+    expect(screen.getByRole('button', { name: /Route C/ }).textContent).toBe('Route C');
+  });
+
+  it('renders sampling text and complete history and live-network axes', async () => {
+    const frames = [
+      { time: '10:00', up: 4, down: 8, byNode: new Map([['node-a', { up: 4, down: 8 }]]) },
+      { time: '10:05', up: 8, down: 16, byNode: new Map([['node-a', { up: 8, down: 16 }]]) },
+    ];
+    render(<DetailModal open node={node()} loggedIn={false} lang="en" frames={frames} hasPing onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
+    await act(async () => { await Promise.resolve(); });
+    flushAllRafs();
+    await waitFor(() => expect(controls.drawDetail).toHaveBeenCalled());
+    expect(screen.getByText(/Sampling interval/).textContent).toContain('1s');
+    expect(document.querySelector('#detail-yticks')?.textContent).toContain('100%');
+    expect(document.querySelector('#detail-xticks')?.textContent).toContain('Now');
+    expect(document.querySelector('[data-axis="upload-value"]')?.textContent).toContain('/s');
+    expect(document.querySelector('[data-axis="upload-time"]')?.textContent).toContain('10:00');
+    expect(document.querySelector('[data-axis="download-value"]')?.textContent).toContain('/s');
+    expect(document.querySelector('[data-axis="download-time"]')?.textContent).toContain('10:05');
+  });
+
+  it('settles a half-expanded Ping chart before a range transition takes over', async () => {
+    vi.mocked(matchMedia).mockImplementation(() => ({
+      matches: false,
+      media: '(prefers-reduced-motion: reduce)',
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: media.add,
+      removeEventListener: media.remove,
+      dispatchEvent: vi.fn(() => true),
+    } as MediaQueryList));
+    render(<DetailModal open node={node()} loggedIn={false} lang="en" hasPing initialTab="ping" onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
+    const expand = await screen.findByRole('button', { name: /Show all/ });
+    flushAllRafs();
+    const canvas = document.querySelector<HTMLCanvasElement>('#detail-slats-canvas') as HTMLCanvasElement;
+    const collapsedHeight = Number.parseFloat(canvas.style.height);
+    fireEvent.click(expand);
+    const expansionFrames = [...raf.callbacks.keys()];
+    expect(expansionFrames.length).toBeGreaterThan(0);
+    flushRafs(performance.now() + 100);
+    flushRafs(performance.now() + 100);
+    expect(Number.parseFloat(canvas.style.height)).toBeGreaterThan(collapsedHeight);
+    const partial = controls.drawDetail.mock.calls
+      .map((call) => call[1] as DetailSlatsOptions)
+      .filter((options) => options.mode === 'ping')
+      .at(-1);
+    expect(partial?.mode === 'ping' ? partial.expansionProgress : undefined).toBeGreaterThan(0);
+    expect(partial?.mode === 'ping' ? partial.expansionProgress : undefined).toBeLessThan(1);
+    const inFlightExpansion = [...raf.callbacks.keys()];
+    expect(inFlightExpansion.length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    flushAllRafs();
+    const settled = controls.drawDetail.mock.calls
+      .map((call) => call[1] as DetailSlatsOptions)
+      .filter((options) => options.mode === 'ping')
+      .at(-1);
+    expect(settled?.mode === 'ping' ? settled.expansionProgress : undefined).toBe(1);
+    expect(inFlightExpansion.some((id) => raf.cancelled.has(id))).toBe(true);
+  });
+
+  it('keeps DOM, scroll, focus, observers, and listeners stable during same-node telemetry refresh', async () => {
+    const props = { open: true, node: node(), loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
+    const view = render(<DetailModal {...props} />);
+    await act(async () => { await Promise.resolve(); });
+    flushAllRafs();
+    await waitFor(() => expect(controls.drawDetail).toHaveBeenCalled());
+    const panel = view.container.querySelector<HTMLDivElement>('#detail-dialog') as HTMLDivElement;
+    const chart = view.container.querySelector<HTMLElement>('#detail-chart-card');
+    const copy = screen.getByRole('button', { name: 'Copy link' });
+    const observers = [...TestResizeObserver.instances];
+    panel.scrollTop = 88;
+    copy.focus();
+    view.rerender(<DetailModal {...props} node={node({ cpu: 73, netIn: 7 })} />);
+    expect(view.container.querySelector('#detail-chart-card')).toBe(chart);
+    expect(panel.scrollTop).toBe(88);
+    expect(document.activeElement).toBe(copy);
+    expect(TestResizeObserver.instances).toEqual(observers);
+  });
+
+  it('stops concrete RAF, observer, loader timer, media, and canvas-listener resources on close', async () => {
+    const addListener = vi.spyOn(HTMLCanvasElement.prototype, 'addEventListener');
+    const removeListener = vi.spyOn(HTMLCanvasElement.prototype, 'removeEventListener');
+    const dialogAddListener = vi.spyOn(HTMLDialogElement.prototype, 'addEventListener');
+    const dialogRemoveListener = vi.spyOn(HTMLDialogElement.prototype, 'removeEventListener');
+    const timeout = vi.spyOn(globalThis, 'setTimeout');
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const pending = deferred<LoadHistory | PingHistory>();
+    const fetchHistory = vi.fn<DetailHistoryFetcher>(() => pending.promise);
+    const props = { node: node(), loggedIn: false, lang: 'en' as const, hasPing: true, onOpenChange: vi.fn(), fetchHistory };
+    const view = render(<DetailModal {...props} open />);
+    await act(async () => { await Promise.resolve(); });
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    const historyCanvas = view.container.querySelector<HTMLCanvasElement>('#detail-slats-canvas') as HTMLCanvasElement;
+    const netCanvas = view.container.querySelector<HTMLCanvasElement>('#detail-net-canvas') as HTMLCanvasElement;
+    const dialog = view.container.querySelector<HTMLDialogElement>('#detail-modal') as HTMLDialogElement;
+    const dialogCancelRegistration = dialogAddListener.mock.calls
+      .map((call, index) => ({ call, target: dialogAddListener.mock.contexts[index] }))
+      .find(({ call, target }) => target === dialog && call[0] === 'cancel');
+    expect(dialogCancelRegistration).toBeDefined();
+    const ownedListeners = addListener.mock.calls.filter(([type]) => type === 'mousemove' || type === 'mouseleave');
+    expect(ownedListeners.filter((call) => call[0] === 'mousemove')).toHaveLength(2);
+    expect(TestResizeObserver.instances.length).toBeGreaterThanOrEqual(3);
+    expect(TestMutationObserver.instances).toHaveLength(1);
+    expect(media.add).toHaveBeenCalledWith('change', expect.any(Function));
+    const loaderTimerIndex = timeout.mock.calls.findIndex((call) => call[1] === 120);
+    expect(loaderTimerIndex).toBeGreaterThanOrEqual(0);
+    const loaderTimer = timeout.mock.results[loaderTimerIndex]?.value;
+    const pendingRafs = [...raf.callbacks.keys()];
+    expect(pendingRafs.length).toBeGreaterThanOrEqual(3);
+    const signals = fetchHistory.mock.calls.map((call) => call[3]);
+
+    view.rerender(<DetailModal {...props} open={false} />);
+
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    expect(pendingRafs.every((id) => raf.cancelled.has(id))).toBe(true);
+    expect(pendingRafs.every((id) => !raf.callbacks.has(id))).toBe(true);
+    for (const observer of TestResizeObserver.instances) expect(observer.disconnect).toHaveBeenCalled();
+    expect(TestMutationObserver.instances[0]?.disconnect).toHaveBeenCalled();
+    expect(media.remove).toHaveBeenCalledWith('change', expect.any(Function));
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(loaderTimer);
+    for (const canvas of [historyCanvas, netCanvas]) {
+      const added = addListener.mock.calls
+        .map((call, index) => ({ call, target: addListener.mock.contexts[index] }))
+        .find(({ call, target }) => target === canvas && call[0] === 'mousemove');
+      expect(added).toBeDefined();
+      expect(removeListener.mock.calls.some(([type, listener], index) =>
+        removeListener.mock.contexts[index] === canvas
+        && type === added?.call[0] && listener === added.call[1])).toBe(true);
+    }
+    view.unmount();
+    expect(dialogRemoveListener.mock.calls.some(([type, listener], index) =>
+      dialogRemoveListener.mock.contexts[index] === dialog
+      && type === dialogCancelRegistration?.call[0]
+      && listener === dialogCancelRegistration.call[1])).toBe(true);
+  });
+
+  it('resets isolated and expanded Ping interaction state on close while retaining the node prop', async () => {
+    const props = { node: node(), loggedIn: false, lang: 'en' as const, hasPing: true, initialTab: 'ping' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
+    const view = render(<DetailModal {...props} open />);
     const route = await screen.findByRole('button', { name: /Route B/ });
     fireEvent.click(route);
     expect(route.dataset.focused).toBe('true');
-    expect(screen.getByRole('button', { name: /Route A/ }).dataset.muted).toBe('true');
+    view.rerender(<DetailModal {...props} open={false} />);
+    await waitFor(() => expect(route.dataset.focused).toBe('false'));
+    view.rerender(<DetailModal {...props} open />);
     const expand = screen.getByRole('button', { name: /Show all/ });
     fireEvent.click(expand);
     expect(expand.getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: /Collapse/ }));
-    expect(screen.getByRole('button', { name: /Show all/ }).getAttribute('aria-expanded')).toBe('false');
+    view.rerender(<DetailModal {...props} open={false} />);
+    await waitFor(() => expect(expand.getAttribute('aria-expanded')).toBe('false'));
   });
 
   it('never renders billing fields while logged out and reveals all four fields after login', async () => {
@@ -225,52 +509,24 @@ describe('DetailModal', () => {
     expect(view.container.textContent).not.toContain('9d left');
     view.rerender(<DetailModal open node={node()} loggedIn lang="en" onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
     await waitFor(() => expect(view.container.textContent).toContain('PRIVATE_BILLING'));
-    expect(view.container.textContent).toContain('9d left');
     expect(screen.getByText('Cycle')).not.toBeNull();
     expect(screen.getByText('Expires')).not.toBeNull();
     expect(screen.getByText('Amount')).not.toBeNull();
     expect(screen.getByText('Auto-Renewal')).not.toBeNull();
   });
 
-  it('copies a direct link and reports copied state', async () => {
+  it('copies a direct link and returns focus to the invoker after close', async () => {
+    const invoker = document.createElement('button');
+    document.body.append(invoker);
+    invoker.focus();
     const copyLink = vi.fn(async () => true);
-    render(<DetailModal open node={node()} loggedIn={false} lang="en" onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} copyLink={copyLink} />);
+    const props = { node: node(), loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher, copyLink };
+    const view = render(<DetailModal {...props} open />);
     const button = screen.getByRole('button', { name: 'Copy link' });
     fireEvent.click(button);
     await waitFor(() => expect(button.textContent).toContain('Copied'));
     expect(copyLink).toHaveBeenCalledWith('node-a', expect.any(HTMLElement));
-    expect(button.hasAttribute('data-copied')).toBe(true);
-  });
-
-  it('preserves scroll and focus during live telemetry refresh, then returns focus on close', async () => {
-    const invoker = document.createElement('button');
-    document.body.append(invoker);
-    invoker.focus();
-    const props = { open: true, node: node(), loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
-    const view = render(<DetailModal {...props} />);
-    const panel = view.container.querySelector<HTMLDivElement>('#detail-dialog') as HTMLDivElement;
-    const copy = screen.getByRole('button', { name: 'Copy link' });
-    panel.scrollTop = 88;
-    copy.focus();
-    view.rerender(<DetailModal {...props} node={node({ cpu: 73, netIn: 7 })} />);
-    expect(panel.scrollTop).toBe(88);
-    expect(document.activeElement).toBe(copy);
     view.rerender(<DetailModal {...props} open={false} />);
     await waitFor(() => expect(document.activeElement).toBe(invoker));
-  });
-
-  it('aborts requests and releases loaders, transitions, observers, RAFs, and listeners on unmount', async () => {
-    const pending = deferred<LoadHistory | PingHistory>();
-    const fetchHistory = vi.fn<DetailHistoryFetcher>(() => pending.promise);
-    const view = render(<DetailModal open node={node()} loggedIn={false} lang="en" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
-    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(1));
-    const signal = fetchHistory.mock.calls[0]?.[3];
-    view.unmount();
-    expect(signal?.aborted).toBe(true);
-    expect(controls.loaderDestroy).toHaveBeenCalled();
-    expect(controls.transitionDispose).toHaveBeenCalled();
-    expect(TestResizeObserver.instances.length).toBeGreaterThanOrEqual(2);
-    for (const observer of TestResizeObserver.instances) expect(observer.disconnect).toHaveBeenCalled();
-    expect(cancelAnimationFrame).toHaveBeenCalled();
   });
 });

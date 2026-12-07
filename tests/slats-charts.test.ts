@@ -419,4 +419,22 @@ describe('detail transition controller', () => {
     controller.switchTab('load', { onFrame: vi.fn() });
     expect(test.callbacks.size).toBe(0);
   });
+
+  it('settles a cancelled Ping expansion target before a range transition takes over', () => {
+    const test = harness();
+    const controller = new DetailTransitionController(test.clock);
+    let expansion = 0;
+    controller.setPingExpanded(true, {
+      durationMs: 400,
+      fromPingExpand: 0,
+      onFrame: (frame) => { expansion = frame.pingExpandProgress; },
+      onCancel: () => { expansion = 1; },
+    });
+    test.advance(100);
+    expect(expansion).toBeGreaterThan(0);
+    expect(expansion).toBeLessThan(1);
+    controller.switchRange(24, { durationMs: 100, onFrame: vi.fn() });
+    expect(expansion).toBe(1);
+    expect(test.callbacks.size).toBe(1);
+  });
 });
