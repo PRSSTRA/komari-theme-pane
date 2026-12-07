@@ -1,4 +1,4 @@
-import type { HistoryBuckets, PingSeriesSample } from '../../core/history';
+import type { HistoryBuckets, LoadHistorySample, PingSeriesSample } from '../../core/history';
 import { bilingual } from '../../core/i18n';
 import type { LangCode } from '../../core/types';
 
@@ -20,7 +20,7 @@ interface PingReadoutOptions {
   readonly lang: LangCode;
 }
 
-export interface PingReadout {
+interface HistoryReadout {
   readonly time: string;
   readonly items: readonly string[];
 }
@@ -39,13 +39,22 @@ function bucketWindow(buckets: HistoryBuckets, index: number): BucketWindow | nu
   return { start, end, range };
 }
 
+export function buildLoadReadout(sample: LoadHistorySample, column: number): HistoryReadout {
+  const index = sample.buckets.columns?.[column] ?? column;
+  const cpu = sample.cpu[index], ram = sample.ram[index];
+  return {
+    time: bucketWindow(sample.buckets, index)?.range ?? '',
+    items: [`CPU ${cpu == null ? '—' : `${cpu.toFixed(1)}%`}`, `RAM ${ram == null ? '—' : `${ram.toFixed(1)}%`}`],
+  };
+}
+
 function fallbackTime(options: PingReadoutOptions): string {
   const span = Math.max(0, options.historyEnd - options.historyStart);
   const timestamp = options.historyStart + (options.column + 0.5) * span / Math.max(1, options.plotColumns);
   return clock(timestamp);
 }
 
-export function buildPingReadout(options: PingReadoutOptions): PingReadout {
+export function buildPingReadout(options: PingReadoutOptions): HistoryReadout {
   const focused = options.focus >= 0 ? options.series[options.focus] : undefined;
   const candidates = focused ? [focused] : options.series;
   const visible = candidates.filter((_, index) => (options.trackBounds[index]?.alpha ?? 0) > 0.5);
@@ -65,9 +74,10 @@ export function buildPingReadout(options: PingReadoutOptions): PingReadout {
   const items = inspected.map(({ series, value, loss, window }) => {
     const timedOut = loss != null && loss >= 100;
     const reading = timedOut
-      ? bilingual(options.lang, '超时', 'Timeout')
+      ? bilingual(options.lang, '超时 100%', 'Timeout 100%')
       : value == null ? '—' : `${Math.round(value)}ms`;
-    const lossText = !timedOut && loss != null && loss > 0 ? ` (${loss.toFixed(1)}%)` : '';
+    const lossText = !timedOut && loss != null && loss > 0
+      ? ` (${bilingual(options.lang, '丢包', 'loss')} ${loss.toFixed(1)}%)` : '';
     const rangeText = !commonRange && window ? ` @ ${window.range}` : '';
     return `${series.name} ${reading}${lossText}${rangeText}`;
   });

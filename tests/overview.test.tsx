@@ -11,6 +11,7 @@ import type {
   NormalizedNode,
   TelemetryEventItem,
 } from '../src/core/types';
+import { DetailLiveNetCard } from '../src/features/detail/DetailLiveNetCard';
 import { EventFeedPanel } from '../src/features/overview/EventFeedPanel';
 import { NetworkPanel } from '../src/features/overview/NetworkPanel';
 import { OverviewSection } from '../src/features/overview/OverviewSection';
@@ -406,6 +407,64 @@ describe('NetworkPanel', () => {
     canvas.dispatchEvent(new PointerEvent('pointermove'));
     window.dispatchEvent(new Event('resize'));
     expect(window.requestAnimationFrame).toHaveBeenCalledTimes(requestCount);
+  });
+
+  it('shares 52 frames and early peaks across different chart widths, following the current layout', async () => {
+    const current = node('live');
+    const frames = Array.from({ length: 52 }, (_, i) => {
+      const up = i < 8 ? 80 : 2, down = i < 8 ? 160 : 4;
+      return { time: `12:00:${String(i).padStart(2, '0')}`, up, down,
+        byNode: new Map([[current.uuid, { up, down }]]) };
+    });
+    const tree = (showOverview: boolean) => <div id="sg-stage" data-mobile-app="true" data-mobile-overview="inline">
+      <div id="hero-stage"><section id="overview-hero">
+        {showOverview && <NetworkPanel frames={frames} nodes={[current]} theme="dark" lang="en"/>}
+      </section></div>
+      <DetailLiveNetCard active frames={frames} node={current} theme="dark" lang="en"/>
+    </div>;
+    const view = render(tree(true));
+    const { cell, size, resize } = networkLayout(view.container);
+    const stage = view.container.querySelector<HTMLElement>('#sg-stage')!;
+    const detail = view.container.querySelector<HTMLElement>('#detail-net-cell')!;
+    const hero = view.container.querySelector<HTMLElement>('#hero-stage')!;
+    vi.spyOn(hero, 'clientWidth', 'get').mockReturnValue(400);
+    vi.spyOn(detail, 'offsetWidth', 'get').mockReturnValue(312);
+    vi.spyOn(detail, 'offsetHeight', 'get').mockReturnValue(320);
+    const axis = (id: string) => view.container.querySelector(`#${id}`)?.textContent;
+    const checkRange = (prefix: string, start: string, maxima: string[]) => {
+      for (const [i, direction] of ['up', 'down'].entries()) {
+        expect(axis(`${prefix}-${direction}-xstart`)).toBe(start);
+        expect(axis(`${prefix}-${direction}-xend`)).toBe('12:00:51');
+        expect(axis(`${prefix}-${direction}-ymax`)).toBe(maxima[i]);
+      }
+    };
+    const waitDraw = async () => { await new Promise((resolve) => setTimeout(resolve, 0)); act(flushAnimationFrames); };
+    act(flushAnimationFrames);
+    checkRange('net', '12:00:00', ['100M', '200M']);
+    checkRange('dnet', '12:00:00', ['100M', '200M']);
+    expect(detail.querySelector('canvas')?.width).toBe(312);
+
+    size.width = 312;
+    resize(cell);
+    for (const watcher of ResizeObserverStub.instances) {
+      if (watcher.observe.mock.calls.some(([target]) => target === detail)) {
+        expect(watcher.observe).toHaveBeenCalledWith(cell);
+        watcher.callback([], watcher);
+      }
+    }
+    act(flushAnimationFrames);
+    checkRange('net', '12:00:11', ['4.0M', '6.0M']);
+    checkRange('dnet', '12:00:11', ['4.0M', '6.0M']);
+
+    stage.dataset.mobileOverview = 'tab';
+    await waitDraw();
+    checkRange('net', '12:00:00', ['100M', '200M']);
+    checkRange('dnet', '12:00:00', ['100M', '200M']);
+
+    stage.dataset.mobileOverview = 'inline';
+    view.rerender(tree(false));
+    await waitDraw();
+    checkRange('dnet', '12:00:11', ['4.0M', '6.0M']);
   });
 });
 

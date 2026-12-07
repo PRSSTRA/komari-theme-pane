@@ -2,6 +2,7 @@ import { batch, computed, effect, signal } from '@preact/signals';
 import { loadDashboard as loadKomariDashboard, normalizeNodes, readFeaturedNodes, watchTelemetry as startTelemetryWatcher, type TelemetryWatcher } from './komari';
 import { createTelemetryEventState, diffTelemetryEvents, formatEventTime } from './events';
 import { filterAndSortNodes } from './nodes';
+import { clearPingCapabilities, readPingTaskOrder, refreshPingCapabilities } from './ping-capability';
 import { PREFERENCES_KEY, cacheLoadingEffect, createDefaultSiteSettings, mergeDisplayPreferences, normalizeLoadingEffect, normalizeRefreshInterval, pickDisplayPreferences, readSiteDisplayDefaults, readSiteMobileWordmarkDefault, readStoredAppearance, readStoredDisplayOverrides, readStoredLanguage, writePreferences, type DisplayPreferenceOverrides, type PreferenceStorage } from './preferences';
 import { createInstanceRouter, type InstanceRouter } from './route';
 import type { ActiveModal, ActivePopover, AppearanceMode, ConnectionStatus, DetailTab, DevPreviewBridge, DisplayPreferences, EventFilter, HistoryHours, LangCode, LiveNetworkFrame, LoadingEffect, NormalizedNode, RawNode, RawThemeSettings, ResolvedTheme, SiteManagedSettings, SortKey, TelemetryEventItem, TelemetrySnapshot } from './types';
@@ -99,18 +100,6 @@ function clearPrivateData(closeRoute = selectedNodeId.value !== null || activeMo
   });
   if (closeRoute) router?.close();
 }
-function pingTaskOrder(value: RawThemeSettings['featured_ping_tasks']): ReadonlyMap<number, number> {
-  let parsed: unknown = value;
-  if (typeof parsed === 'string') {
-    try { parsed = JSON.parse(parsed) as unknown; } catch { return new Map(); }
-  }
-  const order = new Map<number, number>();
-  if (Array.isArray(parsed)) for (const rawId of parsed) {
-    const id = Number(rawId);
-    if (Number.isSafeInteger(rawId) && id > 0 && !order.has(id)) order.set(id, order.size);
-  }
-  return order;
-}
 function managedSettings(settings: RawThemeSettings): SiteManagedSettings {
   const defaults = createDefaultSiteSettings(runtimeStorage);
   return {
@@ -118,7 +107,7 @@ function managedSettings(settings: RawThemeSettings): SiteManagedSettings {
     featured_nodes: readFeaturedNodes(settings.featured_nodes),
     site_notice: typeof settings.site_notice === 'string' ? settings.site_notice : defaults.site_notice,
     loading_effect: normalizeLoadingEffect(settings.loading_effect),
-    featured_ping_tasks: pingTaskOrder(settings.featured_ping_tasks),
+    featured_ping_tasks: readPingTaskOrder(settings.featured_ping_tasks),
   };
 }
 function applySurface(target: Window): void {
@@ -141,6 +130,7 @@ function syncRoute(nodeId: string | null | undefined): void {
   detailRouteMissing.value = false;
   if (nodeId !== null && (!nodesReady || privateSite.value)) return;
   if (typeof nodeId === 'string' && nodes.value.some((node) => node.uuid === nodeId)) {
+    if (selectedNodeId.peek() !== nodeId) detailTab.value = 'load';
     activePopover.value = null; selectedNodeId.value = nodeId; activeModal.value = 'detail';
     return;
   }
@@ -223,7 +213,7 @@ export async function bootstrap(options: StoreBootstrapOptions = {}): Promise<bo
     });
     cacheLoadingEffect(siteSettings.value.loading_effect, runtimeStorage);
     if (privateSite.value) clearPrivateData();
-    else { nodesReady = true; publishNodes(); router?.sync(); startTelemetry(); }
+    else { nodesReady = true; publishNodes(); router?.sync(); startTelemetry(); refreshPingCapabilities(); }
     return dashboard.loggedIn;
   } catch (error) {
     controller.abort();
@@ -263,13 +253,14 @@ export function setLoggedIn(value: boolean): void {
     if (bootstrapOptions) void bootstrap({ ...bootstrapOptions, mobileAppMode: mobileAppMode.value }).catch(() => undefined);
     return;
   }
-  if (!value) { loadVersion++; bootstrapController?.abort(); bootstrapController = null; }
+  if (!value) { loadVersion++; bootstrapController?.abort(); bootstrapController = null; clearPingCapabilities(); }
   loggedIn.value = value; privateSite.value = siteRequiresAuth && !value;
   if (privateSite.value) { clearPrivateData(); return; }
   if (!value) {
     eventState = { ...eventState, items: eventState.items.filter((item) => item.type !== 'expiring') };
     events.value = eventState.items;
   }
+  if (!value && nodesReady) refreshPingCapabilities();
   publishNodes(); startTelemetry();
 }
 function clearDetailRoute(): void { selectedNodeId.value = null; router?.close(); }
@@ -288,6 +279,7 @@ export function toggleModal(value: Exclude<ActiveModal, null>): void {
 }
 export function openDetail(nodeId: string): boolean {
   if (!nodes.value.some((node) => node.uuid === nodeId)) return false;
+  if (selectedNodeId.peek() !== nodeId) detailTab.value = 'load';
   detailRouteMissing.value = false; activePopover.value = null; selectedNodeId.value = nodeId; activeModal.value = 'detail';
   router?.open(nodeId);
   return true;
@@ -362,6 +354,7 @@ export function registerDevPreviewBridge(bridge: DevPreviewBridge): () => void {
 export function dispose(): void {
   loadVersion++; bootstrapController?.abort();
   bootstrapController = null; bootstrapOptions = null; stopTelemetry();
+  clearPingCapabilities();
   router?.dispose(); router = null; detailRouteMissing.value = false;
   if (mediaQuery && mediaListener) mediaQuery.removeEventListener('change', mediaListener);
   if (runtimeTarget && storageListener) runtimeTarget.removeEventListener('storage', storageListener);

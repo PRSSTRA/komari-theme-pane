@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { createEmbeddedLoader } from '../../canvas/loading-controller';
 import { detailColumnAtX, detailPlotHeight, drawDetailSlats, type DetailSlatsMeta } from '../../canvas/detail-load-ping';
 import { DetailTransitionController } from '../../canvas/detail-transitions';
-import type { HistoryBuckets, LoadHistory, LoadHistorySample, PingHistory, PingSeriesSample } from '../../core/history';
+import type { LoadHistory, LoadHistorySample, PingHistory, PingSeriesSample } from '../../core/history';
 import { bilingual } from '../../core/i18n';
 import type { DetailTab, HistoryHours, LangCode, LoadingEffect, NormalizedNode, ResolvedTheme } from '../../core/types';
 import { DetailHistoryLegend, DetailHistoryToolbar, DetailPingExpand, PING_SWATCHES } from './DetailHistoryChrome';
-import { buildPingReadout } from './detailReadout';
+import { buildLoadReadout, buildPingReadout } from './detailReadout';
 
 export type DetailHistoryStatus = 'loading' | 'ready' | 'error';
 
@@ -50,14 +50,6 @@ function columnsFor(width: number): number {
   const columns = Math.max(24, Math.round(width / 8));
   const pitch = width / columns;
   return Math.max(16, columns - Math.min(7, Math.max(6, Math.ceil(50 / pitch))));
-}
-function bucketIndex(buckets: HistoryBuckets, column: number): number {
-  return buckets.columns?.[column] ?? column;
-}
-function bucketTime(buckets: HistoryBuckets, index: number, lang: LangCode): string {
-  const at = buckets.starts[index];
-  if (at === undefined) return '—';
-  return new Date(at).toLocaleTimeString(lang === 'zh-CN' ? 'zh-CN' : 'en', { hour: '2-digit', minute: '2-digit' });
 }
 function relativeTimeLabels(history: LoadHistory | PingHistory): string[] {
   const duration = history.endTime - history.startTime;
@@ -126,15 +118,20 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   const [tip, setTip] = useState<HoverTip | null>(null);
   const [motion, setMotion] = useState<MotionState>({ reveal: 1, expansion: 0 });
   const [axis, setAxis] = useState<HistoryAxis | null>(null);
+  const lastPingCount = useRef(0);
   const ping = history && !isLoadHistory(history) ? history : undefined;
   const pingSeries = ping?.series ?? [];
-  const plotHeight = detailPlotHeight(tab, pingSeries.length, expanded, focus >= 0);
+  const emptyPing = tab === 'ping' && !pingSeries.some(({ latest }) => latest !== null);
+  if (tab === 'ping' && !emptyPing) lastPingCount.current = pingSeries.length;
+  const pingCount = tab === 'ping' && status === 'loading' ? lastPingCount.current
+    : emptyPing ? 0 : pingSeries.length;
+  const plotHeight = detailPlotHeight(tab, pingCount, expanded, focus >= 0);
   const modelRef = useRef<HistoryRenderModel>({
-    ...props, expanded, focus, hoverColumn, motion, pingCount: pingSeries.length,
+    ...props, expanded, focus, hoverColumn, motion, pingCount,
   });
   if (active && !transitionRef.current) transitionRef.current = new DetailTransitionController();
   modelRef.current = {
-    ...props, expanded, focus, hoverColumn, motion, pingCount: pingSeries.length,
+    ...props, expanded, focus, hoverColumn, motion, pingCount,
   };
 
   useEffect(() => {
@@ -176,6 +173,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
     if (tab === 'load') {
       setExpanded(false);
       setFocus(-1);
+      lastPingCount.current = 0;
       setMotion((current) => ({ ...current, expansion: 0 }));
     } else if (focus >= pingSeries.length) setFocus(-1);
     setHoverColumn(-1);
@@ -220,10 +218,11 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
           : drawDetailSlats(context, { ...geometry, mode: 'load', dormant: false, sample });
       } else {
         const currentPing = model.history && !isLoadHistory(model.history) ? model.history : undefined;
-        const series = currentPing?.sample(count).series ?? [];
+        const knownPing = currentPing?.series.some(({ latest }) => latest !== null) ? currentPing : undefined;
+        const series = !dormant && knownPing ? knownPing.sample(count).series : [];
         sampleRef.current = { ping: series };
         meta = drawDetailSlats(context, {
-          ...geometry, mode: 'ping', dormant, series, expanded: model.expanded,
+          ...geometry, mode: 'ping', dormant: dormant || !knownPing, series, expanded: model.expanded,
           expansionProgress: model.motion.expansion, focusIndex: model.focus,
         });
       }
@@ -245,28 +244,18 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
       setHoverColumn(column);
       if (column < 0) { setTip(null); return; }
       const sample = sampleRef.current;
-      const items: string[] = [];
-      let time = '—';
-      if (sample.load) {
-        const index = bucketIndex(sample.load.buckets, column);
-        time = bucketTime(sample.load.buckets, index, modelRef.current.lang);
-        items.push(`CPU ${sample.load.cpu[index]?.toFixed(1) ?? '—'}%`, `RAM ${sample.load.ram[index]?.toFixed(1) ?? '—'}%`);
-      } else {
-        const model = modelRef.current;
-        const readout = buildPingReadout({
-          series: sample.ping ?? [],
-          trackBounds: meta.trackBounds,
-          column,
-          plotColumns: meta.plotColumns,
-          focus: model.focus,
-          historyStart: model.history?.startTime ?? 0,
-          historyEnd: model.history?.endTime ?? 0,
-          lang: model.lang,
-        });
-        time = readout.time;
-        items.push(...readout.items);
-      }
-      setTip({ left: Math.max(8, Math.min(canvas.clientWidth - 190, x + 8)), top: Math.max(4, meta.gridTopY - plot.offsetTop - 2), text: `${time} | ${items.join(' · ')}` });
+      const model = modelRef.current;
+      const readout = sample.load ? buildLoadReadout(sample.load, column) : buildPingReadout({
+        series: sample.ping ?? [],
+        trackBounds: meta.trackBounds,
+        column,
+        plotColumns: meta.plotColumns,
+        focus: model.focus,
+        historyStart: model.history?.startTime ?? 0,
+        historyEnd: model.history?.endTime ?? 0,
+        lang: model.lang,
+      });
+      setTip({ left: Math.max(8, Math.min(canvas.clientWidth - 190, x + 8)), top: Math.max(4, meta.gridTopY - plot.offsetTop - 2), text: `${readout.time} | ${readout.items.join(' · ')}` });
     };
     const leave = (): void => { setHoverColumn(-1); setTip(null); };
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
@@ -299,6 +288,8 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   const selectHours = (next: HistoryHours): void => {
     if (next === hours) return;
     setFocus(-1);
+    setHoverColumn(-1);
+    setTip(null);
     transitionRef.current?.switchRange(next, {
       fromReveal: 0.35, toReveal: 1,
       onFrame: (frame) => setMotion((current) => ({ ...current, reveal: frame.reveal })),
@@ -318,7 +309,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
     });
   };
   const empty = status === 'ready'
-    && (history === undefined || (isLoadHistory(history) ? history.empty : history.series.length === 0));
+    && (history === undefined || (isLoadHistory(history) ? history.empty : emptyPing));
   const statusText = status === 'error' ? bilingual(lang, '读取记录失败', 'Could not load records')
     : empty ? bilingual(lang, '暂无历史记录', 'No history records') : '';
 
@@ -339,7 +330,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
           </span>
         ))}</div>
         <div id="detail-xticks" data-axis="time" class="absolute inset-0">{axis?.x.map((tick, index) => <span key={index} class="absolute mono-num text-[9.5px] leading-none text-(--sg-subtle-fg)" style={{ left: tick.left, top: axis.xTop, opacity: motion.reveal, transform: `translateX(${index === 0 ? '0%' : index === axis.x.length - 1 ? '-100%' : '-50%'})`, textShadow: 'var(--sg-tick-shadow)' }}>{tick.label}</span>)}</div>
-        <DetailPingExpand count={tab === 'ping' ? pingSeries.length : 0} expanded={expanded && focus < 0} lang={lang} onClick={toggleExpanded} />
+        <DetailPingExpand count={tab === 'ping' ? pingCount : 0} expanded={expanded && focus < 0} lang={lang} onClick={toggleExpanded} />
         <div id="detail-slats-tip" class={`bg-popover pointer-events-none absolute z-20 max-w-[calc(100%-16px)] flex-wrap items-center gap-y-0.5 rounded-sm px-2 py-1 mono-num text-[10px] ${tip ? 'inline-flex' : 'hidden'}`} style={{ left: tip?.left, top: tip?.top }}>{tip?.text}</div>
       </div>
     </div>

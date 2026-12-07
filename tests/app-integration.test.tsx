@@ -5,6 +5,7 @@ import { AppErrorBoundary } from '../src/app/AppErrorBoundary';
 import { DEFAULT_PREFERENCES } from '../src/core/preferences';
 import { buildPreviewDetailHistory } from '../src/dev/loader-preview';
 import {
+  bootstrap,
   detailRouteMissing,
   displayOverrides,
   historyOverride,
@@ -133,6 +134,100 @@ describe('App integration', () => {
     view.unmount();
     expect(runtimeCleanup).toHaveBeenCalledOnce();
     expect(disconnectObserver).toHaveBeenCalled();
+  });
+
+  it('keeps a task-backed expanded Ping view across uncached, empty and failed ranges in App', async () => {
+    const tasks = [1, 2, 3, 4].map((id) => ({ id, clients: ['node-a'], name: `Route ${id}`, interval: 60 }));
+    let sendEmpty!: (response: Response) => void;
+    const pendingEmpty = new Promise<Response>((resolve) => { sendEmpty = resolve; });
+    const ok = (data: unknown) => Response.json({ status: 'success', data });
+    const fetcher = vi.fn(async (url: string) => {
+      const { pathname, searchParams } = new URL(url, 'http://localhost');
+      if (pathname === '/api/task/ping') return ok(tasks);
+      if (pathname === '/api/records/load') return ok({ records: [] });
+      if (pathname === '/api/rpc2') return Response.json({ jsonrpc: '2.0', id: 1, result: { series: [] } });
+      if (pathname === '/api/records/ping') {
+        if (searchParams.get('uuid') === 'node-b') return ok({ records: [], tasks: [] });
+        if (searchParams.get('hours') === '24') return pendingEmpty;
+        if (searchParams.get('hours') === '1') return new Response(null, { status: 503 });
+        return ok({ tasks, records: tasks.map(({ id }) => ({
+          client: 'node-a', task_id: id, time: new Date(Date.now() - 60_000).toISOString(), value: 20 + id,
+        })) });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    historyOverride.value = null;
+    window.history.replaceState({}, '', '/');
+    const raw = [{ uuid: 'node-a', name: 'Tokyo Edge', region: 'JP' }, { uuid: 'node-b', name: 'Osaka Edge', region: 'JP' }];
+    const { container } = render(<App bootstrapApp={() => bootstrap({
+      target: window, storage: null,
+      loadDashboard: async () => ({
+        nodes: raw, loggedIn: false, publicSettings: {},
+        settings: { default_show_map: false, default_show_network: false, default_show_events: false },
+      }),
+      watchTelemetry: () => ({ stop() {}, setIntervalMs() {}, refreshNow() {} }),
+    })} />);
+    const button = (selector: string) => container.querySelector<HTMLElement>(selector)!;
+    await waitFor(() => expect(container.querySelector('[data-node="node-a"]')).not.toBeNull());
+    fireEvent.click(button('[data-node="node-a"]'));
+    await waitFor(() => expect(button('[data-dtab="ping"]')).not.toBeNull());
+    fireEvent.click(button('[data-dtab="ping"]'));
+    await screen.findByRole('button', { name: /Route 4/ });
+    const expanded = () => button('#btn-detail-ping-expand').getAttribute('aria-expanded');
+    fireEvent.click(button('#btn-detail-ping-expand'));
+    const plotHeight = button('#detail-plot-area').style.height;
+    expect(expanded()).toBe('true');
+    fireEvent.click(button('[data-ping-focus="1"]'));
+    expect(button('[data-ping-focus="1"]').dataset.focused).toBe('true');
+
+    fireEvent.click(button('[data-dhours="24"]'));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.includes('/api/records/ping?uuid=node-a&hours=24'))).toBe(true));
+    expect(button('[data-dhours="24"]').getAttribute('aria-pressed')).toBe('true');
+    expect(button('[data-dtab="ping"]').getAttribute('aria-pressed')).toBe('true');
+    expect(expanded()).toBe('true');
+    expect(button('#detail-plot-area').style.height).toBe(plotHeight);
+    expect(button('[data-ping-focus="1"]')).toBeNull();
+
+    sendEmpty(ok({ records: [], tasks: [] }));
+    await screen.findByText('暂无历史记录');
+    expect(button('#btn-detail-ping-expand')).toBeNull();
+    expect(button('#detail-plot-area').style.height).not.toBe(plotHeight);
+    expect(container.querySelectorAll('#detail-yticks > span')).toHaveLength(0);
+
+    fireEvent.click(button('[data-dhours="1"]'));
+    await screen.findByText('读取记录失败');
+    expect(button('[data-dtab="ping"]').getAttribute('aria-pressed')).toBe('true');
+    expect(button('#btn-detail-ping-expand')).toBeNull();
+    fireEvent.click(button('[data-dhours="6"]'));
+    await waitFor(() => expect(expanded()).toBe('true'));
+    expect(button('#detail-plot-area').style.height).toBe(plotHeight);
+    fireEvent.click(button('[data-dhours="1"]'));
+    await screen.findByText('读取记录失败');
+
+    window.history.replaceState({}, '', '/instance/node-b');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await waitFor(() => expect(button('#detail-title').textContent).toBe('Osaka Edge'));
+    expect(button('[data-dtab="ping"]')).toBeNull();
+    expect(button('#detail-history-title').textContent).toBe('负载历史');
+    expect(button('[data-dhours="1"]').getAttribute('aria-pressed')).toBe('true');
+    expect(button('#btn-detail-ping-expand')).toBeNull();
+    expect(container.textContent).not.toContain('读取记录失败');
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('neither requests Ping tasks nor opens detail for a locked private-site deep link', async () => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 403 }));
+    vi.stubGlobal('fetch', fetcher);
+    window.history.replaceState({}, '', '/instance/node-a');
+    const { container } = render(<App bootstrapApp={() => bootstrap({
+      target: window, storage: null,
+      loadDashboard: async () => ({ nodes: [], settings: {}, loggedIn: false, publicSettings: { private_site: true } }),
+    })} />);
+    await waitFor(() => expect(container.querySelector('#sg-stage')?.getAttribute('data-private-locked')).toBe('true'));
+    expect(container.querySelector('#detail-modal')).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+    window.history.replaceState({}, '', '/');
   });
 
   it('renders the missing-route announcement in the active language and clears it on valid navigation', async () => {

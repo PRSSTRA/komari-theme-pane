@@ -3,6 +3,7 @@ import { drawNetworkSlats, hitNetworkSlats, resizeNetworkCanvas, type NetworkSla
 import { formatRate, formatRateParts, formatTrafficGB } from '../../core/format';
 import { bilingual } from '../../core/i18n';
 import type { LangCode, LiveNetworkFrame, NormalizedNode, ResolvedTheme } from '../../core/types';
+import { liveNetworkWindowForLayout, observeLiveNetworkLayout } from '../../ui/live-network-layout';
 import { Icon } from '../../ui/icons';
 
 export interface DetailLiveNetCardProps {
@@ -101,6 +102,7 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
       const topClearY = topHeader.offsetTop + topHeader.offsetHeight + 4;
       const meta = drawNetworkSlats(context, {
         width, height, topClearY, frames: model.frames, theme: model.theme,
+        windowFrames: liveNetworkWindowForLayout(host.ownerDocument, width),
         nodeId: node.uuid, detail: true, hover: hovered,
       });
       metaRef.current = meta;
@@ -137,10 +139,12 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
     };
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
     observer?.observe(host);
+    const stopObservingLayout = observeLiveNetworkLayout(host, observer, schedule);
     canvas.addEventListener('mousemove', move);
     canvas.addEventListener('mouseleave', leave);
     schedule();
     return () => {
+      stopObservingLayout();
       observer?.disconnect();
       canvas.removeEventListener('mousemove', move);
       canvas.removeEventListener('mouseleave', leave);

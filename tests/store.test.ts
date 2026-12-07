@@ -125,6 +125,10 @@ function watcherHarness(withTimer = false) {
 beforeEach(() => {
   resetStoreForTest();
   window.history.replaceState({}, '', '/');
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url !== '/api/task/ping') throw new Error(`Unexpected request: ${url}`);
+    return Response.json({ status: 'success', data: [] });
+  }));
 });
 
 afterEach(() => {
@@ -332,6 +336,7 @@ describe('signals store', () => {
       }));
       if (url === '/api/me') return Promise.resolve(Response.json({ logged_in: false }));
       if (url === '/api/nodes') return Promise.resolve(Response.json({ status: 'success', data: [RAW_NODE] }));
+      if (url === '/api/task/ping') return Promise.resolve(Response.json({ status: 'success', data: [] }));
       throw new Error(`Unexpected request: ${url}`);
     }));
     await expect(bootstrap({ target: null, watchTelemetry: harness.watch })).rejects.toThrow('offline');
@@ -659,16 +664,24 @@ describe('signals store', () => {
     const add = vi.spyOn(window, 'addEventListener');
     const remove = vi.spyOn(window, 'removeEventListener');
     const harness = watcherHarness(true);
+    let taskRequest: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => {
+      taskRequest = init.signal ?? undefined;
+      return new Promise<Response>((_, reject) => {
+        taskRequest?.addEventListener('abort', () => reject(taskRequest?.reason), { once: true });
+      });
+    }));
     await bootstrap({ target: window, watchTelemetry: harness.watch, loadDashboard: dashboard() });
     appearance.value = 'system';
     expect(resolvedTheme.value).toBe('light');
     expect(document.documentElement.classList.contains('dark')).toBe(false);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBe(2);
     const popListener = add.mock.calls.find(([type]) => type === 'popstate')?.[1];
     const storageListener = add.mock.calls.find(([type]) => type === 'storage')?.[1];
     dispose();
+    await vi.waitFor(() => expect(taskRequest?.aborted).toBe(true));
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0));
     expect(harness.stops()).toBe(1);
-    expect(vi.getTimerCount()).toBe(0);
     expect(mediaListeners.size).toBe(0);
     expect(remove).toHaveBeenCalledWith('popstate', popListener);
     expect(remove).toHaveBeenCalledWith('storage', storageListener);

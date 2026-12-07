@@ -77,24 +77,27 @@ export function DetailModal({
   const sequenceRef = useRef(0);
   const wasOpenRef = useRef(false);
   const tabTouchedRef = useRef(false);
-  const pingCapabilityRef = useRef(hasPing === true);
   const fallbackNotifiedRef = useRef(false);
   const onOpenChangeRef = useRef(onOpenChange);
   const openRef = useRef(open);
-  const [tab, setTab] = useState<DetailTab>(hasPing === true ? initialTab : 'load');
-  const tabRef = useRef(tab);
+  const [requestedTab, setTab] = useState<DetailTab>(initialTab);
   const [hours, setHours] = useState<HistoryHours>(initialHours);
-  const [pingAvailable, setPingAvailable] = useState(hasPing === true);
-  const [status, setStatus] = useState<DetailHistoryStatus>('loading');
-  const [history, setHistory] = useState<LoadHistory | PingHistory>();
+  const [learnedPing, setLearnedPing] = useState<{ uuid: string; loggedIn: boolean }>();
+  const [, updateHistory] = useState(0);
+  const [displayedNode, setDisplayedNode] = useState<NormalizedNode | null>(() => open ? node : null);
+  const renderedNode = open && node ? node : displayedNode;
+  const pingAvailable = hasPing === true || (learnedPing?.uuid === renderedNode?.uuid && learnedPing?.loggedIn === loggedIn);
+  const tab = pingAvailable ? requestedTab : 'load';
+  const initialPingRef = useRef(false);
+  const loggedInRef = useRef(loggedIn);
   const [presentationId, setPresentationId] = useState(0);
   const displayedPinned = useRef(pinned);
-  const [displayedNode, setDisplayedNode] = useState<NormalizedNode | null>(() => open ? node : null);
   onOpenChangeRef.current = onOpenChange;
-  tabRef.current = tab;
+  initialPingRef.current = requestedTab === 'ping' && !pingAvailable && !tabTouchedRef.current;
   openRef.current = open;
-  if (fetcherRef.current !== fetchHistory) {
+  if (fetcherRef.current !== fetchHistory || loggedInRef.current !== loggedIn) {
     fetcherRef.current = fetchHistory;
+    loggedInRef.current = loggedIn;
     cacheRef.current.clear();
     failedKeysRef.current.clear();
   }
@@ -113,15 +116,10 @@ export function DetailModal({
     if (!open || !node) return;
     tabTouchedRef.current = false;
     fallbackNotifiedRef.current = false;
-    pingCapabilityRef.current = hasPing === true;
-    const nextTab = hasPing === true ? initialTab : 'load';
-    tabRef.current = nextTab;
-    setPingAvailable(hasPing === true);
-    setTab(nextTab);
+    setLearnedPing(undefined);
+    setTab(initialTab);
     setHours(initialHours);
-    setHistory(undefined);
-    setStatus('loading');
-  }, [open, node?.uuid, hasPing, initialHours, initialTab]);
+  }, [open, node?.uuid]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -158,34 +156,13 @@ export function DetailModal({
     requestRef.current = controller;
     const cache = cacheRef.current;
     const failedKeys = failedKeysRef.current;
-    const activeKey = historyKey(currentNode.uuid, tab, hours);
-    const cachedActive = cache.get(activeKey);
-    setHistory(cachedActive);
-    setStatus(cachedActive ? 'ready' : failedKeys.has(activeKey) ? 'error' : 'loading');
-
     const applyPingCapability = (ping: PingHistory): void => {
-      if (ping.series.length > 0) pingCapabilityRef.current = true;
-      const capable = hasPing === true || pingCapabilityRef.current;
-      setPingAvailable(capable);
-      if (capable && initialTab === 'ping' && !tabTouchedRef.current && tabRef.current === 'load') {
-        const pingKey = historyKey(currentNode.uuid, 'ping', hours);
-        tabRef.current = 'ping';
-        setTab('ping');
-        setHistory(cache.get(pingKey) ?? ping);
-        setStatus('ready');
-      } else if (!capable && tabRef.current === 'ping') {
-        tabRef.current = 'load';
-        setTab('load');
-        const loadResult = cache.get(historyKey(currentNode.uuid, 'load', hours));
-        setHistory(loadResult);
-        setStatus(loadResult ? 'ready' : 'loading');
-      }
-      if (!capable && initialTab === 'ping' && !fallbackNotifiedRef.current) {
+      if (ping.series.length > 0) setLearnedPing({ uuid: currentNode.uuid, loggedIn });
+      else if (initialPingRef.current && !fallbackNotifiedRef.current) {
         fallbackNotifiedRef.current = true;
         onTabChange?.('load');
       }
     };
-
     const cachedPing = cache.get(historyKey(currentNode.uuid, 'ping', hours));
     if (cachedPing && isPingHistory(cachedPing)) applyPingCapability(cachedPing);
 
@@ -205,21 +182,18 @@ export function DetailModal({
           cache.set(key, result);
           failedKeys.delete(key);
           if (requestTab === 'ping' && isPingHistory(result)) applyPingCapability(result);
-          if (tabRef.current === requestTab) {
-            setHistory(result);
-            setStatus('ready');
-          }
+          updateHistory((revision) => revision + 1);
         },
         (error: unknown) => {
           if (controller.signal.aborted || sequence !== sequenceRef.current) return;
           if (error instanceof DOMException && error.name === 'AbortError') return;
           failedKeys.add(key);
-          if (tabRef.current === requestTab) setStatus('error');
+          updateHistory((revision) => revision + 1);
         },
       );
     }
     return () => controller.abort();
-  }, [open, node?.uuid, hours, hasPing, initialTab, featuredPingTasks, fetchHistory]);
+  }, [open, node?.uuid, hours, loggedIn, featuredPingTasks, fetchHistory]);
 
   useEffect(() => () => {
     sequenceRef.current += 1;
@@ -230,12 +204,7 @@ export function DetailModal({
     if (!open) return;
     if (next === 'ping' && !pingAvailable) return;
     tabTouchedRef.current = true;
-    tabRef.current = next;
     setTab(next);
-    const key = node ? historyKey(node.uuid, next, hours) : '';
-    const cached = key ? cacheRef.current.get(key) : undefined;
-    setHistory(cached);
-    setStatus(cached ? 'ready' : key && failedKeysRef.current.has(key) ? 'error' : 'loading');
     onTabChange?.(next);
   };
   const changeHours = (next: HistoryHours): void => {
@@ -243,8 +212,6 @@ export function DetailModal({
     sequenceRef.current += 1;
     requestRef.current?.abort();
     setHours(next);
-    setHistory(undefined);
-    setStatus('loading');
     onHoursChange?.(next);
   };
   const changePinned = (next: boolean): void => {
@@ -252,7 +219,9 @@ export function DetailModal({
     onPinnedChange?.(node.uuid, next);
   };
 
-  const renderedNode = open && node ? node : displayedNode;
+  const key = renderedNode ? historyKey(renderedNode.uuid, tab, hours) : '';
+  const history = cacheRef.current.get(key);
+  const status: DetailHistoryStatus = history ? 'ready' : failedKeysRef.current.has(key) ? 'error' : 'loading';
   if (open && node) displayedPinned.current = pinned;
 
   return (
@@ -262,7 +231,7 @@ export function DetailModal({
           <DetailHeader open={open} presentationId={presentationId} node={renderedNode} lang={lang} loggedIn={loggedIn} pinned={displayedPinned.current} onPinnedChange={changePinned} onClose={dismiss} copyLink={copyLink} />
           <div class="sg-detail-sheet-body sg-scroll-thin">
             <DetailKpis node={renderedNode} lang={lang} />
-            <DetailHistoryCard active={open} node={renderedNode} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} loadingEffect={loadingEffect} onTabChange={changeTab} onHoursChange={changeHours} />
+            <DetailHistoryCard key={renderedNode.uuid} active={open} node={renderedNode} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} loadingEffect={loadingEffect} onTabChange={changeTab} onHoursChange={changeHours} />
             <div class="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-[1.06fr_1.18fr]">
               <DetailLiveNetCard active={open} node={renderedNode} frames={frames} theme={theme} lang={lang} />
               <DetailSystemCard node={renderedNode} lang={lang} />

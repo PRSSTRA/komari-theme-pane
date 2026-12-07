@@ -4,6 +4,7 @@ import { createGlobalLoader, type GlobalLoader } from './canvas/loading-controll
 import type { LoadHistory, PingHistory } from './core/history';
 import { bilingual } from './core/i18n';
 import { saveThemeSettings } from './core/komari';
+import { pingNodeIds } from './core/ping-capability';
 import { readPreferences, writePreferences } from './core/preferences';
 import {
   activeModal,
@@ -325,6 +326,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
             lang={lang.value}
             theme={resolvedTheme.value}
             frames={liveNetworkFrames.value}
+            hasPing={selectedNode !== null && pingNodeIds.value.has(selectedNode.uuid)}
             pinned={Boolean(selectedNode && siteSettings.value.featured_nodes.includes(selectedNode.uuid))}
             initialTab={detailTab.value}
             initialHours={detailHours.value}

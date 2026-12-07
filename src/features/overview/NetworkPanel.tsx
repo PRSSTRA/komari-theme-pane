@@ -14,6 +14,7 @@ import {
 import { formatRateParts, formatTrafficGB } from '../../core/format';
 import { bilingual, t } from '../../core/i18n';
 import type { LangCode, LiveNetworkFrame, NormalizedNode, ResolvedTheme } from '../../core/types';
+import { liveNetworkWindowForLayout, observeLiveNetworkLayout } from '../../ui/live-network-layout';
 
 export interface NetworkPanelProps {
   readonly nodes: readonly NormalizedNode[];
@@ -113,6 +114,7 @@ export function NetworkPanel({
         height,
         topClearY,
         frames: input.frames,
+        windowFrames: liveNetworkWindowForLayout(cell.ownerDocument, width),
         theme: input.theme,
         hover: hoverRef.current,
       });
@@ -164,6 +166,7 @@ export function NetworkPanel({
     observer?.observe(cell);
     observer?.observe(topHeader);
     observer?.observe(downHeader);
+    const stopObservingLayout = observeLiveNetworkLayout(cell, observer, schedule);
     canvas.addEventListener('pointermove', onPointerMove, { passive: true });
     canvas.addEventListener('pointerleave', clearHover);
     canvas.addEventListener('pointercancel', clearHover);
@@ -171,6 +174,7 @@ export function NetworkPanel({
     schedule();
     return () => {
       if (raf) cancelAnimationFrame(raf);
+      stopObservingLayout();
       observer?.disconnect();
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerleave', clearHover);

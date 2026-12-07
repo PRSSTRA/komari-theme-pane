@@ -7,7 +7,7 @@ import type * as NetworkSlatsModule from '../src/canvas/network-slats';
 import type { LoadHistory, PingHistory, PingSeriesSample } from '../src/core/history';
 import type { NormalizedNode } from '../src/core/types';
 import { DetailModal, type DetailHistoryFetcher } from '../src/features/detail/DetailModal';
-import { buildPingReadout } from '../src/features/detail/detailReadout';
+import { buildLoadReadout, buildPingReadout } from '../src/features/detail/detailReadout';
 
 const controls = vi.hoisted(() => ({
   drawDetail: vi.fn(),
@@ -559,6 +559,33 @@ describe('DetailModal', () => {
     });
     expect(readout.time).toMatch(/^\d{2}:\d{2}:\d{2}–\d{2}:\d{2}:\d{2}$/);
     expect(readout.items.every((item) => !item.includes(' @ '))).toBe(true);
+  });
+
+  it('reads a same-minute Load interval in seconds and folds exact timestamps without adding units to missing data', () => {
+    const start = new Date(2026, 0, 1, 10, 0, 5).getTime();
+    const sample = {
+      buckets: { starts: [start, start + 30_000], ends: [start + 10_000, start + 30_000], columns: null },
+      usesCurrentRamCapacity: false, cpu: [25.25, null], ram: [null, 0], up: [], down: [],
+    };
+    expect(buildLoadReadout(sample, 0)).toEqual({ time: '10:00:05–10:00:15', items: ['CPU 25.3%', 'RAM —'] });
+    expect(buildLoadReadout(sample, 1)).toEqual({ time: '10:00:35', items: ['CPU —', 'RAM 0.0%'] });
+  });
+
+  it('distinguishes a Ping timeout, partial loss, valid latency and a missing sample', () => {
+    const series = [
+      pingSeries(1, { name: 'Timeout route', value: null, loss: 100 }, 1),
+      pingSeries(2, { name: 'Partial route', value: 21.7, loss: 12.5 }, 1),
+      pingSeries(3, { name: 'OK route', value: 6 }, 1),
+      pingSeries(4, { name: 'Unknown route', value: null, loss: null }, 1),
+    ];
+    const options = { series, trackBounds: series.map(() => ({ alpha: 1 })), column: 0,
+      plotColumns: 1, focus: -1, historyStart: 0, historyEnd: 1000 } as const;
+    expect(buildPingReadout({ ...options, lang: 'en' }).items).toEqual([
+      'Timeout route Timeout 100%', 'Partial route 22ms (loss 12.5%)', 'OK route 6ms', 'Unknown route —',
+    ]);
+    expect(buildPingReadout({ ...options, lang: 'zh-CN' }).items.slice(0, 2)).toEqual([
+      'Timeout route 超时 100%', 'Partial route 22ms (丢包 12.5%)',
+    ]);
   });
 
   it('renders complete history and live-network axes without a sampling row', async () => {

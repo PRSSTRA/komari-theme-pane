@@ -146,8 +146,8 @@ export function readFeaturedNodes(value: unknown): string[] {
   }
   return Array.isArray(value) ? value.filter((uuid): uuid is string => typeof uuid === 'string') : [];
 }
-export async function loadPingNodeIds(): Promise<Set<string>> {
-  const pingTasks = await requestData<RawPingTask[] | null>('/api/task/ping');
+export async function loadPingNodeIds(signal?: AbortSignal): Promise<Set<string>> {
+  const pingTasks = await requestData<RawPingTask[] | null>('/api/task/ping', { signal });
   const ids = new Set<string>();
   if (!Array.isArray(pingTasks)) return ids;
   for (const task of pingTasks) {
