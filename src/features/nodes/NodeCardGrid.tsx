@@ -1,5 +1,4 @@
 import type { JSX } from 'preact';
-import { saveThemeSettings } from '../../core/komari';
 import { FlagBadge } from '../../data/flags';
 import {
   formatCapacity,
@@ -11,11 +10,11 @@ import {
   toneColor,
 } from '../../core/format';
 import { isNodeFeatured } from '../../core/nodes';
-import { siteSettings } from '../../core/store';
 import type { DisplayPreferences, LangCode, NormalizedNode } from '../../core/types';
 import { Icon } from '../../ui/icons';
 import { NodeBadge } from '../../ui/primitives';
 import { TactileButton } from '../../ui/tactile';
+import { unpinFeaturedNode, unpinSaveFailed } from './unpinQueue';
 
 export interface NodeCardGridProps {
   nodes: readonly NormalizedNode[];
@@ -87,13 +86,6 @@ function Billing({ node, lang }: { node: NormalizedNode; lang: LangCode }) {
   );
 }
 
-export function unpinFeaturedNode(nodeId: string): void {
-  const featuredNodes = siteSettings.value.featured_nodes;
-  const next = featuredNodes.filter((uuid) => uuid !== nodeId);
-  if (next.length === featuredNodes.length) return;
-  siteSettings.value = { ...siteSettings.value, featured_nodes: next };
-  void saveThemeSettings({ featured_nodes: next }).catch(() => undefined);
-}
 
 function activate(
   event: JSX.TargetedKeyboardEvent<HTMLElement>,
@@ -125,6 +117,9 @@ export function NodeCardGrid({
       class={`grid ${gap} px-4 pb-4 pt-1`}
       style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${minCardWidth}), 1fr))` }}
     >
+      <p role="status" aria-live="polite" class="col-span-full empty:hidden px-1 text-xs text-(--sg-danger)">
+        {unpinSaveFailed.value ? (lang === 'en' ? 'Pinned nodes could not be saved' : '未能保存置顶节点') : ''}
+      </p>
       {nodes.map((node) => {
         const ramPercent = percent(node.ramUsed, node.ramTotal);
         const diskPercent = percent(node.diskUsed, node.diskTotal);

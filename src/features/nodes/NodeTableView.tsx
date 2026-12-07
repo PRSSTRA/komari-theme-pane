@@ -14,7 +14,7 @@ import type { DisplayPreferences, LangCode, NormalizedNode } from '../../core/ty
 import { Icon } from '../../ui/icons';
 import { NodeBadge } from '../../ui/primitives';
 import { TactileButton } from '../../ui/tactile';
-import { unpinFeaturedNode } from './NodeCardGrid';
+import { unpinFeaturedNode, unpinSaveFailed } from './unpinQueue';
 
 export interface NodeTableViewProps {
   nodes: readonly NormalizedNode[];
@@ -108,6 +108,9 @@ export function NodeTableView({
 
   return (
     <div class="px-4 pb-4 pt-1" data-density={settings.card_density}>
+      <p role="status" aria-live="polite" class="empty:hidden px-1 pb-2 text-xs text-(--sg-danger)">
+        {unpinSaveFailed.value ? (lang === 'en' ? 'Pinned nodes could not be saved' : '未能保存置顶节点') : ''}
+      </p>
       <div data-slot="table-container" class="sg-table-shell overflow-hidden rounded-lg bg-card">
         <div class="sg-scroll-thin overflow-x-auto">
           <div

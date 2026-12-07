@@ -75,19 +75,24 @@ function placePopover(anchor: HTMLElement, menu: HTMLElement, placement: HeaderP
   const menuRect = menu.getBoundingClientRect();
   const width = menuRect.width || menu.offsetWidth;
   const height = menuRect.height || menu.offsetHeight;
-  const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
-  const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+  const viewport = window.visualViewport;
+  const viewportLeft = viewport?.offsetLeft ?? 0;
+  const viewportTop = viewport?.offsetTop ?? 0;
+  const viewportWidth = viewport?.width ?? window.innerWidth ?? document.documentElement.clientWidth;
+  const viewportHeight = viewport?.height ?? window.innerHeight ?? document.documentElement.clientHeight;
+  const viewportRight = viewportLeft + viewportWidth;
+  const viewportBottom = viewportTop + viewportHeight;
   const align = placement.endsWith('start') ? 'start' : 'end';
   let x = align === 'start' ? anchorRect.left : anchorRect.right - width;
   let y = anchorRect.bottom + POPOVER_GAP;
   let side = 'bottom';
 
-  if (y + height > viewportHeight - VIEWPORT_PADDING && anchorRect.top - height - POPOVER_GAP >= VIEWPORT_PADDING) {
+  if (y + height > viewportBottom - VIEWPORT_PADDING && anchorRect.top - height - POPOVER_GAP >= viewportTop + VIEWPORT_PADDING) {
     y = anchorRect.top - height - POPOVER_GAP;
     side = 'top';
   }
-  x = Math.max(VIEWPORT_PADDING, Math.min(x, viewportWidth - width - VIEWPORT_PADDING));
-  y = Math.max(VIEWPORT_PADDING, Math.min(y, viewportHeight - height - VIEWPORT_PADDING));
+  x = Math.max(viewportLeft + VIEWPORT_PADDING, Math.min(x, viewportRight - width - VIEWPORT_PADDING));
+  y = Math.max(viewportTop + VIEWPORT_PADDING, Math.min(y, viewportBottom - height - VIEWPORT_PADDING));
 
   menu.style.position = 'fixed';
   menu.style.left = `${Math.round(x)}px`;
@@ -128,10 +133,14 @@ export function useAnchoredMobilePopover({
     update();
     window.addEventListener('resize', schedule);
     window.addEventListener('scroll', schedule, true);
+    window.visualViewport?.addEventListener('resize', schedule);
+    window.visualViewport?.addEventListener('scroll', schedule);
     return () => {
       if (frame) cancelAnimationFrame(frame);
       window.removeEventListener('resize', schedule);
       window.removeEventListener('scroll', schedule, true);
+      window.visualViewport?.removeEventListener('resize', schedule);
+      window.visualViewport?.removeEventListener('scroll', schedule);
       menu.style.removeProperty('position');
       menu.style.removeProperty('left');
       menu.style.removeProperty('top');
@@ -145,6 +154,7 @@ export function useAnchoredMobilePopover({
 }
 
 export function MobilePopoverPortal({ children, visible, onDismiss }: MobilePopoverPortalProps) {
+  const host = document.getElementById('sg-stage') ?? document.body;
   return createPortal(
     <>
       <div
@@ -152,13 +162,12 @@ export function MobilePopoverPortal({ children, visible, onDismiss }: MobilePopo
         data-header-popover-backdrop="true"
         data-open={visible ? 'true' : 'false'}
         aria-hidden="true"
+        inert={visible ? undefined : true}
         style={{
           position: 'fixed',
           inset: 0,
           zIndex: 45,
           display: 'block',
-          background: 'transparent',
-          visibility: visible ? 'visible' : 'hidden',
           pointerEvents: visible ? 'auto' : 'none',
           touchAction: 'pan-y',
         }}
@@ -172,6 +181,6 @@ export function MobilePopoverPortal({ children, visible, onDismiss }: MobilePopo
       />
       {children}
     </>,
-    document.body,
+    host,
   );
 }

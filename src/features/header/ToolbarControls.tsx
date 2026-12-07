@@ -155,9 +155,13 @@ export function ToolbarControls() {
       if (value) chooseSort(value);
       return;
     }
-    if (event.key === 'Escape' || event.key === 'Tab') {
+    if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      closeSort();
+      return;
+    }
+    if (event.key === 'Tab') {
       closeSort();
       return;
     }
@@ -184,7 +188,7 @@ export function ToolbarControls() {
       role="dialog"
       aria-label={isZh ? '显示项设置' : 'Display options'}
       aria-hidden={viewOpen ? undefined : 'true'}
-      hidden={!mobile && !viewOpen}
+      inert={viewOpen ? undefined : true}
       class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 w-72 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs"
     >
       <div class="mb-2.5 text-[11px] font-semibold tracking-tight">{settings.view === 'card' ? (isZh ? '卡片显示项' : 'Card Display') : (isZh ? '列表显示项' : 'Table Columns')}</div>
@@ -226,7 +230,7 @@ export function ToolbarControls() {
       role="listbox"
       aria-label={isZh ? '排序' : 'Sort'}
       aria-hidden={sortOpen ? undefined : 'true'}
-      hidden={!mobile && !sortOpen}
+      inert={sortOpen ? undefined : true}
       class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 min-w-[152px] max-w-[calc(100vw-24px)] space-y-1 rounded-lg p-1.5 text-xs"
       onKeyDown={handleSortKeyDown}
     >

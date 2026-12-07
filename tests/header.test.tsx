@@ -128,11 +128,21 @@ describe('probe refresh controls', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('portals mobile popovers, follows scrolling on both axes, blocks click-through, and cancels exit removal', () => {
+  it('portals mobile popovers inside the stage, tracks visual viewport changes, and keeps exits inert', () => {
     vi.useFakeTimers();
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);
     vi.stubGlobal('matchMedia', vi.fn((query: string) => mediaQuery(query.includes('max-width'), query)));
+    const visualViewport = new EventTarget() as VisualViewport;
+    Object.defineProperties(visualViewport, {
+      width: { value: 390 },
+      height: { value: 844 },
+      offsetLeft: { value: 0 },
+      offsetTop: { value: 0 },
+    });
+    const viewportAdd = vi.spyOn(visualViewport, 'addEventListener');
+    const viewportRemove = vi.spyOn(visualViewport, 'removeEventListener');
+    vi.stubGlobal('visualViewport', visualViewport);
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
       frames.push(callback);
@@ -141,39 +151,57 @@ describe('probe refresh controls', () => {
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
     const bodyClick = vi.fn();
     document.body.addEventListener('click', bodyClick);
+    const stage = document.createElement('div');
+    stage.id = 'sg-stage';
+    stage.dataset.mobileApp = 'true';
+    document.body.appendChild(stage);
 
-    render(<><ProbeStatusPopover /><ToolbarControls /></>);
+    const view = render(<><ProbeStatusPopover /><ToolbarControls /></>, { container: stage });
     const trigger = screen.getByRole('button', { name: /探针状态/ });
     const anchorRect = vi.spyOn(trigger, 'getBoundingClientRect');
     anchorRect.mockReturnValue(rect(24, 40, 120, 36));
     fireEvent.click(trigger);
 
     const menu = document.querySelector<HTMLElement>('#probe-status-menu');
-    expect(menu?.parentElement).toBe(document.body);
+    expect(menu?.parentElement).toBe(stage);
     expect(menu?.style.left).toBe('24px');
     expect(menu?.style.top).toBe('84px');
 
     anchorRect.mockReturnValue(rect(72, 120, 120, 36));
-    window.dispatchEvent(new Event('scroll'));
+    visualViewport.dispatchEvent(new Event('resize'));
     act(() => { frames.at(-1)?.(performance.now()); });
     expect(menu?.style.left).toBe('72px');
     expect(menu?.style.top).toBe('164px');
+
+    anchorRect.mockReturnValue(rect(48, 180, 120, 36));
+    visualViewport.dispatchEvent(new Event('scroll'));
+    act(() => { frames.at(-1)?.(performance.now()); });
+    expect(menu?.style.left).toBe('48px');
+    expect(menu?.style.top).toBe('224px');
     bodyClick.mockClear();
 
     const backdrop = document.querySelector<HTMLElement>('[data-header-popover-backdrop]');
     fireEvent.click(backdrop!);
     expect(bodyClick).not.toHaveBeenCalled();
     expect(activePopover.value).toBeNull();
-    expect(document.querySelector('#probe-status-menu')?.getAttribute('data-open')).toBe('false');
-    expect(menu?.style.left).toBe('72px');
-    expect(menu?.style.top).toBe('164px');
+    expect(menu?.getAttribute('data-open')).toBe('false');
+    expect(menu?.hasAttribute('inert')).toBe(true);
+    expect(menu?.hasAttribute('hidden')).toBe(false);
 
     fireEvent.click(trigger);
     act(() => { vi.advanceTimersByTime(180); });
-    expect(document.querySelector('#probe-status-menu')?.getAttribute('data-open')).toBe('true');
+    expect(menu?.getAttribute('data-open')).toBe('true');
     const sortTrigger = document.querySelector<HTMLButtonElement>('#sort-select-trigger')!;
     fireEvent.click(sortTrigger);
-    expect(document.querySelector('#sort-select-menu')?.parentElement).toBe(document.body);
+    expect(document.querySelector('#sort-select-menu')?.parentElement).toBe(stage);
+
+    view.unmount();
+    expect(viewportRemove.mock.calls.filter(([type]) => type === 'resize')).toHaveLength(
+      viewportAdd.mock.calls.filter(([type]) => type === 'resize').length,
+    );
+    expect(viewportRemove.mock.calls.filter(([type]) => type === 'scroll')).toHaveLength(
+      viewportAdd.mock.calls.filter(([type]) => type === 'scroll').length,
+    );
     document.body.removeEventListener('click', bodyClick);
   });
 });
@@ -237,18 +265,25 @@ describe('sort listbox keyboard navigation', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('closes on Escape and Tab and restores focus to the trigger', () => {
+  it('prevents Escape but lets Tab and Shift+Tab resume the document focus order', () => {
     render(<ToolbarControls />);
     const trigger = document.querySelector<HTMLButtonElement>('#sort-select-trigger')!;
+
     fireEvent.click(trigger);
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => { document.activeElement?.dispatchEvent(escape); });
+    expect(escape.defaultPrevented).toBe(true);
     expect(activePopover.value).toBeNull();
     expect(document.activeElement).toBe(trigger);
 
-    fireEvent.click(trigger);
-    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
-    expect(activePopover.value).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    for (const shiftKey of [false, true]) {
+      fireEvent.click(trigger);
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      act(() => { document.activeElement?.dispatchEvent(tab); });
+      expect(tab.defaultPrevented).toBe(false);
+      expect(activePopover.value).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    }
   });
 });
 
@@ -309,7 +344,7 @@ describe('hero wordmark animation lifecycle', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it('holds the offline alert and morphs its glyphs into the target wordmark', () => {
+  it('starts paired glyphs at measured alert positions and keeps unmatched alert glyphs until completion', () => {
     vi.useFakeTimers();
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
@@ -317,17 +352,32 @@ describe('hero wordmark animation lifecycle', () => {
       return frames.length;
     }));
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.id === 'hero-wordmark') return rect(0, 0, 300, 48);
+      if (this.classList.contains('sg-shuffle-cell')) {
+        const siblings = this.parentElement
+          ? Array.from(this.parentElement.children).filter((element) => element.classList.contains('sg-shuffle-cell'))
+          : [];
+        const index = siblings.indexOf(this);
+        const measuringSource = this.parentElement?.getAttribute('aria-label') !== 'Pane';
+        return rect((measuringSource ? 20 : 120) + index * (measuringSource ? 20 : 30), 0, 10, 40);
+      }
+      return rect(0, 0, 0, 0);
+    });
     const { container } = render(<HeroWordmark title="Pane" offlineCount={2} />);
     const wordmark = container.querySelector<HTMLElement>('#hero-wordmark');
 
     expect(wordmark?.getAttribute('aria-label')).toBe('2个节点离线');
-    expect(wordmark?.querySelector('.sg-hero-wordmark-alert')).not.toBeNull();
     act(() => { vi.advanceTimersByTime(2_000); });
+    const targetCells = wordmark?.querySelectorAll<HTMLElement>('.sg-shuffle-cell');
+    const exits = wordmark?.querySelectorAll<HTMLElement>('.sg-shuffle-exit-cell');
+    expect(targetCells?.[0]?.style.translate).toBe('-80.00px 0px');
+    expect(Array.from(exits ?? [], (cell) => cell.textContent)).toEqual(['2', '线']);
     expect(wordmark?.querySelector('.sg-shuffle-echo .sg-hero-wordmark-alert')).not.toBeNull();
-    expect(frames).toHaveLength(1);
 
     act(() => { frames[0]?.(performance.now() + 5_000); });
     expect(wordmark?.getAttribute('aria-label')).toBe('Pane');
+    expect(wordmark?.querySelector('.sg-shuffle-exit-cell')).toBeNull();
     expect(wordmark?.querySelector('.sg-shuffle-echo')).toBeNull();
   });
 

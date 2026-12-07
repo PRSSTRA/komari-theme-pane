@@ -429,8 +429,18 @@ describe('overview carousel', () => {
       addTrack.mock.contexts[index] === track && call[0] === 'pointerdown');
     const scroll = addTrack.mock.calls[scrollIndex]?.[1];
     const pointer = addTrack.mock.calls[pointerIndex]?.[1];
-    const resizeIndex = addWindow.mock.calls.findIndex((call) => call[0] === 'resize');
-    const resize = addWindow.mock.calls[resizeIndex]?.[1];
+    let resize: EventListener | undefined;
+    for (const call of addWindow.mock.calls) {
+      const listener = call[1];
+      if (call[0] !== 'resize' || typeof listener !== 'function') continue;
+      const timerCallCount = setTimeout.mock.calls.length;
+      listener(new Event('resize'));
+      if (setTimeout.mock.calls.slice(timerCallCount).some((timerCall) => timerCall[1] === 90)) {
+        resize = listener;
+        break;
+      }
+    }
+    expect(resize).toEqual(expect.any(Function));
     const query = vi.mocked(window.matchMedia).mock.results
       .map((result) => result.value)
       .find((candidate) => mediaListeners.get(candidate)?.size === 1)!;
@@ -457,17 +467,19 @@ describe('overview carousel', () => {
     expect(removeTrack.mock.calls.some((call, index) =>
       removeTrack.mock.contexts[index] === track
       && call[0] === 'pointerdown' && call[1] === pointer)).toBe(true);
-    expect(removeWindow).toHaveBeenCalledWith('resize', resize);
+    expect(removeWindow.mock.calls.some((call) => call[0] === 'resize' && call[1] === resize)).toBe(true);
     for (const timerId of timerIds) expect(clearTimeout).toHaveBeenCalledWith(timerId);
     expect(mediaListeners.get(query)?.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
 
     const requestCount = vi.mocked(window.requestAnimationFrame).mock.calls.length;
+    const carouselTimerCount = setTimeout.mock.calls.filter((call) => call[1] === 90).length;
     fireEvent.scroll(track);
     window.dispatchEvent(new Event('resize'));
     query.dispatchEvent(new Event('change'));
     act(() => { vi.runAllTimers(); });
     expect(window.requestAnimationFrame).toHaveBeenCalledTimes(requestCount);
+    expect(setTimeout.mock.calls.filter((call) => call[1] === 90)).toHaveLength(carouselTimerCount);
     expect(vi.getTimerCount()).toBe(0);
   });
 });

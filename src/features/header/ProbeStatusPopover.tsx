@@ -170,7 +170,7 @@ export function ProbeStatusPopover() {
       role="dialog"
       aria-labelledby="probe-menu-title"
       aria-hidden={open ? undefined : 'true'}
-      hidden={!mobile && !open}
+      inert={open ? undefined : true}
       class="bg-popover sg-popover-anim sg-popover-left absolute left-0 top-10 z-40 w-72 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs"
     >
       <div class="flex items-center justify-between gap-2 pb-2.5">
