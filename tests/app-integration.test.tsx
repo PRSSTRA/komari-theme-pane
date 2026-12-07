@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { AppErrorBoundary } from '../src/app/AppErrorBoundary';
@@ -13,6 +13,7 @@ import {
   loading,
   nodes,
   resetStoreForTest,
+  setLoggedIn,
   siteSettings,
 } from '../src/core/store';
 import type { NormalizedNode } from '../src/core/types';
@@ -136,23 +137,38 @@ describe('App integration', () => {
     expect(disconnectObserver).toHaveBeenCalled();
   });
 
-  it('keeps a task-backed expanded Ping view across uncached, empty and failed ranges in App', async () => {
+  it.each(['failed', 'late-empty'] as const)('remembers Ping in App with a %s catalog', async (catalog) => {
     const tasks = [1, 2, 3, 4].map((id) => ({ id, clients: ['node-a'], name: `Route ${id}`, interval: 60 }));
     let sendEmpty!: (response: Response) => void;
     const pendingEmpty = new Promise<Response>((resolve) => { sendEmpty = resolve; });
+    let sendCatalog!: (response: Response) => void;
+    const pendingCatalog = new Promise<Response>((resolve) => { sendCatalog = resolve; });
+    let signedIn = false;
+    let sendOldHistory!: (response: Response) => void;
+    const oldHistory = new Promise<Response>((resolve) => { sendOldHistory = resolve; });
+    let oldSignal: AbortSignal | null | undefined;
     const ok = (data: unknown) => Response.json({ status: 'success', data });
-    const fetcher = vi.fn(async (url: string) => {
+    const pingData = (uuid: string) => ok({ tasks, records: tasks.map(({ id }) => ({
+      client: uuid, task_id: id, time: new Date(Date.now() - 60_000).toISOString(), value: 20 + id,
+    })) });
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
       const { pathname, searchParams } = new URL(url, 'http://localhost');
-      if (pathname === '/api/task/ping') return ok(tasks);
+      if (pathname === '/api/login') { signedIn = true; return ok(null); }
+      if (pathname === '/api/task/ping') {
+        if (signedIn) return ok([]);
+        return catalog === 'failed' ? new Response(null, { status: 503 }) : pendingCatalog;
+      }
       if (pathname === '/api/records/load') return ok({ records: [] });
       if (pathname === '/api/rpc2') return Response.json({ jsonrpc: '2.0', id: 1, result: { series: [] } });
       if (pathname === '/api/records/ping') {
-        if (searchParams.get('uuid') === 'node-b') return ok({ records: [], tasks: [] });
+        if (signedIn) return ok({ records: [], tasks: [] });
+        if (searchParams.get('uuid') === 'node-b') {
+          oldSignal = init?.signal;
+          return oldHistory;
+        }
         if (searchParams.get('hours') === '24') return pendingEmpty;
         if (searchParams.get('hours') === '1') return new Response(null, { status: 503 });
-        return ok({ tasks, records: tasks.map(({ id }) => ({
-          client: 'node-a', task_id: id, time: new Date(Date.now() - 60_000).toISOString(), value: 20 + id,
-        })) });
+        return pingData('node-a');
       }
       throw new Error(`Unexpected request: ${url}`);
     });
@@ -163,7 +179,7 @@ describe('App integration', () => {
     const { container } = render(<App bootstrapApp={() => bootstrap({
       target: window, storage: null,
       loadDashboard: async () => ({
-        nodes: raw, loggedIn: false, publicSettings: {},
+        nodes: raw, loggedIn: signedIn, publicSettings: {},
         settings: { default_show_map: false, default_show_network: false, default_show_events: false },
       }),
       watchTelemetry: () => ({ stop() {}, setIntervalMs() {}, refreshNow() {} }),
@@ -174,6 +190,10 @@ describe('App integration', () => {
     await waitFor(() => expect(button('[data-dtab="ping"]')).not.toBeNull());
     fireEvent.click(button('[data-dtab="ping"]'));
     await screen.findByRole('button', { name: /Route 4/ });
+    if (catalog === 'late-empty') {
+      await act(async () => { sendCatalog(ok([])); });
+      expect(button('[data-dtab="ping"]').getAttribute('aria-pressed')).toBe('true');
+    }
     const expanded = () => button('#btn-detail-ping-expand').getAttribute('aria-expanded');
     fireEvent.click(button('#btn-detail-ping-expand'));
     const plotHeight = button('#detail-plot-area').style.height;
@@ -194,16 +214,32 @@ describe('App integration', () => {
     expect(button('#btn-detail-ping-expand')).toBeNull();
     expect(button('#detail-plot-area').style.height).not.toBe(plotHeight);
     expect(container.querySelectorAll('#detail-yticks > span')).toHaveLength(0);
+    fireEvent.click(button('#btn-close-detail'));
+    await waitFor(() => expect(container.querySelector('#detail-modal[open]')).toBeNull());
+    fireEvent.click(button('[data-node="node-a"]'));
+    await waitFor(() => expect(button('[data-dtab="ping"]')).not.toBeNull());
+    expect(button('[data-dhours="24"]').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(button('[data-dtab="ping"]'));
+    await screen.findByText('暂无历史记录');
+    expect(button('[data-ping-focus]')).toBeNull();
 
     fireEvent.click(button('[data-dhours="1"]'));
     await screen.findByText('读取记录失败');
     expect(button('[data-dtab="ping"]').getAttribute('aria-pressed')).toBe('true');
     expect(button('#btn-detail-ping-expand')).toBeNull();
     fireEvent.click(button('[data-dhours="6"]'));
-    await waitFor(() => expect(expanded()).toBe('true'));
+    await screen.findByRole('button', { name: /Route 4/ });
+    fireEvent.click(button('#btn-detail-ping-expand'));
+    expect(expanded()).toBe('true');
     expect(button('#detail-plot-area').style.height).toBe(plotHeight);
     fireEvent.click(button('[data-dhours="1"]'));
     await screen.findByText('读取记录失败');
+    fireEvent.click(button('#btn-close-detail'));
+    await waitFor(() => expect(container.querySelector('#detail-modal[open]')).toBeNull());
+    fireEvent.click(button('[data-node="node-a"]'));
+    await waitFor(() => expect(button('[data-dtab="ping"]')).not.toBeNull());
+    expect(button('[data-dhours="1"]').getAttribute('aria-pressed')).toBe('true');
+
 
     window.history.replaceState({}, '', '/instance/node-b');
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -213,6 +249,25 @@ describe('App integration', () => {
     expect(button('[data-dhours="1"]').getAttribute('aria-pressed')).toBe('true');
     expect(button('#btn-detail-ping-expand')).toBeNull();
     expect(container.textContent).not.toContain('读取记录失败');
+    await waitFor(() => expect(oldSignal).toBeDefined());
+    fireEvent.click(button('#btn-close-detail'));
+    await waitFor(() => expect(container.querySelector('#detail-modal[open]')).toBeNull());
+    fireEvent.click(button('#btn-auth'));
+    fireEvent.input(button('#auth-user'), { target: { value: 'viewer' } });
+    fireEvent.input(button('#auth-pass'), { target: { value: 'fixture-only' } });
+    fireEvent.submit(button('#auth-dialog'));
+    await waitFor(() => expect(button('#btn-admin').hidden).toBe(false));
+    expect(oldSignal?.aborted).toBe(true);
+    await act(async () => { sendOldHistory(pingData('node-b')); });
+    for (const [id, name] of [['node-a', 'Tokyo Edge'], ['node-b', 'Osaka Edge']]) {
+      fireEvent.click(button(`[data-node="${id}"]`));
+      await waitFor(() => expect(button('#detail-modal[open] #detail-title')?.textContent).toBe(name));
+      expect(button('[data-dtab="ping"]')).toBeNull();
+      fireEvent.click(button('#btn-close-detail'));
+      await waitFor(() => expect(container.querySelector('#detail-modal[open]')).toBeNull());
+    }
+    act(() => setLoggedIn(false));
+    expect(button('#btn-admin').hidden).toBe(true);
     window.history.replaceState({}, '', '/');
   });
 

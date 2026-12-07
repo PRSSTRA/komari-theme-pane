@@ -245,14 +245,15 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
       if (column < 0) { setTip(null); return; }
       const sample = sampleRef.current;
       const model = modelRef.current;
-      const readout = sample.load ? buildLoadReadout(sample.load, column) : buildPingReadout({
+      const position = {
+        column, plotColumns: meta.plotColumns,
+        historyStart: model.history?.startTime ?? 0, historyEnd: model.history?.endTime ?? 0,
+      };
+      const readout = sample.load ? buildLoadReadout(sample.load, position) : buildPingReadout({
+        ...position,
         series: sample.ping ?? [],
         trackBounds: meta.trackBounds,
-        column,
-        plotColumns: meta.plotColumns,
         focus: model.focus,
-        historyStart: model.history?.startTime ?? 0,
-        historyEnd: model.history?.endTime ?? 0,
         lang: model.lang,
       });
       setTip({ left: Math.max(8, Math.min(canvas.clientWidth - 190, x + 8)), top: Math.max(4, meta.gridTopY - plot.offsetTop - 2), text: `${readout.time} | ${readout.items.join(' · ')}` });

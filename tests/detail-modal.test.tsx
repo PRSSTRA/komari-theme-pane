@@ -5,6 +5,7 @@ import type * as DetailSlatsModule from '../src/canvas/detail-load-ping';
 import type { NetworkSlatsMeta, NetworkSlatsOptions } from '../src/canvas/network-slats';
 import type * as NetworkSlatsModule from '../src/canvas/network-slats';
 import type { LoadHistory, PingHistory, PingSeriesSample } from '../src/core/history';
+import { clearPingCapabilities } from '../src/core/ping-capability';
 import type { NormalizedNode } from '../src/core/types';
 import { DetailModal, type DetailHistoryFetcher } from '../src/features/detail/DetailModal';
 import { buildLoadReadout, buildPingReadout } from '../src/features/detail/detailReadout';
@@ -263,6 +264,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearPingCapabilities();
   document.body.replaceChildren();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -567,8 +569,11 @@ describe('DetailModal', () => {
       buckets: { starts: [start, start + 30_000], ends: [start + 10_000, start + 30_000], columns: null },
       usesCurrentRamCapacity: false, cpu: [25.25, null], ram: [null, 0], up: [], down: [],
     };
-    expect(buildLoadReadout(sample, 0)).toEqual({ time: '10:00:05–10:00:15', items: ['CPU 25.3%', 'RAM —'] });
-    expect(buildLoadReadout(sample, 1)).toEqual({ time: '10:00:35', items: ['CPU —', 'RAM 0.0%'] });
+    const position = { column: 0, plotColumns: 3, historyStart: start, historyEnd: start + 60_000 };
+    expect(buildLoadReadout(sample, position)).toEqual({ time: '10:00:05–10:00:15', items: ['CPU 25.3%', 'RAM —'] });
+    expect(buildLoadReadout(sample, { ...position, column: 1 })).toEqual({ time: '10:00:35', items: ['CPU —', 'RAM 0.0%'] });
+    const sparse = { ...sample, buckets: { ...sample.buckets, columns: Int32Array.of(0, -1, 1) } };
+    expect(buildLoadReadout(sparse, { ...position, column: 1 })).toEqual({ time: '10:00:35', items: ['CPU —', 'RAM —'] });
   });
 
   it('distinguishes a Ping timeout, partial loss, valid latency and a missing sample', () => {

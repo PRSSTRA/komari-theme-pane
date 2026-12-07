@@ -9,14 +9,17 @@ interface BucketWindow {
   readonly range: string;
 }
 
-interface PingReadoutOptions {
-  readonly series: readonly PingSeriesSample[];
-  readonly trackBounds: readonly TrackBound[];
+interface HistoryColumn {
   readonly column: number;
   readonly plotColumns: number;
-  readonly focus: number;
   readonly historyStart: number;
   readonly historyEnd: number;
+}
+
+interface PingReadoutOptions extends HistoryColumn {
+  readonly series: readonly PingSeriesSample[];
+  readonly trackBounds: readonly TrackBound[];
+  readonly focus: number;
   readonly lang: LangCode;
 }
 
@@ -39,16 +42,16 @@ function bucketWindow(buckets: HistoryBuckets, index: number): BucketWindow | nu
   return { start, end, range };
 }
 
-export function buildLoadReadout(sample: LoadHistorySample, column: number): HistoryReadout {
-  const index = sample.buckets.columns?.[column] ?? column;
+export function buildLoadReadout(sample: LoadHistorySample, options: HistoryColumn): HistoryReadout {
+  const index = sample.buckets.columns?.[options.column] ?? options.column;
   const cpu = sample.cpu[index], ram = sample.ram[index];
   return {
-    time: bucketWindow(sample.buckets, index)?.range ?? '',
+    time: bucketWindow(sample.buckets, index)?.range ?? fallbackTime(options),
     items: [`CPU ${cpu == null ? '—' : `${cpu.toFixed(1)}%`}`, `RAM ${ram == null ? '—' : `${ram.toFixed(1)}%`}`],
   };
 }
 
-function fallbackTime(options: PingReadoutOptions): string {
+function fallbackTime(options: HistoryColumn): string {
   const span = Math.max(0, options.historyEnd - options.historyStart);
   const timestamp = options.historyStart + (options.column + 0.5) * span / Math.max(1, options.plotColumns);
   return clock(timestamp);

@@ -253,14 +253,16 @@ export function setLoggedIn(value: boolean): void {
     if (bootstrapOptions) void bootstrap({ ...bootstrapOptions, mobileAppMode: mobileAppMode.value }).catch(() => undefined);
     return;
   }
-  if (!value) { loadVersion++; bootstrapController?.abort(); bootstrapController = null; clearPingCapabilities(); }
+  const authChanged = loggedIn.peek() !== value;
+  if (!value) { loadVersion++; bootstrapController?.abort(); bootstrapController = null; }
+  if (authChanged) clearPingCapabilities();
   loggedIn.value = value; privateSite.value = siteRequiresAuth && !value;
   if (privateSite.value) { clearPrivateData(); return; }
   if (!value) {
     eventState = { ...eventState, items: eventState.items.filter((item) => item.type !== 'expiring') };
     events.value = eventState.items;
   }
-  if (!value && nodesReady) refreshPingCapabilities();
+  if (authChanged && nodesReady) refreshPingCapabilities();
   publishNodes(); startTelemetry();
 }
 function clearDetailRoute(): void { selectedNodeId.value = null; router?.close(); }

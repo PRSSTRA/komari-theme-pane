@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { loadNodeHistory, type LoadHistory, type PingHistory } from '../../core/history';
+import { pingCapabilitySession, pingNodeIds, rememberPingCapability } from '../../core/ping-capability';
 import { copyInstanceLink } from '../../core/route';
 import type { DetailTab, HistoryHours, LangCode, LiveNetworkFrame, LoadingEffect, NormalizedNode, ResolvedTheme } from '../../core/types';
 import { createDialogLifecycle, type DialogLifecycleController } from '../mobile/dialogLifecycle';
@@ -82,21 +83,23 @@ export function DetailModal({
   const openRef = useRef(open);
   const [requestedTab, setTab] = useState<DetailTab>(initialTab);
   const [hours, setHours] = useState<HistoryHours>(initialHours);
-  const [learnedPing, setLearnedPing] = useState<{ uuid: string; loggedIn: boolean }>();
   const [, updateHistory] = useState(0);
   const [displayedNode, setDisplayedNode] = useState<NormalizedNode | null>(() => open ? node : null);
   const renderedNode = open && node ? node : displayedNode;
-  const pingAvailable = hasPing === true || (learnedPing?.uuid === renderedNode?.uuid && learnedPing?.loggedIn === loggedIn);
+  const pingAvailable = hasPing === true || (renderedNode !== null && pingNodeIds.value.has(renderedNode.uuid));
   const tab = pingAvailable ? requestedTab : 'load';
   const initialPingRef = useRef(false);
+  const capabilityScope = pingCapabilitySession.value;
+  const scopeRef = useRef(capabilityScope);
   const loggedInRef = useRef(loggedIn);
   const [presentationId, setPresentationId] = useState(0);
   const displayedPinned = useRef(pinned);
   onOpenChangeRef.current = onOpenChange;
   initialPingRef.current = requestedTab === 'ping' && !pingAvailable && !tabTouchedRef.current;
   openRef.current = open;
-  if (fetcherRef.current !== fetchHistory || loggedInRef.current !== loggedIn) {
+  if (fetcherRef.current !== fetchHistory || scopeRef.current !== capabilityScope || loggedInRef.current !== loggedIn) {
     fetcherRef.current = fetchHistory;
+    scopeRef.current = capabilityScope;
     loggedInRef.current = loggedIn;
     cacheRef.current.clear();
     failedKeysRef.current.clear();
@@ -116,7 +119,6 @@ export function DetailModal({
     if (!open || !node) return;
     tabTouchedRef.current = false;
     fallbackNotifiedRef.current = false;
-    setLearnedPing(undefined);
     setTab(initialTab);
     setHours(initialHours);
   }, [open, node?.uuid]);
@@ -157,14 +159,14 @@ export function DetailModal({
     const cache = cacheRef.current;
     const failedKeys = failedKeysRef.current;
     const applyPingCapability = (ping: PingHistory): void => {
-      if (ping.series.length > 0) setLearnedPing({ uuid: currentNode.uuid, loggedIn });
+      if (ping.series.length > 0) rememberPingCapability(currentNode.uuid, capabilityScope);
       else if (initialPingRef.current && !fallbackNotifiedRef.current) {
         fallbackNotifiedRef.current = true;
         onTabChange?.('load');
       }
     };
     const cachedPing = cache.get(historyKey(currentNode.uuid, 'ping', hours));
-    if (cachedPing && isPingHistory(cachedPing)) applyPingCapability(cachedPing);
+    if (cachedPing && isPingHistory(cachedPing) && cachedPing.series.length === 0) applyPingCapability(cachedPing);
 
     for (const requestTab of HISTORY_TABS) {
       const key = historyKey(currentNode.uuid, requestTab, hours);
@@ -178,14 +180,14 @@ export function DetailModal({
         featuredPingTasks,
       ).then(
         (result) => {
-          if (controller.signal.aborted || sequence !== sequenceRef.current) return;
+          if (controller.signal.aborted || capabilityScope.aborted || sequence !== sequenceRef.current || loggedInRef.current !== loggedIn) return;
           cache.set(key, result);
           failedKeys.delete(key);
           if (requestTab === 'ping' && isPingHistory(result)) applyPingCapability(result);
           updateHistory((revision) => revision + 1);
         },
         (error: unknown) => {
-          if (controller.signal.aborted || sequence !== sequenceRef.current) return;
+          if (controller.signal.aborted || capabilityScope.aborted || sequence !== sequenceRef.current || loggedInRef.current !== loggedIn) return;
           if (error instanceof DOMException && error.name === 'AbortError') return;
           failedKeys.add(key);
           updateHistory((revision) => revision + 1);
@@ -193,7 +195,7 @@ export function DetailModal({
       );
     }
     return () => controller.abort();
-  }, [open, node?.uuid, hours, loggedIn, featuredPingTasks, fetchHistory]);
+  }, [open, node?.uuid, hours, loggedIn, capabilityScope, featuredPingTasks, fetchHistory]);
 
   useEffect(() => () => {
     sequenceRef.current += 1;
