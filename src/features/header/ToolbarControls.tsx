@@ -1,3 +1,4 @@
+import type { JSX } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { bilingual } from '../../core/i18n';
 import {
@@ -16,6 +17,12 @@ import { positionMenu } from '../../ui/floating';
 import { Icon, type IconName } from '../../ui/icons';
 import { GlassSwitch, SegmentedTabs } from '../../ui/primitives';
 import { TactileButton } from '../../ui/tactile';
+import {
+  MobilePopoverPortal,
+  useAnchoredMobilePopover,
+  useExitPresence,
+  useMobilePopoverMode,
+} from './popoverPortal';
 
 type BooleanPreference =
   | 'show_summary_bar'
@@ -73,17 +80,45 @@ export function ToolbarControls() {
   const isZh = lang.value === 'zh-CN';
   const viewOpen = activePopover.value === 'view-options';
   const sortOpen = activePopover.value === 'sort';
+  const mobile = useMobilePopoverMode();
+  const viewPortalMounted = useExitPresence(viewOpen && mobile);
+  const sortPortalMounted = useExitPresence(sortOpen && mobile);
   const selectedSort = sortOptions.find((option) => option.value === sortBy.value) ?? sortOptions[0]!;
+
+  useAnchoredMobilePopover({
+    open: viewPortalMounted,
+    mobile,
+    anchorRef: viewRoot,
+    anchorSelector: '#btn-view-options',
+    menuRef: viewMenu,
+    placement: 'bottom-end',
+  });
+  useAnchoredMobilePopover({
+    open: sortPortalMounted,
+    mobile,
+    anchorRef: sortRoot,
+    anchorSelector: '#sort-select-trigger',
+    menuRef: sortMenu,
+    placement: 'bottom-end',
+  });
 
   useEffect(() => {
     if (!viewOpen && !sortOpen) return;
     const viewButton = viewRoot.current?.querySelector<HTMLButtonElement>('#btn-view-options') ?? null;
     const sortButton = sortRoot.current?.querySelector<HTMLButtonElement>('#sort-select-trigger') ?? null;
-    if (viewOpen) void positionMenu(viewButton, viewMenu.current, 'bottom-end');
-    if (sortOpen) void positionMenu(sortButton, sortMenu.current, 'bottom-end');
+    if (!mobile && viewOpen) void positionMenu(viewButton, viewMenu.current, 'bottom-end');
+    if (!mobile && sortOpen) void positionMenu(sortButton, sortMenu.current, 'bottom-end');
+    if (sortOpen && (!mobile || sortPortalMounted)) {
+      sortMenu.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
+    }
     const closeOutside = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
-      if (!viewRoot.current?.contains(event.target) && !sortRoot.current?.contains(event.target)) activePopover.value = null;
+      if (
+        !viewRoot.current?.contains(event.target)
+        && !sortRoot.current?.contains(event.target)
+        && !viewMenu.current?.contains(event.target)
+        && !sortMenu.current?.contains(event.target)
+      ) activePopover.value = null;
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -97,14 +132,125 @@ export function ToolbarControls() {
       document.removeEventListener('pointerdown', closeOutside);
       document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [sortOpen, viewOpen]);
+  }, [mobile, sortOpen, sortPortalMounted, viewOpen]);
 
   const selectView = (view: NodeViewMode) => setDisplayPreferences({ view });
-  const chooseSort = (value: SortKey) => {
-    sortBy.value = value;
+  const closeSort = () => {
     activePopover.value = null;
     sortRoot.current?.querySelector<HTMLButtonElement>('#sort-select-trigger')?.focus({ preventScroll: true });
   };
+  const chooseSort = (value: SortKey) => {
+    sortBy.value = value;
+    closeSort();
+  };
+  const handleSortKeyDown: JSX.KeyboardEventHandler<HTMLDivElement> = (event) => {
+    const option = event.target instanceof Element
+      ? event.target.closest<HTMLButtonElement>('[data-sort-val]')
+      : null;
+    if (!option) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      event.stopPropagation();
+      const value = option.dataset.sortVal as SortKey | undefined;
+      if (value) chooseSort(value);
+      return;
+    }
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSort();
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-sort-val]'));
+    const current = options.indexOf(option);
+    if (current < 0 || options.length === 0) return;
+    const next = event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? options.length - 1
+        : (current + (event.key === 'ArrowUp' ? -1 : 1) + options.length) % options.length;
+    event.preventDefault();
+    options.forEach((item, index) => { item.tabIndex = index === next ? 0 : -1; });
+    options[next]?.focus({ preventScroll: true });
+  };
+
+  const viewMenuNode = (
+    <div
+      id="view-options-menu"
+      ref={viewMenu}
+      data-slot="menubar-content"
+      data-open={viewOpen ? 'true' : 'false'}
+      role="dialog"
+      aria-label={isZh ? '显示项设置' : 'Display options'}
+      aria-hidden={viewOpen ? undefined : 'true'}
+      hidden={!mobile && !viewOpen}
+      class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 w-72 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs"
+    >
+      <div class="mb-2.5 text-[11px] font-semibold tracking-tight">{settings.view === 'card' ? (isZh ? '卡片显示项' : 'Card Display') : (isZh ? '列表显示项' : 'Table Columns')}</div>
+      <div class="space-y-1">
+        {toggleOptions.filter((option) => !option.admin || loggedIn.value).map((option) => (
+          <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 hover:bg-[var(--hover-faint)]" key={option.key}>
+            <span id={`vo-label-${option.key}`} class="flex min-w-0 items-center gap-2">
+              <Icon name={option.icon} class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span class="truncate">{isZh ? option.zh : option.en}</span>
+            </span>
+            <GlassSwitch
+              checked={settings[option.key]}
+              aria-labelledby={`vo-label-${option.key}`}
+              onCheckedChange={(checked) => setBooleanPreference(option.key, checked)}
+            />
+          </div>
+        ))}
+        <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 hover:bg-[var(--hover-faint)]">
+          <span id="vo-label-compact" class="flex min-w-0 items-center gap-2">
+            <Icon name="layers" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span>{isZh ? '紧凑密度' : 'Compact Density'}</span>
+          </span>
+          <GlassSwitch
+            checked={settings.card_density === 'compact'}
+            aria-labelledby="vo-label-compact"
+            onCheckedChange={(checked) => setDisplayPreferences({ card_density: checked ? 'compact' : 'comfortable' })}
+          />
+        </div>
+      </div>
+    </div>
+  );
+
+  const sortMenuNode = (
+    <div
+      id="sort-select-menu"
+      ref={sortMenu}
+      data-slot="menubar-content"
+      data-open={sortOpen ? 'true' : 'false'}
+      role="listbox"
+      aria-label={isZh ? '排序' : 'Sort'}
+      aria-hidden={sortOpen ? undefined : 'true'}
+      hidden={!mobile && !sortOpen}
+      class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 min-w-[152px] max-w-[calc(100vw-24px)] space-y-1 rounded-lg p-1.5 text-xs"
+      onKeyDown={handleSortKeyDown}
+    >
+      {sortOptions.map((option) => {
+        const selected = option.value === sortBy.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="option"
+            data-slot="select-item"
+            data-sort-val={option.value}
+            aria-selected={selected ? 'true' : 'false'}
+            tabIndex={selected ? 0 : -1}
+            class={`flex w-full items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left hover:bg-accent ${selected ? 'glass-chosen' : ''}`}
+            onClick={() => chooseSort(option.value)}
+          >
+            <span class="inline-flex items-center gap-2"><Icon name={option.icon} class="h-3.5 w-3.5" />{isZh ? option.zh : option.en}</span>
+            {selected && <Icon name="check" class="h-3.5 w-3.5" />}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div class="sg-toolbar-controls flex w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 md:contents">
@@ -169,45 +315,7 @@ export function ToolbarControls() {
           >
             <Icon name="list-check" class="h-3.5 w-3.5" />
           </TactileButton>
-          <div
-            id="view-options-menu"
-            ref={viewMenu}
-            data-slot="menubar-content"
-            data-open={viewOpen ? 'true' : 'false'}
-            role="dialog"
-            aria-label={isZh ? '显示项设置' : 'Display options'}
-            aria-hidden={viewOpen ? undefined : 'true'}
-            hidden={!viewOpen}
-            class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 w-72 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs"
-          >
-            <div class="mb-2.5 text-[11px] font-semibold tracking-tight">{settings.view === 'card' ? (isZh ? '卡片显示项' : 'Card Display') : (isZh ? '列表显示项' : 'Table Columns')}</div>
-            <div class="space-y-1">
-              {toggleOptions.filter((option) => !option.admin || loggedIn.value).map((option) => (
-                <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 hover:bg-[var(--hover-faint)]" key={option.key}>
-                  <span id={`vo-label-${option.key}`} class="flex min-w-0 items-center gap-2">
-                    <Icon name={option.icon} class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    <span class="truncate">{isZh ? option.zh : option.en}</span>
-                  </span>
-                  <GlassSwitch
-                    checked={settings[option.key]}
-                    aria-labelledby={`vo-label-${option.key}`}
-                    onCheckedChange={(checked) => setBooleanPreference(option.key, checked)}
-                  />
-                </div>
-              ))}
-              <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 hover:bg-[var(--hover-faint)]">
-                <span id="vo-label-compact" class="flex min-w-0 items-center gap-2">
-                  <Icon name="layers" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  <span>{isZh ? '紧凑密度' : 'Compact Density'}</span>
-                </span>
-                <GlassSwitch
-                  checked={settings.card_density === 'compact'}
-                  aria-labelledby="vo-label-compact"
-                  onCheckedChange={(checked) => setDisplayPreferences({ card_density: checked ? 'compact' : 'comfortable' })}
-                />
-              </div>
-            </div>
-          </div>
+          {!mobile && viewMenuNode}
         </div>
         <div ref={sortRoot} id="sort-select-root" class="relative flex shrink-0 items-center">
           <TactileButton
@@ -225,38 +333,19 @@ export function ToolbarControls() {
             </span>
             <Icon name="chevron-down" class="sg-sort-chevron h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           </TactileButton>
-          <div
-            id="sort-select-menu"
-            ref={sortMenu}
-            data-slot="menubar-content"
-            data-open={sortOpen ? 'true' : 'false'}
-            role="listbox"
-            aria-label={isZh ? '排序' : 'Sort'}
-            aria-hidden={sortOpen ? undefined : 'true'}
-            hidden={!sortOpen}
-            class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 min-w-[152px] max-w-[calc(100vw-24px)] space-y-1 rounded-lg p-1.5 text-xs"
-          >
-            {sortOptions.map((option) => {
-              const selected = option.value === sortBy.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  data-slot="select-item"
-                  data-sort-val={option.value}
-                  aria-selected={selected ? 'true' : 'false'}
-                  class={`flex w-full items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left hover:bg-accent ${selected ? 'glass-chosen' : ''}`}
-                  onClick={() => chooseSort(option.value)}
-                >
-                  <span class="inline-flex items-center gap-2"><Icon name={option.icon} class="h-3.5 w-3.5" />{isZh ? option.zh : option.en}</span>
-                  {selected && <Icon name="check" class="h-3.5 w-3.5" />}
-                </button>
-              );
-            })}
-          </div>
+          {!mobile && sortMenuNode}
         </div>
       </div>
+      {mobile && viewPortalMounted && (
+        <MobilePopoverPortal visible={viewOpen} onDismiss={() => { activePopover.value = null; }}>
+          {viewMenuNode}
+        </MobilePopoverPortal>
+      )}
+      {mobile && sortPortalMounted && (
+        <MobilePopoverPortal visible={sortOpen} onDismiss={closeSort}>
+          {sortMenuNode}
+        </MobilePopoverPortal>
+      )}
     </div>
   );
 }

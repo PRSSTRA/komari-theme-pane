@@ -19,6 +19,12 @@ import { positionMenu } from '../../ui/floating';
 import { Icon } from '../../ui/icons';
 import { SegmentedTabs } from '../../ui/primitives';
 import { TactileButton } from '../../ui/tactile';
+import {
+  MobilePopoverPortal,
+  useAnchoredMobilePopover,
+  useExitPresence,
+  useMobilePopoverMode,
+} from './popoverPortal';
 
 const FEEDBACK_MS = 1_800;
 
@@ -44,28 +50,48 @@ export function ProbeStatusPopover() {
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>();
+  const spinTimer = useRef<ReturnType<typeof setTimeout>>();
   const interval = effectiveSettings.value.refresh_interval;
   const isZh = lang.value === 'zh-CN';
   const currentStatus = interval === 0 ? 'paused' : connection.value;
   const open = activePopover.value === 'probe';
+  const mobile = useMobilePopoverMode();
+  const portalMounted = useExitPresence(open && mobile);
   const customActive = interval > 0 && !REFRESH_PRESET_SECONDS.includes(interval as 0 | 1 | 2 | 5 | 10);
   const [customSeconds, setCustomSeconds] = useState(customActive ? String(interval) : '');
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [applied, setApplied] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshRun, setRefreshRun] = useState(0);
   const online = nodes.value.filter((node) => node.online === true).length;
   const highLoad = nodes.value.filter((node) => node.online === true && node.cpu >= 88).length;
   const offline = nodes.value.filter((node) => node.online === false).length;
 
+  useAnchoredMobilePopover({
+    open: portalMounted,
+    mobile,
+    anchorRef: rootRef,
+    anchorSelector: '#probe-status-trigger',
+    menuRef,
+    placement: 'bottom-start',
+  });
+
   useEffect(() => () => {
     if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
+    if (spinTimer.current) clearTimeout(spinTimer.current);
   }, []);
 
   useEffect(() => {
     if (!open) return;
     const trigger = rootRef.current?.querySelector<HTMLButtonElement>('#probe-status-trigger') ?? null;
-    void positionMenu(trigger, menuRef.current, 'bottom-start');
+    if (!mobile) void positionMenu(trigger, menuRef.current, 'bottom-start');
     const closeOutside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) activePopover.value = null;
+      if (
+        event.target instanceof Node
+        && !rootRef.current?.contains(event.target)
+        && !menuRef.current?.contains(event.target)
+      ) activePopover.value = null;
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -79,13 +105,15 @@ export function ProbeStatusPopover() {
       document.removeEventListener('pointerdown', closeOutside);
       document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [open]);
+  }, [mobile, open]);
 
   if (privateSite.value) return null;
 
   const clearFeedback = () => {
     if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
+    feedbackTimer.current = undefined;
     setFeedback('');
+    setApplied(false);
   };
   const selectPreset = (value: string) => {
     clearFeedback();
@@ -106,14 +134,22 @@ export function ProbeStatusPopover() {
     }
     if (!setRefreshInterval(seconds)) return;
     setError('');
+    setApplied(true);
     setFeedback(bilingual(lang.value, '刷新频率已应用', 'Refresh interval applied'));
-    feedbackTimer.current = setTimeout(() => setFeedback(''), FEEDBACK_MS);
+    feedbackTimer.current = setTimeout(clearFeedback, FEEDBACK_MS);
   };
   const manualRefresh = () => {
     refreshNow();
+    clearFeedback();
+    setRefreshing(true);
+    setRefreshRun((run) => run + 1);
     setFeedback(bilingual(lang.value, '已请求刷新', 'Refresh requested'));
-    if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
-    feedbackTimer.current = setTimeout(() => setFeedback(''), FEEDBACK_MS);
+    if (spinTimer.current) clearTimeout(spinTimer.current);
+    spinTimer.current = setTimeout(() => {
+      spinTimer.current = undefined;
+      setRefreshing(false);
+    }, 540);
+    feedbackTimer.current = setTimeout(clearFeedback, FEEDBACK_MS);
   };
   const status = statusCopy(currentStatus, isZh);
   const summary = currentStatus === 'connecting'
@@ -121,6 +157,91 @@ export function ProbeStatusPopover() {
     : currentStatus === 'disconnected' || currentStatus === 'stale'
       ? (isZh ? '连接中断' : 'Disconnected')
       : `${online}/${nodes.value.length}${isZh ? ' 在线' : ' online'}`;
+  const lastSync = lastSyncAt.value
+    ? new Date(lastSyncAt.value).toLocaleTimeString(isZh ? 'zh-CN' : 'en')
+    : '—';
+
+  const menu = (
+    <div
+      id="probe-status-menu"
+      ref={menuRef}
+      data-slot="menubar-content"
+      data-open={open ? 'true' : 'false'}
+      role="dialog"
+      aria-labelledby="probe-menu-title"
+      aria-hidden={open ? undefined : 'true'}
+      hidden={!mobile && !open}
+      class="bg-popover sg-popover-anim sg-popover-left absolute left-0 top-10 z-40 w-72 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs"
+    >
+      <div class="flex items-center justify-between gap-2 pb-2.5">
+        <div class="flex min-w-0 items-center gap-2">
+          <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight">
+            <span class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style={{ background: statusColor(currentStatus) }} />
+            <span>{status}</span>
+          </h2>
+          <span id="probe-last-sync" class="mono-num shrink-0 text-[11px] text-muted-foreground">{lastSync}</span>
+        </div>
+        <TactileButton class="inline-flex h-6 items-center gap-1 rounded-lg px-1.5 text-[11px]" onClick={manualRefresh}>
+          <Icon
+            id="probe-refresh-icon"
+            key={refreshRun}
+            name="refresh"
+            class={`h-3 w-3 ${refreshing ? 'sg-probe-refresh-spin' : ''}`}
+          />
+          {isZh ? '立即刷新' : 'Refresh'}
+        </TactileButton>
+      </div>
+      <div class="sg-probe-summary-well flex items-center justify-between gap-2 px-2.5 py-2 text-[11px]">
+        <span>{isZh ? '在线' : 'Online'} <b class="mono-num">{online}</b></span>
+        <span>{isZh ? '高载' : 'High Load'} <b class="mono-num">{highLoad}</b></span>
+        <span>{isZh ? '离线' : 'Offline'} <b class="mono-num">{offline}</b></span>
+      </div>
+      <div class="mt-3 space-y-2">
+        <div class="flex items-center justify-between gap-2 text-[11px]">
+          <span id="probe-interval-label">{isZh ? '刷新频率' : 'Refresh Interval'}</span>
+          <span class="mono-num">{customActive ? `${isZh ? '自定义' : 'Custom'} ${interval}s` : formatRefreshBadge(interval, lang.value)}</span>
+        </div>
+        <SegmentedTabs
+          ariaLabelledBy="probe-interval-label"
+          class="flex h-8 w-full"
+          fullWidth
+          options={REFRESH_PRESET_SECONDS.map((seconds) => ({ value: String(seconds), label: seconds === 0 ? (isZh ? '暂停' : 'Pause') : `${seconds}s` }))}
+          selected={customActive ? undefined : String(interval)}
+          onSelect={selectPreset}
+        />
+        <form id="probe-custom-refresh-form" noValidate class="space-y-1.5 pt-0.5" onSubmit={applyCustom}>
+          <label for="probe-custom-seconds" class="block text-[11px]">{isZh ? '自定义秒数（1–60 秒）' : 'Custom seconds (1–60s)'}</label>
+          <div class="flex items-center gap-1.5">
+            <div data-slot="input-group" class="flex h-8 flex-1 items-center rounded-lg border px-2.5">
+              <input
+                id="probe-custom-seconds"
+                value={customSeconds}
+                inputMode="numeric"
+                aria-invalid={error ? 'true' : undefined}
+                aria-describedby="probe-custom-error"
+                placeholder="1–60"
+                class="mono-num w-full min-w-0 bg-transparent text-xs outline-none"
+                onInput={(event) => { setCustomSeconds(event.currentTarget.value); setError(''); clearFeedback(); }}
+              />
+            </div>
+            <TactileButton
+              type="submit"
+              tactile="error"
+              data-applied={applied ? '' : undefined}
+              class="sg-probe-apply inline-grid h-8 place-items-center rounded-lg px-2.5 text-[11px]"
+            >
+              <span class="sg-probe-apply-label">{isZh ? '应用' : 'Apply'}</span>
+              <span class="sg-action-icon-stack" aria-hidden="true">
+                <Icon name="check" class="sg-action-icon-check h-3.5 w-3.5" />
+              </span>
+            </TactileButton>
+          </div>
+          <p id="probe-custom-error" role="status" aria-live="polite" class="empty:hidden text-[11px] text-(--sg-danger)">{error}</p>
+          <p role="status" aria-live="polite" class="sr-only">{feedback}</p>
+        </form>
+      </div>
+    </div>
+  );
 
   return (
     <div id="probe-status-root" ref={rootRef} class="relative shrink-0">
@@ -139,68 +260,12 @@ export function ProbeStatusPopover() {
         <span class="mono-num sg-probe-verbose">{formatRefreshBadge(interval, lang.value)}</span>
         <Icon name="chevron-down" class="sg-probe-chevron h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       </TactileButton>
-      <div
-        id="probe-status-menu"
-        ref={menuRef}
-        data-slot="menubar-content"
-        data-open={open ? 'true' : 'false'}
-        role="dialog"
-        aria-labelledby="probe-menu-title"
-        aria-hidden={open ? undefined : 'true'}
-        hidden={!open}
-        class="bg-popover sg-popover-anim sg-popover-left absolute left-0 top-10 z-40 w-72 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs"
-      >
-        <div class="flex items-center justify-between gap-2 pb-2.5">
-          <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight">
-            <span class="sg-probe-dot h-[6px] w-[6px] shrink-0 rounded-[1.5px]" style={{ background: statusColor(currentStatus) }} />
-            <span>{status}</span>
-          </h2>
-          <TactileButton class="inline-flex h-6 items-center gap-1 rounded-lg px-1.5 text-[11px]" onClick={manualRefresh}>
-            <Icon name="refresh" class="h-3 w-3" />
-            {isZh ? '立即刷新' : 'Refresh'}
-          </TactileButton>
-        </div>
-        <div class="sg-probe-summary-well flex items-center justify-between gap-2 px-2.5 py-2 text-[11px]">
-          <span>{isZh ? '在线' : 'Online'} <b class="mono-num">{online}</b></span>
-          <span>{isZh ? '高载' : 'High Load'} <b class="mono-num">{highLoad}</b></span>
-          <span>{isZh ? '离线' : 'Offline'} <b class="mono-num">{offline}</b></span>
-        </div>
-        <div class="mt-3 space-y-2">
-          <div class="flex items-center justify-between gap-2 text-[11px]">
-            <span id="probe-interval-label">{isZh ? '刷新频率' : 'Refresh Interval'}</span>
-            <span class="mono-num">{customActive ? `${isZh ? '自定义' : 'Custom'} ${interval}s` : formatRefreshBadge(interval, lang.value)}</span>
-          </div>
-          <SegmentedTabs
-            ariaLabelledBy="probe-interval-label"
-            class="flex h-8 w-full"
-            fullWidth
-            options={REFRESH_PRESET_SECONDS.map((seconds) => ({ value: String(seconds), label: seconds === 0 ? (isZh ? '暂停' : 'Pause') : `${seconds}s` }))}
-            selected={customActive ? undefined : String(interval)}
-            onSelect={selectPreset}
-          />
-          <form id="probe-custom-refresh-form" noValidate class="space-y-1.5 pt-0.5" onSubmit={applyCustom}>
-            <label for="probe-custom-seconds" class="block text-[11px]">{isZh ? '自定义秒数（1–60 秒）' : 'Custom seconds (1–60s)'}</label>
-            <div class="flex items-center gap-1.5">
-              <div data-slot="input-group" class="flex h-8 flex-1 items-center rounded-lg border px-2.5">
-                <input
-                  id="probe-custom-seconds"
-                  value={customSeconds}
-                  inputMode="numeric"
-                  aria-invalid={error ? 'true' : undefined}
-                  aria-describedby="probe-custom-error"
-                  placeholder="1–60"
-                  class="mono-num w-full min-w-0 bg-transparent text-xs outline-none"
-                  onInput={(event) => { setCustomSeconds(event.currentTarget.value); setError(''); clearFeedback(); }}
-                />
-              </div>
-              <TactileButton type="submit" tactile="error" class="sg-probe-apply inline-grid h-8 place-items-center rounded-lg px-2.5 text-[11px]">{isZh ? '应用' : 'Apply'}</TactileButton>
-            </div>
-            <p id="probe-custom-error" role="status" aria-live="polite" class="empty:hidden text-[11px] text-(--sg-danger)">{error}</p>
-            <p role="status" aria-live="polite" class="sr-only">{feedback}</p>
-          </form>
-        </div>
-        <span class="sr-only">{lastSyncAt.value ? new Date(lastSyncAt.value).toLocaleTimeString() : ''}</span>
-      </div>
+      {!mobile && menu}
+      {mobile && portalMounted && (
+        <MobilePopoverPortal visible={open} onDismiss={() => { activePopover.value = null; }}>
+          {menu}
+        </MobilePopoverPortal>
+      )}
     </div>
   );
 }

@@ -65,28 +65,41 @@ function animateWordmark(
   defs: SVGDefsElement,
   text: string,
   handles: AnimationHandles,
+  fromText?: string,
 ): void {
   const run = handles.run;
   createBlurFilters(defs, run);
   renderStatic(container, text);
   const tracks = Array.from(container.querySelectorAll<HTMLElement>('.sg-shuffle-track'));
+  const sourceGlyphs = fromText ? Array.from(fromText).filter((char) => char !== ' ') : [];
+  const pairCount = Math.min(sourceGlyphs.length, tracks.length);
+  const sourceStart = Math.floor((sourceGlyphs.length - pairCount) / 2);
+  const targetStart = Math.floor((tracks.length - pairCount) / 2);
   tracks.forEach((track, index) => {
     const target = track.firstElementChild?.textContent ?? '';
     for (let echoIndex = 0; echoIndex < 2; echoIndex++) {
       const echo = document.createElement('span');
       echo.className = 'sg-shuffle-echo';
       const scrambled = document.createElement('span');
-      scrambled.className = 'sg-shuffle-glyph sg-hero-wordmark-ink';
-      const sourceIndex = (index * 7 + echoIndex * 11 + run) % SCRAMBLE.length;
-      const scrambledChar = SCRAMBLE.charAt(sourceIndex);
-      scrambled.textContent = scrambledChar === target ? 'x' : scrambledChar;
+      const sourceIndex = index - targetStart + sourceStart;
+      const source = echoIndex === 1 && sourceIndex >= sourceStart && sourceIndex < sourceStart + pairCount
+        ? sourceGlyphs[sourceIndex]
+        : undefined;
+      scrambled.className = `sg-shuffle-glyph ${source ? 'sg-hero-wordmark-alert' : 'sg-hero-wordmark-ink'}`;
+      if (source) {
+        scrambled.textContent = source;
+      } else {
+        const scrambleIndex = (index * 7 + echoIndex * 11 + run) % SCRAMBLE.length;
+        const scrambledChar = SCRAMBLE.charAt(scrambleIndex);
+        scrambled.textContent = scrambledChar === target ? 'x' : scrambledChar;
+      }
       echo.appendChild(scrambled);
       echo.style.top = `${-(echoIndex + 1) * 58}px`;
       track.insertBefore(echo, track.firstChild);
     }
     track.style.translate = '0px 116px';
   });
-  container.setAttribute('aria-label', text);
+  container.setAttribute('aria-label', fromText ?? text);
   const startedAt = performance.now();
   const tick = (now: number) => {
     if (handles.run !== run) return;
@@ -107,6 +120,7 @@ function animateWordmark(
       return;
     }
     handles.raf = 0;
+    container.setAttribute('aria-label', text);
     tracks.forEach((track) => {
       track.style.translate = '0px';
       track.style.filter = '';
@@ -156,14 +170,18 @@ export function HeroWordmark({
     defs.replaceChildren();
 
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    if (!visible || reduced) {
+    if (!visible) {
       renderStatic(container, target);
     } else if (offline > 0) {
       renderStatic(container, alert, true);
       control.timer = setTimeout(() => {
         control.timer = undefined;
-        if (control.run === run) animateWordmark(container, defs, target, control);
+        if (control.run !== run) return;
+        if (reduced) renderStatic(container, target);
+        else animateWordmark(container, defs, target, control, alert);
       }, 2_000);
+    } else if (reduced) {
+      renderStatic(container, target);
     } else {
       animateWordmark(container, defs, target, control);
     }

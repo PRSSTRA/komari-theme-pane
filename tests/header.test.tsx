@@ -1,12 +1,14 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   activeModal,
   activePopover,
   displayOverrides,
+  lastSyncAt,
   loggedIn,
   resetStoreForTest,
   setLoggedIn,
+  sortBy,
 } from '../src/core/store';
 import { HeroWordmark, HERO_REPLAY_EVENT } from '../src/features/header/HeroWordmark';
 import { Navbar } from '../src/features/header/Navbar';
@@ -25,16 +27,30 @@ class ResizeObserverStub implements ResizeObserver {
   takeRecords(): ResizeObserverEntry[] { return []; }
 }
 
-function mediaQuery(reduced: boolean): MediaQueryList {
+function mediaQuery(reduced: boolean, media = '(prefers-reduced-motion: reduce)'): MediaQueryList {
   return {
     matches: reduced,
-    media: '(prefers-reduced-motion: reduce)',
+    media,
     onchange: null,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     addListener: vi.fn(),
     removeListener: vi.fn(),
     dispatchEvent: vi.fn(() => true),
+  };
+}
+
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    toJSON: () => ({}),
   };
 }
 
@@ -85,6 +101,81 @@ describe('probe refresh controls', () => {
     }
     expect(displayOverrides.value.refresh_interval).toBe(0);
   });
+
+  it('shows refresh motion, applied confirmation, sync time, and clears feedback timers', () => {
+    vi.useFakeTimers();
+    lastSyncAt.value = new Date('2026-12-07T12:34:56Z').getTime();
+    const view = render(<ProbeStatusPopover />);
+    fireEvent.click(screen.getByRole('button', { name: /探针状态/ }));
+
+    const sync = document.querySelector('#probe-last-sync');
+    expect(sync?.textContent).not.toBe('—');
+    expect(sync?.classList.contains('sr-only')).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '立即刷新' }));
+    expect(document.querySelector('#probe-refresh-icon')?.classList.contains('sg-probe-refresh-spin')).toBe(true);
+    expect(document.querySelector('.sr-only')?.textContent).toContain('已请求刷新');
+
+    const input = screen.getByLabelText('自定义秒数（1–60 秒）');
+    fireEvent.input(input, { target: { value: '7' } });
+    fireEvent.submit(document.querySelector<HTMLFormElement>('#probe-custom-refresh-form')!);
+    const apply = screen.getByRole('button', { name: '应用' });
+    expect(apply.hasAttribute('data-applied')).toBe(true);
+    expect(apply.querySelector('.sg-action-icon-check')).not.toBeNull();
+    expect(document.querySelector('.sr-only')?.textContent).toContain('刷新频率已应用');
+
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('portals mobile popovers, follows scrolling on both axes, blocks click-through, and cancels exit removal', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => mediaQuery(query.includes('max-width'), query)));
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    }));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const bodyClick = vi.fn();
+    document.body.addEventListener('click', bodyClick);
+
+    render(<><ProbeStatusPopover /><ToolbarControls /></>);
+    const trigger = screen.getByRole('button', { name: /探针状态/ });
+    const anchorRect = vi.spyOn(trigger, 'getBoundingClientRect');
+    anchorRect.mockReturnValue(rect(24, 40, 120, 36));
+    fireEvent.click(trigger);
+
+    const menu = document.querySelector<HTMLElement>('#probe-status-menu');
+    expect(menu?.parentElement).toBe(document.body);
+    expect(menu?.style.left).toBe('24px');
+    expect(menu?.style.top).toBe('84px');
+
+    anchorRect.mockReturnValue(rect(72, 120, 120, 36));
+    window.dispatchEvent(new Event('scroll'));
+    act(() => { frames.at(-1)?.(performance.now()); });
+    expect(menu?.style.left).toBe('72px');
+    expect(menu?.style.top).toBe('164px');
+    bodyClick.mockClear();
+
+    const backdrop = document.querySelector<HTMLElement>('[data-header-popover-backdrop]');
+    fireEvent.click(backdrop!);
+    expect(bodyClick).not.toHaveBeenCalled();
+    expect(activePopover.value).toBeNull();
+    expect(document.querySelector('#probe-status-menu')?.getAttribute('data-open')).toBe('false');
+    expect(menu?.style.left).toBe('72px');
+    expect(menu?.style.top).toBe('164px');
+
+    fireEvent.click(trigger);
+    act(() => { vi.advanceTimersByTime(180); });
+    expect(document.querySelector('#probe-status-menu')?.getAttribute('data-open')).toBe('true');
+    const sortTrigger = document.querySelector<HTMLButtonElement>('#sort-select-trigger')!;
+    fireEvent.click(sortTrigger);
+    expect(document.querySelector('#sort-select-menu')?.parentElement).toBe(document.body);
+    document.body.removeEventListener('click', bodyClick);
+  });
 });
 
 describe('mutually exclusive header popovers', () => {
@@ -102,7 +193,7 @@ describe('mutually exclusive header popovers', () => {
     expect(activePopover.value).toBe('sort');
     expect(document.querySelector('#view-options-menu')?.getAttribute('data-open')).toBe('false');
 
-    fireEvent.click(screen.getByRole('button', { name: /默认/ }));
+    fireEvent.click(document.querySelector<HTMLButtonElement>('#sort-select-trigger')!);
     expect(activePopover.value).toBeNull();
   });
 
@@ -115,6 +206,49 @@ describe('mutually exclusive header popovers', () => {
     fireEvent.click(screen.getByRole('button', { name: /默认/ }));
     fireEvent.pointerDown(screen.getByRole('button', { name: 'outside' }));
     expect(activePopover.value).toBeNull();
+  });
+});
+
+describe('sort listbox keyboard navigation', () => {
+  it('focuses the selection, wraps arrows, jumps Home/End, and selects with Enter', () => {
+    sortBy.value = 'ram';
+    render(<ToolbarControls />);
+    const trigger = document.querySelector<HTMLButtonElement>('#sort-select-trigger')!;
+    fireEvent.click(trigger);
+
+    expect(document.activeElement?.getAttribute('data-sort-val')).toBe('ram');
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    expect(document.activeElement?.getAttribute('data-sort-val')).toBe('net');
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
+    expect(document.activeElement?.getAttribute('data-sort-val')).toBe('ram');
+    fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+    expect(document.activeElement?.getAttribute('data-sort-val')).toBe('weight');
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
+    expect(document.activeElement?.getAttribute('data-sort-val')).toBe('traffic');
+    fireEvent.keyDown(document.activeElement!, { key: 'End' });
+    expect(document.activeElement?.getAttribute('data-sort-val')).toBe('traffic');
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    expect(document.activeElement?.getAttribute('data-sort-val')).toBe('weight');
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+
+    expect(sortBy.value).toBe('cpu');
+    expect(activePopover.value).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('closes on Escape and Tab and restores focus to the trigger', () => {
+    render(<ToolbarControls />);
+    const trigger = document.querySelector<HTMLButtonElement>('#sort-select-trigger')!;
+    fireEvent.click(trigger);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(activePopover.value).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(activePopover.value).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });
 
@@ -173,6 +307,44 @@ describe('hero wordmark animation lifecycle', () => {
     expect(container.querySelector('#hero-wordmark')?.getAttribute('aria-label')).toBe('Komari Pane');
     expect(container.querySelectorAll('feGaussianBlur')).toHaveLength(0);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('holds the offline alert and morphs its glyphs into the target wordmark', () => {
+    vi.useFakeTimers();
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    }));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const { container } = render(<HeroWordmark title="Pane" offlineCount={2} />);
+    const wordmark = container.querySelector<HTMLElement>('#hero-wordmark');
+
+    expect(wordmark?.getAttribute('aria-label')).toBe('2个节点离线');
+    expect(wordmark?.querySelector('.sg-hero-wordmark-alert')).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(wordmark?.querySelector('.sg-shuffle-echo .sg-hero-wordmark-alert')).not.toBeNull();
+    expect(frames).toHaveLength(1);
+
+    act(() => { frames[0]?.(performance.now() + 5_000); });
+    expect(wordmark?.getAttribute('aria-label')).toBe('Pane');
+    expect(wordmark?.querySelector('.sg-shuffle-echo')).toBeNull();
+  });
+
+  it('holds the offline alert under reduced motion then switches statically without RAF', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('matchMedia', vi.fn(() => mediaQuery(true)));
+    const request = vi.spyOn(window, 'requestAnimationFrame');
+    const view = render(<HeroWordmark title="Pane" offlineCount={1} />);
+    const wordmark = view.container.querySelector<HTMLElement>('#hero-wordmark');
+
+    expect(wordmark?.getAttribute('aria-label')).toBe('1个节点离线');
+    act(() => { vi.advanceTimersByTime(1_999); });
+    expect(wordmark?.getAttribute('aria-label')).toBe('1个节点离线');
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(wordmark?.getAttribute('aria-label')).toBe('Pane');
+    expect(request).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('cancels RAF and delayed morph timers on unmount', () => {
