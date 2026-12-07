@@ -4,8 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const checkDist = process.argv.includes('--dist');
+const args = process.argv.slice(2);
+const checkDist = args.includes('--dist');
+const root = path.resolve(argumentValue('--root') ?? process.env.CHECK_DESIGN_ROOT ??
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'));
+const distDir = path.resolve(root, argumentValue('--dist-dir') ?? process.env.CHECK_DESIGN_DIST_DIR ?? 'dist');
 
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 const failures = [];
@@ -108,11 +111,76 @@ if (manifest.preview !== undefined) {
     'komari-theme.json preview must point to root preview.png.'
   );
 }
-if (checkDist) {
-  assert(fs.existsSync(path.join(root, 'dist/index.html')), 'Missing dist/index.html; run npm run build first.');
-}
+if (checkDist) checkDistribution();
 
 report(checkDist ? 'source + dist' : 'source');
+
+function argumentValue(name) {
+  const index = args.indexOf(name);
+  if (index === -1) return undefined;
+  const value = args[index + 1];
+  if (!value || value.startsWith('--')) {
+    console.error(`${name} requires a directory path.`);
+    process.exit(2);
+  }
+  return value;
+}
+
+function* filesBelow(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* filesBelow(file);
+    else if (entry.isFile()) yield file;
+  }
+}
+
+function checkDistribution() {
+  const indexPath = path.join(distDir, 'index.html');
+  if (!fs.existsSync(indexPath)) {
+    assert(false, 'Missing dist/index.html; run npm run build first.');
+    return;
+  }
+
+  for (const file of filesBelow(distDir)) {
+    if (!/\.(?:css|html|js)$/i.test(file)) continue;
+    const content = fs.readFileSync(file, 'utf8');
+    const label = `dist/${path.relative(distDir, file).split(path.sep).join('/')}`;
+    for (const forbidden of ['preview-node-1', 'loader-preview']) {
+      assert(!content.includes(forbidden), `${label} contains forbidden Dev-only marker "${forbidden}".`);
+    }
+  }
+
+  const assetsDir = path.join(distDir, 'assets');
+  const jsFiles = fs.existsSync(assetsDir)
+    ? fs.readdirSync(assetsDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+      .map((entry) => {
+        const file = path.join(assetsDir, entry.name);
+        return { name: entry.name, size: fs.statSync(file).size };
+      })
+    : [];
+  assert(jsFiles.length > 0, 'dist/assets must contain JavaScript bundles.');
+
+  const totalBytes = jsFiles.reduce((total, file) => total + file.size, 0);
+  const budgetBytes = 346 * 1024;
+  assert(
+    totalBytes <= budgetBytes,
+    `dist/assets JavaScript totals ${totalBytes} bytes; budget is ${budgetBytes} bytes (346 KB).`,
+  );
+
+  const html = fs.readFileSync(indexPath, 'utf8');
+  const entryNames = new Set(
+    [...html.matchAll(/<script\b[^>]*\bsrc=(["'])([^"']+\.js(?:\?[^"']*)?)\1/gi)]
+      .map((match) => path.posix.basename(match[2].split('?')[0])),
+  );
+  const entryBundles = jsFiles.filter((file) => entryNames.has(file.name));
+  assert(entryBundles.length > 0, 'dist/index.html must reference a main JavaScript entry bundle in dist/assets.');
+  const lazyChunks = jsFiles.filter((file) => !entryNames.has(file.name));
+  assert(
+    lazyChunks.length >= 2 && lazyChunks.every((file) => file.size > 0),
+    'dist/assets must contain at least 2 non-empty lazy JavaScript chunks outside the main entry bundle.',
+  );
+}
 
 function report(mode) {
   if (failures.length > 0) {
