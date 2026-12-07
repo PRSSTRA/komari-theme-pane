@@ -20,7 +20,7 @@ import { NodeTableView } from './NodeTableView';
 
 export interface NodesSectionProps {
   onOpenDetail?: (nodeId: string, trigger: HTMLElement) => void;
-  onLogin?: () => void;
+  onLogin?: (invoker: HTMLButtonElement) => void;
   onResetFilters?: () => void;
 }
 
@@ -51,7 +51,7 @@ export function NodesSection({ onOpenDetail, onLogin, onResetFilters }: NodesSec
           </p>
           <TactileButton
             class="mt-1 inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-medium"
-            onClick={requestLogin}
+            onClick={(event) => requestLogin(event.currentTarget)}
           >
             <Icon name="log-in" class="size-4" />
             {currentLang === 'en' ? 'Sign in' : '登录'}

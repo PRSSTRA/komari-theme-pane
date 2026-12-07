@@ -10,6 +10,8 @@ import { ProbeStatusPopover } from './ProbeStatusPopover';
 export interface NavbarProps {
   probe?: ComponentChildren;
   onLogout?: () => void | Promise<void>;
+  onOpenManaged?: (invoker: HTMLButtonElement) => void;
+  onOpenAuth?: (invoker: HTMLButtonElement) => void;
 }
 
 const themeOptions = [
@@ -70,7 +72,7 @@ function useNavbarFitter() {
   return { headerRef, controlsRef };
 }
 
-export function Navbar({ probe, onLogout }: NavbarProps) {
+export function Navbar({ probe, onLogout, onOpenManaged, onOpenAuth }: NavbarProps) {
   const { headerRef, controlsRef } = useNavbarFitter();
   const isZh = lang.value === 'zh-CN';
   const toggleTheme = () => setAppearance(resolvedTheme.value === 'dark' ? 'light' : 'dark');
@@ -121,7 +123,10 @@ export function Navbar({ probe, onLogout }: NavbarProps) {
           data-tooltip={isZh ? '主题配置' : 'Theme settings'}
           aria-label={isZh ? '主题配置' : 'Theme settings'}
           class="sg-desktop-only-nav sg-nav-icon-btn inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-transparent px-3 text-xs font-medium"
-          onClick={() => toggleModal('drawer')}
+          onClick={(event) => {
+            if (onOpenManaged) onOpenManaged(event.currentTarget);
+            else toggleModal('drawer');
+          }}
         >
           <Icon name="sliders" class="h-3.5 w-3.5 shrink-0" />
           <span class="sg-nav-label">{isZh ? '主题配置' : 'Theme'}</span>
@@ -135,7 +140,10 @@ export function Navbar({ probe, onLogout }: NavbarProps) {
             data-tooltip={isZh ? '登录 Komari' : 'Sign in to Komari'}
             aria-label={isZh ? '登录 Komari' : 'Sign in to Komari'}
             class="sg-desktop-only-nav sg-nav-icon-btn inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-transparent px-3 text-xs font-medium"
-            onClick={() => toggleModal('auth')}
+            onClick={(event) => {
+              if (onOpenAuth) onOpenAuth(event.currentTarget);
+              else toggleModal('auth');
+            }}
           >
             <Icon name="log-in" class="h-3.5 w-3.5 shrink-0" />
             <span class="sg-nav-label">{isZh ? '登录' : 'Sign in'}</span>

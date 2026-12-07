@@ -13,11 +13,6 @@ const assert = (cond, msg) => {
   if (!cond) failures.push(msg);
 };
 
-if (process.argv.includes('--ts')) {
-  await checkTypeScript();
-  report('TS source');
-  process.exit(0);
-}
 
 // 1. Upstream Solid Glass stylesheet must stay untouched.
 const EXPECTED_SOLID_GLASS_SHA256 = 'c3c9e4e739f2b3f991d2412c07970f53df4a54f9d416ec3e8e1c0d5261e84bc3';
@@ -79,49 +74,17 @@ assert(
   'src/pane.css .sg-detail-header must not set min-height (avoids asymmetric vertical header padding inside .sg-spec-shell).'
 );
 
-// 4. Canvas vignette, concentric radius, and component shell contracts.
-const dashboardHtml = read('src/dashboard.html');
-const dashboardJs = read('src/dashboard.js');
+// 4. TypeScript/TSX DOM, radius, canvas, tooltip, and dialog contracts.
+await checkTypeScript();
 
-for (const [file, content] of [['src/dashboard.html', dashboardHtml], ['src/dashboard.js', dashboardJs]]) {
-  const arbitraryRadii = [...content.matchAll(/rounded-\[([^\]]+)\]/g)]
-    .map((m) => m[1])
-    .filter((v) => v !== '1.5px');
-  assert(
-    arbitraryRadii.length === 0,
-    `${file} contains magic pixel border-radius classes (${arbitraryRadii.join(', ')}); use Solid Glass radius tokens or concentric CSS rules.`
-  );
-}
-
-for (const name of ['fadeNetworkSlats', 'fadeDetailSlats']) {
-  const body = dashboardJs.match(new RegExp(`function ${name}\\([^\\n]+\\) \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? '';
-  const maskAt = body.indexOf('ctx.globalCompositeOperation = "destination-out"');
-  assert(
-    body.indexOf('ctx.save()') >= 0 && body.indexOf('ctx.save()') < maskAt &&
-      maskAt < body.indexOf('fillEasedVignette(') && body.indexOf('ctx.restore()') > body.lastIndexOf('fillEasedVignette('),
-    `src/dashboard.js ${name} must attenuate chart edges with destination-out without painting over the glass.`
-  );
-}
-
-assert(
-  !/sg-spec-shell[^"']*glass-panel/.test(dashboardJs),
-  'src/dashboard.js .sg-spec-shell cards must use bg-card (not glass-panel) so they match the server table shell.'
-);
-
-// 5. Komari integration boundaries (index.html + dashboard.html).
+// 5. Komari integration boundaries (index.html + App.tsx).
 const indexHtml = read('index.html');
+const appSource = read('src/App.tsx');
 assert(indexHtml.includes('<title>Komari Monitor</title>'), 'index.html must keep <title>Komari Monitor</title>.');
 assert(indexHtml.includes('A simple server monitor tool.'), 'index.html must keep the Komari meta description.');
 assert(/<body>/.test(indexHtml), 'index.html must keep a bare <body> tag for Komari injection.');
-assert(dashboardHtml.includes('Powered by Komari Monitor.'), 'src/dashboard.html must keep the Powered by Komari Monitor. footer.');
-for (const cls of ['km-layout', 'km-navbar', 'km-main', 'km-footer', 'km-node-display']) {
-  assert(dashboardHtml.includes(cls), `src/dashboard.html must preserve semantic class ${cls}.`);
-}
-for (const [id, cls] of [['auth-dialog', 'km-login-dialog'], ['detail-dialog', 'km-page-instance']]) {
-  const tag = dashboardHtml.match(new RegExp(`<[^>]+\\sid="${id}"[^>]*>`))?.[0];
-  const classes = tag?.match(/\sclass="([^"]*)"/)?.[1].split(/\s+/);
-  assert(classes?.includes(cls), `src/dashboard.html #${id} must have semantic class ${cls}.`);
-}
+assert(indexHtml.includes('src=\"/src/main.ts\"'), 'index.html must load /src/main.ts.');
+assert(appSource.includes('Powered by Komari Monitor.'), 'src/App.tsx must keep the Powered by Komari Monitor. footer.');
 
 // 6. Manifest, package.json, and package-lock.json consistency.
 const manifest = JSON.parse(read('komari-theme.json'));
