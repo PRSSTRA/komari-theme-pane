@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GlobalLoader } from '../src/canvas/loading-controller';
 import type { DevPreviewBridge, LoadingEffect } from '../src/core/types';
 import { buildPreviewDetailHistory, createPreviewNode, mountLoaderPreview } from '../src/dev/loader-preview';
@@ -7,6 +7,13 @@ import { MobileDock } from '../src/features/mobile/MobileDock';
 import { createDialogLifecycle } from '../src/features/mobile/dialogLifecycle';
 import { createMobileShell } from '../src/features/mobile/mobileShell';
 import { attachSheetSwipeDismiss } from '../src/features/mobile/useSheetSwipeDismiss';
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+    if (!this.isConnected || this.closest('[hidden]')) return [] as unknown as DOMRectList;
+    return [new DOMRect(0, 0, 1, 1)] as unknown as DOMRectList;
+  });
+});
 
 afterEach(() => {
   cleanup();
@@ -21,7 +28,7 @@ function touch(identifier: number, clientX: number, clientY: number, target: Eve
 }
 
 function dispatchTouch(
-  target: Element,
+  target: EventTarget,
   type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel',
   active: readonly Touch[],
   changed: readonly Touch[] = active,
@@ -102,16 +109,32 @@ describe('MobileDock', () => {
     shell.dispose();
   });
 
-  it('scrolls the active home tab to the top and respects reduced motion', () => {
+  it('resets scroll and reveals the dock when switching split tabs with reduced-motion support', () => {
+    const stage = document.createElement('div');
+    const dock = document.createElement('nav');
+    const surface = document.createElement('div');
+    surface.className = 'sg-mobile-dock-surface';
+    dock.append(surface);
+    document.body.append(stage, dock);
+    const mediaQuery = new EventTarget() as MediaQueryList;
+    Object.defineProperties(mediaQuery, {
+      matches: { value: true },
+      media: { value: '(test)' },
+    });
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
-    const media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
-    const view = render(<MobileDock tab="nodes" overviewMode="inline" onTabChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: '节点' }));
+    const reducedMotion = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
+    const shell = createMobileShell({ stage, dock, mediaQuery, tab: 'nodes', overviewMode: 'tab' });
+    const view = render(<MobileDock tab="nodes" overviewMode="tab" onTabChange={shell.setTab} />);
+    shell.setDockHidden(true);
+    fireEvent.click(screen.getByRole('button', { name: '概览' }));
+    expect(stage.dataset.mobileTab).toBe('overview');
+    expect(dock.dataset.dockHidden).toBe('false');
     expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'smooth' });
-    media.mockReturnValue({ matches: true } as MediaQueryList);
+    reducedMotion.mockReturnValue({ matches: true } as MediaQueryList);
+    view.rerender(<MobileDock tab="overview" overviewMode="tab" onTabChange={shell.setTab} />);
     fireEvent.click(screen.getByRole('button', { name: '节点' }));
     expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'auto' });
-    view.unmount();
+    shell.dispose();
   });
 });
 
@@ -255,7 +278,7 @@ describe('mobile shell lifecycle', () => {
     field.focus();
     shell.closeSheet(sheet);
     expect(document.activeElement).toBe(field);
-    vi.advanceTimersByTime(170);
+    vi.advanceTimersByTime(520);
     expect(document.activeElement).toBe(invoker);
 
     shell.setDockHidden(true);
@@ -289,7 +312,7 @@ describe('mobile shell lifecycle', () => {
     lifecycle.dismiss();
     expect(dialog.dataset.open).toBe('false');
     expect(dialog.open).toBe(true);
-    vi.advanceTimersByTime(170);
+    vi.advanceTimersByTime(520);
     expect(dialog.open).toBe(false);
     lifecycle.present(secondInvoker);
     field.focus();
@@ -385,6 +408,68 @@ describe('mobile shell lifecycle', () => {
     scrollY = 100;
     window.dispatchEvent(new Event('scroll'));
     expect(frame).toBeUndefined();
+  });
+
+  it('reveals a hidden dock from wheel and upward touch intent at an unchanged page bottom', () => {
+    const stage = document.createElement('div');
+    const dock = document.createElement('nav');
+    const surface = document.createElement('div');
+    surface.className = 'sg-mobile-dock-surface';
+    dock.append(surface);
+    document.body.append(stage, dock);
+    const media = new EventTarget() as MediaQueryList;
+    Object.defineProperties(media, {
+      matches: { value: true },
+      media: { value: '(test)' },
+    });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 1_000 });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 1_600 });
+    const shell = createMobileShell({ stage, dock, mediaQuery: media });
+    shell.setDockHidden(true);
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: 24 }));
+    expect(dock.dataset.dockHidden).toBe('false');
+    shell.setDockHidden(true);
+    dispatchTouch(window, 'touchstart', [touch(8, 20, 500, window)]);
+    dispatchTouch(window, 'touchmove', [touch(8, 22, 460, window)]);
+    expect(dock.dataset.dockHidden).toBe('false');
+    shell.dispose();
+  });
+
+  it('syncs an iOS dock with visualViewport changes and removes both viewport listeners', () => {
+    const stage = document.createElement('div');
+    const dock = document.createElement('nav');
+    const surface = document.createElement('div');
+    surface.className = 'sg-mobile-dock-surface';
+    dock.append(surface);
+    document.body.append(stage, dock);
+    let viewportHeight = 600;
+    const viewport = new EventTarget() as VisualViewport;
+    Object.defineProperties(viewport, {
+      height: { get: () => viewportHeight },
+      offsetTop: { value: 0 },
+    });
+    vi.stubGlobal('visualViewport', viewport);
+    const removeListener = vi.spyOn(viewport, 'removeEventListener');
+    const media = new EventTarget() as MediaQueryList;
+    Object.defineProperties(media, {
+      matches: { value: true },
+      media: { value: '(test)' },
+    });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 300 });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 1_600 });
+    const shell = createMobileShell({ stage, dock, mediaQuery: media, isIOSSafari: true });
+    shell.setDockHidden(true);
+    viewportHeight = 500;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(dock.dataset.dockHidden).toBe('false');
+    expect(dock.style.getPropertyValue('--sg-dock-viewport-offset')).toBe('100px');
+    expect(dock.style.transform).toContain('-100px');
+    shell.dispose();
+    expect(removeListener).toHaveBeenCalledWith('resize', expect.any(Function));
+    expect(removeListener).toHaveBeenCalledWith('scroll', expect.any(Function));
+    expect(dock.style.getPropertyValue('--sg-dock-viewport-offset')).toBe('');
   });
 });
 

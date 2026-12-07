@@ -29,6 +29,7 @@ import { createDialogLifecycle, type DialogLifecycleController } from '../mobile
 
 export interface ThemeDrawerProps {
   readonly open: boolean;
+  readonly invoker?: HTMLElement | null;
   readonly loggedIn: boolean;
   readonly nodes: readonly NormalizedNode[];
   readonly settings: SiteManagedSettings;
@@ -84,6 +85,7 @@ interface ManagedDraft {
 
 export function ThemeDrawer({
   open,
+  invoker,
   loggedIn,
   nodes,
   settings,
@@ -105,19 +107,24 @@ export function ThemeDrawer({
   const panelRef = useRef<HTMLElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const lifecycleRef = useRef<DialogLifecycleController | null>(null);
+  const invokerRef = useRef(invoker);
   const initializedOpenRef = useRef(false);
   const onOpenChangeRef = useRef(onOpenChange);
+  const previousLoggedInRef = useRef(loggedIn);
   const [display, setDisplay] = useState(displayPreferences);
   const [managed, setManaged] = useState<ManagedDraft>(() => draftFrom(settings, mobileWordmarkDefault));
   const [overlapMode, setOverlapMode] = useState<MapOverlapMode>(() => storedOverlapMode(mapOverlapMode));
+  const [previewEffect, setPreviewEffect] = useState<LoadingEffect>(settings.loading_effect);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
   onOpenChangeRef.current = onOpenChange;
+  invokerRef.current = invoker;
 
   useEffect(() => {
     if (open && !initializedOpenRef.current) {
       setDisplay(displayPreferences);
       setManaged(draftFrom(settings, mobileWordmarkDefault));
+      setPreviewEffect(settings.loading_effect);
       setOverlapMode(storedOverlapMode(mapOverlapMode));
       setStatus('');
     }
@@ -127,6 +134,14 @@ export function ThemeDrawer({
   useEffect(() => {
     if (open) setDisplay(displayPreferences);
   }, [open, displayPreferences]);
+
+  useEffect(() => {
+    if (loggedIn && !previousLoggedInRef.current) {
+      setManaged(draftFrom(settings, mobileWordmarkDefault));
+      setStatus('');
+    }
+    previousLoggedInRef.current = loggedIn;
+  }, [loggedIn, settings, mobileWordmarkDefault]);
 
 
   useEffect(() => {
@@ -149,7 +164,7 @@ export function ThemeDrawer({
   useEffect(() => {
     const lifecycle = lifecycleRef.current;
     if (!lifecycle) return;
-    if (open) lifecycle.present();
+    if (open) lifecycle.present(invokerRef.current);
     else lifecycle.dismiss();
   }, [open]);
 
@@ -164,8 +179,13 @@ export function ThemeDrawer({
     setDisplay((current) => ({ ...current, ...changes }));
     onDisplayChange?.(changes);
   };
-  const selectEffect = (effect: LoadingEffect): void => {
+  const selectManagedEffect = (effect: LoadingEffect): void => {
+    if (!loggedIn) return;
     setManaged((current) => ({ ...current, loadingEffect: effect }));
+  };
+  const selectPreviewEffect = (effect: LoadingEffect): void => {
+    if (loggedIn) return;
+    setPreviewEffect(effect);
   };
   const selectOverlapMode = (mode: MapOverlapMode): void => {
     setOverlapMode(mode);
@@ -249,10 +269,13 @@ export function ThemeDrawer({
           <section class="border space-y-2.5 rounded-md p-3.5" aria-labelledby="loading-effect-title">
             <h2 id="loading-effect-title" class="flex items-center gap-1.5 text-xs font-semibold tracking-tight"><Icon name="activity" class="h-3.5 w-3.5 text-muted-foreground" />{bilingual(lang, '加载动画', 'Loading animation')}</h2>
             <div ref={previewRef} class="grid grid-cols-2 gap-2">
-              {LOADING_EFFECTS.map((effect) => <button key={effect} type="button" data-loading-effect={effect} data-selected={String(managed.loadingEffect === effect)} aria-pressed={managed.loadingEffect === effect} class="rounded-sm border relative h-14 overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => selectEffect(effect)}>
-                <canvas aria-hidden="true" class="absolute inset-0 h-full w-full" />
-                <span class="relative z-10 px-2 text-[10.5px] font-medium">{lang === 'zh-CN' ? EFFECT_META[effect].zh : EFFECT_META[effect].en}</span>
-              </button>)}
+              {LOADING_EFFECTS.map((effect) => {
+                const selected = loggedIn ? managed.loadingEffect === effect : previewEffect === effect;
+                return <button key={effect} type="button" data-loading-effect={effect} data-selected={String(selected)} aria-pressed={selected} class="rounded-sm border relative h-14 overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => loggedIn ? selectManagedEffect(effect) : selectPreviewEffect(effect)}>
+                  <canvas aria-hidden="true" class="absolute inset-0 h-full w-full" />
+                  <span class="relative z-10 px-2 text-[10.5px] font-medium">{lang === 'zh-CN' ? EFFECT_META[effect].zh : EFFECT_META[effect].en}</span>
+                </button>;
+              })}
             </div>
           </section>
 

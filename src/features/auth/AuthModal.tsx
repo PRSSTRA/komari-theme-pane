@@ -19,6 +19,7 @@ import { createDialogLifecycle, type DialogLifecycleController } from '../mobile
 
 export interface AuthModalProps {
   readonly open: boolean;
+  readonly invoker?: HTMLElement | null;
   readonly lang?: LangCode;
   readonly secure?: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -30,6 +31,7 @@ const INPUT_CLASS = 'rounded-lg border transition-colors h-9 w-full px-3 text-xs
 
 export function AuthModal({
   open,
+  invoker,
   lang = 'zh-CN',
   secure = typeof window === 'undefined' || window.isSecureContext !== false,
   onOpenChange,
@@ -43,11 +45,13 @@ export function AuthModal({
   const wasOpenRef = useRef(false);
   const openRef = useRef(open);
   const onOpenChangeRef = useRef(onOpenChange);
+  const invokerRef = useRef(invoker);
   const stateRef = useRef<LoginMachineState>(createLoginState());
   const [state, setState] = useState(stateRef.current);
 
   onOpenChangeRef.current = onOpenChange;
   openRef.current = open;
+  invokerRef.current = invoker;
   const replaceState = (next: LoginMachineState): void => {
     stateRef.current = next;
     setState(next);
@@ -83,7 +87,7 @@ export function AuthModal({
     const lifecycle = lifecycleRef.current;
     if (!dialog || !lifecycle) return;
     if (open) {
-      lifecycle.present();
+      lifecycle.present(invokerRef.current);
     } else if (wasOpenRef.current) {
       lifecycle.dismiss();
       dialog.returnValue = '';

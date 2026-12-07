@@ -104,6 +104,10 @@ beforeEach(() => {
   preview.destroy.mockClear();
   preview.redrawAll.mockClear();
   preview.mount.mockClear();
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+    if (!this.isConnected || this.closest('[hidden]')) return [] as unknown as DOMRectList;
+    return [new DOMRect(0, 0, 1, 1)] as unknown as DOMRectList;
+  });
   drawerProps.onOpenChange.mockClear();
 });
 
@@ -220,6 +224,32 @@ describe('AuthModal', () => {
     expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('');
   });
 
+  it('returns focus to an explicit invoker when body was active on open', () => {
+    vi.useFakeTimers();
+    const invoker = document.createElement('button');
+    document.body.append(invoker);
+    const view = render(<AuthModal open invoker={invoker} lang="en" onOpenChange={vi.fn()} />);
+    view.rerender(<AuthModal open={false} invoker={invoker} lang="en" onOpenChange={vi.fn()} />);
+    vi.runAllTimers();
+    expect(document.activeElement).toBe(invoker);
+  });
+
+  it('falls back to the visible admin entry when the login invoker is removed', () => {
+    vi.useFakeTimers();
+    const invoker = document.createElement('button');
+    const admin = document.createElement('a');
+    invoker.id = 'btn-login';
+    admin.id = 'btn-admin';
+    admin.href = '/admin';
+    document.body.append(invoker);
+    const view = render(<AuthModal open invoker={invoker} lang="en" onOpenChange={vi.fn()} />);
+    invoker.remove();
+    document.body.append(admin);
+    view.rerender(<AuthModal open={false} invoker={invoker} lang="en" onOpenChange={vi.fn()} />);
+    vi.runAllTimers();
+    expect(document.activeElement).toBe(admin);
+  });
+
   it('routes a real empty submit through field validation and keeps the legacy input hooks', () => {
     const { container } = render(<AuthModal open lang="en" onOpenChange={vi.fn()} />);
     const form = container.querySelector<HTMLFormElement>('#auth-dialog') as HTMLFormElement;
@@ -256,14 +286,33 @@ describe('AuthModal', () => {
     });
   }
 
-  it('keeps the dialog open through its exit transition', () => {
+  it('waits for a 400ms exit animation instead of truncating it at 170ms', async () => {
     vi.useFakeTimers();
     const view = render(<AuthModal open lang="en" onOpenChange={vi.fn()} />);
     const dialog = view.container.querySelector<HTMLDialogElement>('#auth-modal') as HTMLDialogElement;
+    const panel = view.container.querySelector<HTMLFormElement>('#auth-dialog') as HTMLFormElement;
+    const outer = deferredValue<void>();
+    const inner = deferredValue<void>();
+    window.setTimeout(outer.resolve, 200);
+    window.setTimeout(inner.resolve, 400);
+    vi.spyOn(dialog, 'getAnimations').mockReturnValue([{
+      effect: { getComputedTiming: () => ({ endTime: 200 }) },
+      finished: outer.promise,
+    } as unknown as Animation]);
+    vi.spyOn(panel, 'getAnimations').mockReturnValue([{
+      effect: { getComputedTiming: () => ({ endTime: 400 }) },
+      finished: inner.promise,
+    } as unknown as Animation]);
+    const close = vi.spyOn(dialog, 'close');
     view.rerender(<AuthModal open={false} lang="en" onOpenChange={vi.fn()} />);
     expect(dialog.dataset.open).toBe('false');
+    await vi.advanceTimersByTimeAsync(170);
+    expect(close).not.toHaveBeenCalled();
     expect(dialog.open).toBe(true);
-    vi.advanceTimersByTime(170);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(close).toHaveBeenCalledOnce();
     expect(dialog.open).toBe(false);
   });
 
@@ -303,6 +352,29 @@ describe('ThemeDrawer', () => {
     expect(screen.queryByText('站点内容')).toBeNull();
     expect(screen.queryByText('置顶服务器')).toBeNull();
     expect(screen.queryByText('保存主题配置')).toBeNull();
+  });
+
+  it('light-dismisses outside the panel even when closedBy is supported', async () => {
+    const prototype = HTMLDialogElement.prototype as HTMLDialogElement & { closedBy?: string };
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'closedBy');
+    Object.defineProperty(prototype, 'closedBy', { configurable: true, writable: true, value: 'any' });
+    try {
+      const onOpenChange = vi.fn();
+      const { container } = render(<ThemeDrawer {...drawerProps} onOpenChange={onOpenChange} />);
+      const dialog = container.querySelector<HTMLDialogElement>('#managed-drawer') as HTMLDialogElement;
+      const panel = container.querySelector<HTMLElement>('#managed-drawer-panel') as HTMLElement;
+      await waitFor(() => expect(dialog.open).toBe(true));
+      fireEvent.pointerDown(panel);
+      fireEvent.pointerUp(panel);
+      expect(onOpenChange).not.toHaveBeenCalled();
+      fireEvent.pointerDown(dialog);
+      fireEvent.pointerUp(dialog);
+      expect(onOpenChange).toHaveBeenCalledOnce();
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    } finally {
+      if (descriptor) Object.defineProperty(prototype, 'closedBy', descriptor);
+      else Reflect.deleteProperty(prototype, 'closedBy');
+    }
   });
 
   it('saves manifest-compatible managed settings for logged-in administrators', async () => {
@@ -372,6 +444,17 @@ describe('ThemeDrawer', () => {
     expect(saveSettings.mock.calls[0]?.[0].loading_effect).toBe('radar');
     expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBe('radar');
     expect(onLoadingEffectChange).toHaveBeenCalledWith('radar');
+  });
+
+  it('does not carry a guest effect preview into the managed draft after login', async () => {
+    const saveSettings = vi.fn(async (_changes: RawThemeSettings) => undefined);
+    const view = render(<ThemeDrawer {...drawerProps} saveSettings={saveSettings} />);
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('[data-loading-effect="radar"]') as HTMLButtonElement);
+    expect(view.container.querySelector('[data-loading-effect="radar"]')?.getAttribute('aria-pressed')).toBe('true');
+    view.rerender(<ThemeDrawer {...drawerProps} loggedIn saveSettings={saveSettings} />);
+    fireEvent.click(screen.getByText('保存主题配置'));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledOnce());
+    expect(saveSettings.mock.calls[0]?.[0].loading_effect).toBe(SITE_SETTINGS.loading_effect);
   });
 
   it('persists the map overlap strategy and exposes only the glass tooltip on pin ordering', () => {

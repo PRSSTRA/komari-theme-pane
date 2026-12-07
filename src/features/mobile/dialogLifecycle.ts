@@ -58,7 +58,53 @@ function unregisterInert(stage: HTMLElement, dialog: HTMLDialogElement): void {
 }
 
 function focusable(element: HTMLElement | null): element is HTMLElement {
-  return Boolean(element?.isConnected && !element.matches(':disabled, [inert], [aria-hidden="true"]'));
+  if (!element?.isConnected || element === element.ownerDocument.body) return false;
+  for (let current: HTMLElement | null = element; current; current = current.parentElement) {
+    if (
+      current.hidden
+      || current.inert
+      || current.getAttribute('aria-hidden') === 'true'
+      || current.matches(':disabled')
+    ) return false;
+    const style = current.ownerDocument.defaultView?.getComputedStyle(current);
+    if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse') {
+      return false;
+    }
+  }
+  return element.getClientRects().length > 0;
+}
+
+function fallbackFocus(dialog: HTMLDialogElement): HTMLElement | null {
+  const selectors = [
+    '#btn-admin',
+    '#dock-btn-admin',
+    'a[href="/admin"]',
+    '#search-input',
+    'header input',
+    'header button',
+    'header a[href]',
+  ];
+  for (const selector of selectors) {
+    const candidate = dialog.ownerDocument.querySelector<HTMLElement>(selector);
+    if (candidate && !dialog.contains(candidate) && focusable(candidate)) return candidate;
+  }
+  return null;
+}
+
+function animationEnd(animation: Animation): number {
+  const endTime = animation.effect?.getComputedTiming().endTime;
+  return typeof endTime === 'number' && Number.isFinite(endTime) ? Math.max(0, endTime) : 0;
+}
+
+function closingAnimations(dialog: HTMLDialogElement, panel: HTMLElement): Animation[] {
+  const animations = new Set<Animation>();
+  if (typeof dialog.getAnimations === 'function') {
+    for (const animation of dialog.getAnimations({ subtree: true })) animations.add(animation);
+  }
+  if (panel !== dialog && typeof panel.getAnimations === 'function') {
+    for (const animation of panel.getAnimations({ subtree: true })) animations.add(animation);
+  }
+  return [...animations];
 }
 
 export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLifecycleController {
@@ -72,6 +118,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
   let viewportListening = false;
   let disposed = false;
   let pressedOutside = false;
+  let closeRequestedSession: number | null = null;
   const pendingClose: PendingClose[] = [];
 
   const clearOpening = (): void => {
@@ -128,9 +175,14 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
   };
   const restoreFocus = (sessionId: number): void => {
     if (sessionId !== currentSession || dialog.open) return;
-    const target = invoker;
+    const target = focusable(invoker) ? invoker : fallbackFocus(dialog);
     invoker = null;
-    if (focusable(target)) target.focus({ preventScroll: true });
+    target?.focus({ preventScroll: true });
+  };
+  const requestCloseOnce = (): void => {
+    if (disposed || closeRequestedSession === currentSession) return;
+    closeRequestedSession = currentSession;
+    options.onRequestClose?.();
   };
   const completeClose = (entry: PendingClose): void => {
     if (entry.sessionId !== currentSession || dialog.open) return;
@@ -138,7 +190,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     dialog.returnValue = '';
     clearSheetState();
     restoreFocus(entry.sessionId);
-    if (!entry.managed) options.onRequestClose?.();
+    if (!entry.managed) requestCloseOnce();
   };
   const nativeClose = (): void => {
     const entry = pendingClose.shift() ?? { sessionId: currentSession, managed: false };
@@ -164,10 +216,17 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     clearOpening();
     clearCloseTimer();
     dialog.dataset.open = 'false';
-    const animations = typeof dialog.getAnimations === 'function'
-      ? dialog.getAnimations({ subtree: true }) : [];
-    const timeout = sheetMode() ? (animations.length ? 480 : 420) : 170;
-    closeTimer = view.setTimeout(() => finishClose(sessionId), timeout);
+    if (view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      finishClose(sessionId);
+      return;
+    }
+    const animations = closingAnimations(dialog, panel);
+    const longestAnimation = animations.reduce(
+      (longest, animation) => Math.max(longest, animationEnd(animation)),
+      0,
+    );
+    const fallback = Math.min(5_000, Math.max(520, Math.ceil(longestAnimation) + 80));
+    closeTimer = view.setTimeout(() => finishClose(sessionId), fallback);
     if (animations.length > 0) {
       void Promise.allSettled(animations.map((animation) => animation.finished))
         .then(() => finishClose(sessionId));
@@ -178,11 +237,13 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     if (disposed) return currentSession;
     currentSession += 1;
     closingSession = null;
+    closeRequestedSession = null;
     clearOpening();
     clearCloseTimer();
     const active = dialog.ownerDocument.activeElement;
-    if (nextInvoker !== undefined) invoker = nextInvoker;
-    else if (active instanceof HTMLElement && !dialog.contains(active)) invoker = active;
+    invoker = nextInvoker !== undefined
+      ? nextInvoker
+      : active instanceof HTMLElement && !dialog.contains(active) ? active : null;
     dialog.dataset.open = 'false';
     const iosSheet = sheetMode();
     if (!dialog.open) {
@@ -218,7 +279,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
 
   const requestClose = (event: Event): void => {
     event.preventDefault();
-    options.onRequestClose?.();
+    requestCloseOnce();
   };
   const outside = (event: PointerEvent): boolean => {
     if (panel.contains(event.target instanceof Node ? event.target : null)) return false;
@@ -229,17 +290,15 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
   };
   const pointerDown = (event: PointerEvent): void => { pressedOutside = outside(event); };
   const pointerUp = (event: PointerEvent): void => {
-    if (pressedOutside && outside(event)) options.onRequestClose?.();
+    if (pressedOutside && outside(event)) requestCloseOnce();
     pressedOutside = false;
   };
-  const dialogPrototype = view.HTMLDialogElement?.prototype;
-  const needsLightDismissFallback = !dialogPrototype || !('closedBy' in dialogPrototype);
+  const pointerCancel = (): void => { pressedOutside = false; };
   dialog.addEventListener('cancel', requestClose);
   dialog.addEventListener('close', nativeClose);
-  if (needsLightDismissFallback) {
-    dialog.addEventListener('pointerdown', pointerDown);
-    dialog.addEventListener('pointerup', pointerUp);
-  }
+  dialog.addEventListener('pointerdown', pointerDown);
+  dialog.addEventListener('pointerup', pointerUp);
+  dialog.addEventListener('pointercancel', pointerCancel);
 
   const dispose = (): void => {
     if (disposed) return;
@@ -251,12 +310,14 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     dialog.removeEventListener('close', nativeClose);
     dialog.removeEventListener('pointerdown', pointerDown);
     dialog.removeEventListener('pointerup', pointerUp);
+    dialog.removeEventListener('pointercancel', pointerCancel);
     clearSheetState();
     if (dialog.open) {
       if (typeof dialog.close === 'function') dialog.close();
       else dialog.removeAttribute('open');
     }
-    if (focusable(invoker)) invoker.focus({ preventScroll: true });
+    const target = focusable(invoker) ? invoker : fallbackFocus(dialog);
+    target?.focus({ preventScroll: true });
     invoker = null;
     pendingClose.length = 0;
   };

@@ -105,12 +105,12 @@ export function MobileDock({
 }: MobileDockProps) {
   const labels = { ...DEFAULT_LABELS, ...labelOverrides };
   const activeTab: MobileTab = overviewMode === 'inline' || !hasHero ? 'nodes' : tab;
-  const selectNodes = (): void => {
-    if (overviewMode === 'inline' || activeTab === 'nodes') {
+  const selectTab = (next: MobileTab): void => {
+    if (next !== activeTab || overviewMode === 'inline') {
       const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
       window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
     }
-    onTabChange('nodes');
+    onTabChange(next);
   };
   return (
     <nav
@@ -126,7 +126,7 @@ export function MobileDock({
           label={labels.nodes}
           tab="nodes"
           active={activeTab === 'nodes'}
-          onClick={selectNodes}
+          onClick={() => selectTab('nodes')}
         />
         <DockButton
           id="dock-tab-overview"
@@ -135,7 +135,7 @@ export function MobileDock({
           tab="overview"
           hidden={overviewMode === 'inline' || !hasHero}
           active={activeTab === 'overview'}
-          onClick={() => onTabChange('overview')}
+          onClick={() => selectTab('overview')}
         />
         {onOpenManaged && (
           <DockButton
