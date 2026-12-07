@@ -7,6 +7,7 @@ import { bilingual } from '../../core/i18n';
 import type { DetailTab, HistoryHours, LangCode, LoadingEffect, NormalizedNode, ResolvedTheme } from '../../core/types';
 import { Icon } from '../../ui/icons';
 import { SegmentedTabs } from '../../ui/primitives';
+import { buildPingReadout } from './detailReadout';
 
 export type DetailHistoryStatus = 'loading' | 'ready' | 'error';
 
@@ -286,18 +287,19 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
         time = bucketTime(sample.load.buckets, index, modelRef.current.lang);
         items.push(`CPU ${sample.load.cpu[index]?.toFixed(1) ?? '—'}%`, `RAM ${sample.load.ram[index]?.toFixed(1) ?? '—'}%`);
       } else {
-        const allSeries = sample.ping ?? [];
-        const activeFocus = modelRef.current.focus;
-        const visibleSeries = activeFocus >= 0 && allSeries[activeFocus] ? [allSeries[activeFocus]] : allSeries;
-        for (const series of visibleSeries) {
-          const index = bucketIndex(series.buckets, column);
-          time = bucketTime(series.buckets, index, modelRef.current.lang);
-          const loss = series.losses[index];
-          const value = loss !== null && loss !== undefined && loss >= 100
-            ? bilingual(modelRef.current.lang, '超时', 'Timeout')
-            : series.values[index] == null ? '—' : `${Math.round(series.values[index]!)}ms`;
-          items.push(`${series.name} ${value}${loss != null && loss > 0 && loss < 100 ? ` (${loss.toFixed(1)}%)` : ''}`);
-        }
+        const model = modelRef.current;
+        const readout = buildPingReadout({
+          series: sample.ping ?? [],
+          trackBounds: meta.trackBounds,
+          column,
+          plotColumns: meta.plotColumns,
+          focus: model.focus,
+          historyStart: model.history?.startTime ?? 0,
+          historyEnd: model.history?.endTime ?? 0,
+          lang: model.lang,
+        });
+        time = readout.time;
+        items.push(...readout.items);
       }
       setTip({ left: Math.max(8, Math.min(canvas.clientWidth - 190, x + 8)), top: Math.max(4, meta.gridTopY - 2), text: `${time} | ${items.join(' · ')}` });
     };

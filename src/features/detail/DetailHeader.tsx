@@ -8,25 +8,34 @@ import { NodeBadge } from '../../ui/primitives';
 import { TactileButton } from '../../ui/tactile';
 
 export interface DetailHeaderProps {
+  readonly open: boolean;
+  readonly presentationId: number;
   readonly node: NormalizedNode;
   readonly lang: LangCode;
   readonly loggedIn: boolean;
   readonly pinned?: boolean;
   readonly onPinnedChange?: (pinned: boolean) => void;
   readonly onClose: () => void;
-  readonly copyLink?: (nodeId: string, host: HTMLElement | null) => Promise<boolean>;
+  readonly copyLink?: (nodeId: string, host: HTMLElement | null, isCurrent?: () => boolean) => Promise<boolean>;
 }
 
 type CopyState = 'idle' | 'copied' | 'failed';
+interface CopyFeedback { readonly state: CopyState; readonly presentationId: number }
 
 export function DetailHeader({
-  node, lang, loggedIn, pinned = false, onPinnedChange, onClose,
-  copyLink = (nodeId, host) => copyInstanceLink(nodeId, { host }),
+  open, presentationId, node, lang, loggedIn, pinned = false, onPinnedChange, onClose,
+  copyLink = (nodeId, host, isCurrent) => copyInstanceLink(nodeId, { host, isCurrent }),
 }: DetailHeaderProps) {
   const rootRef = useRef<HTMLElement>(null);
   const attemptRef = useRef(0);
+  const openRef = useRef(open);
+  const presentationRef = useRef(presentationId);
+  const nodeRef = useRef(node.uuid);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [copyState, setCopyState] = useState<CopyState>('idle');
+  const [feedback, setFeedback] = useState<CopyFeedback>({ state: 'idle', presentationId });
+  openRef.current = open;
+  presentationRef.current = presentationId;
+  nodeRef.current = node.uuid;
 
   useEffect(() => () => {
     attemptRef.current += 1;
@@ -34,21 +43,33 @@ export function DetailHeader({
   }, []);
   useEffect(() => {
     attemptRef.current += 1;
-    setCopyState('idle');
-  }, [node.uuid]);
+    clearTimeout(timerRef.current ?? undefined);
+    timerRef.current = null;
+    setFeedback({ state: 'idle', presentationId });
+  }, [open, presentationId, node.uuid]);
 
   const copy = async (): Promise<void> => {
+    if (!openRef.current) return;
     const attempt = ++attemptRef.current;
+    const session = presentationId;
+    const nodeId = node.uuid;
+    const isCurrent = (): boolean => openRef.current
+      && session === presentationRef.current
+      && nodeId === nodeRef.current
+      && attempt === attemptRef.current;
     clearTimeout(timerRef.current ?? undefined);
-    setCopyState('idle');
+    timerRef.current = null;
+    setFeedback({ state: 'idle', presentationId: session });
     let copied = false;
-    try { copied = await copyLink(node.uuid, rootRef.current); } catch { copied = false; }
-    if (attempt !== attemptRef.current) return;
-    setCopyState(copied ? 'copied' : 'failed');
+    try { copied = await copyLink(nodeId, rootRef.current, isCurrent); } catch { copied = false; }
+    if (!isCurrent()) return;
+    setFeedback({ state: copied ? 'copied' : 'failed', presentationId: session });
     timerRef.current = setTimeout(() => {
-      if (attempt === attemptRef.current) setCopyState('idle');
+      if (isCurrent()) setFeedback({ state: 'idle', presentationId: session });
     }, 1600);
   };
+
+  const copyState = open && feedback.presentationId === presentationId ? feedback.state : 'idle';
 
   const status = node.online === null ? '—' : node.online
     ? bilingual(lang, '在线', 'Online') : bilingual(lang, '离线', 'Offline');

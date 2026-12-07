@@ -29,12 +29,13 @@ export interface DetailModalProps {
   readonly initialHours?: HistoryHours;
   readonly loadingEffect?: LoadingEffect;
   readonly featuredPingTasks?: ReadonlyMap<number, number>;
+  readonly invoker?: HTMLElement | null;
   readonly onOpenChange: (open: boolean) => void;
   readonly onPinnedChange?: (nodeId: string, pinned: boolean) => void;
   readonly onTabChange?: (tab: DetailTab) => void;
   readonly onHoursChange?: (hours: HistoryHours) => void;
   readonly fetchHistory?: DetailHistoryFetcher;
-  readonly copyLink?: (nodeId: string, host: HTMLElement | null) => Promise<boolean>;
+  readonly copyLink?: (nodeId: string, host: HTMLElement | null, isCurrent?: () => boolean) => Promise<boolean>;
 }
 
 const HISTORY_TABS: readonly DetailTab[] = ['load', 'ping'];
@@ -61,16 +62,17 @@ async function fetchNodeHistory(
 
 export function DetailModal({
   open, node, loggedIn, lang = 'zh-CN', theme = 'dark', frames = [], pinned = false,
-  hasPing, initialTab = 'load', initialHours = 6, loadingEffect, featuredPingTasks,
+  hasPing, initialTab = 'load', initialHours = 6, loadingEffect, featuredPingTasks, invoker,
   onOpenChange, onPinnedChange, onTabChange, onHoursChange,
   fetchHistory = fetchNodeHistory,
-  copyLink = (nodeId, host) => copyInstanceLink(nodeId, { host }),
+  copyLink = (nodeId, host, isCurrent) => copyInstanceLink(nodeId, { host, isCurrent }),
 }: DetailModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const lifecycleRef = useRef<DialogLifecycleController | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const cacheRef = useRef(new Map<string, LoadHistory | PingHistory>());
+  const failedKeysRef = useRef(new Set<string>());
   const fetcherRef = useRef(fetchHistory);
   const sequenceRef = useRef(0);
   const wasOpenRef = useRef(false);
@@ -84,11 +86,13 @@ export function DetailModal({
   const [pingAvailable, setPingAvailable] = useState(hasPing === true);
   const [status, setStatus] = useState<DetailHistoryStatus>('loading');
   const [history, setHistory] = useState<LoadHistory | PingHistory>();
+  const [presentationId, setPresentationId] = useState(0);
   onOpenChangeRef.current = onOpenChange;
   tabRef.current = tab;
   if (fetcherRef.current !== fetchHistory) {
     fetcherRef.current = fetchHistory;
     cacheRef.current.clear();
+    failedKeysRef.current.clear();
   }
 
   const dismiss = (): void => {
@@ -130,7 +134,7 @@ export function DetailModal({
   useEffect(() => {
     const lifecycle = lifecycleRef.current;
     if (!lifecycle) return;
-    if (open) lifecycle.present();
+    if (open) setPresentationId(lifecycle.present(invoker));
     else if (wasOpenRef.current) lifecycle.dismiss();
     wasOpenRef.current = open;
   }, [open]);
@@ -143,10 +147,11 @@ export function DetailModal({
     const sequence = ++sequenceRef.current;
     requestRef.current = controller;
     const cache = cacheRef.current;
+    const failedKeys = failedKeysRef.current;
     const activeKey = historyKey(currentNode.uuid, tab, hours);
     const cachedActive = cache.get(activeKey);
     setHistory(cachedActive);
-    setStatus(cachedActive ? 'ready' : 'loading');
+    setStatus(cachedActive ? 'ready' : failedKeys.has(activeKey) ? 'error' : 'loading');
 
     const applyPingCapability = (ping: PingHistory): void => {
       if (ping.series.length > 0) pingCapabilityRef.current = true;
@@ -177,6 +182,7 @@ export function DetailModal({
     for (const requestTab of HISTORY_TABS) {
       const key = historyKey(currentNode.uuid, requestTab, hours);
       if (cache.has(key)) continue;
+      failedKeys.delete(key);
       void fetchHistory(
         currentNode.uuid,
         hours,
@@ -185,8 +191,9 @@ export function DetailModal({
         featuredPingTasks,
       ).then(
         (result) => {
-          cache.set(key, result);
           if (controller.signal.aborted || sequence !== sequenceRef.current) return;
+          cache.set(key, result);
+          failedKeys.delete(key);
           if (requestTab === 'ping' && isPingHistory(result)) applyPingCapability(result);
           if (tabRef.current === requestTab) {
             setHistory(result);
@@ -196,6 +203,7 @@ export function DetailModal({
         (error: unknown) => {
           if (controller.signal.aborted || sequence !== sequenceRef.current) return;
           if (error instanceof DOMException && error.name === 'AbortError') return;
+          failedKeys.add(key);
           if (tabRef.current === requestTab) setStatus('error');
         },
       );
@@ -213,9 +221,10 @@ export function DetailModal({
     tabTouchedRef.current = true;
     tabRef.current = next;
     setTab(next);
-    const cached = node ? cacheRef.current.get(historyKey(node.uuid, next, hours)) : undefined;
+    const key = node ? historyKey(node.uuid, next, hours) : '';
+    const cached = key ? cacheRef.current.get(key) : undefined;
     setHistory(cached);
-    setStatus(cached ? 'ready' : 'loading');
+    setStatus(cached ? 'ready' : key && failedKeysRef.current.has(key) ? 'error' : 'loading');
     onTabChange?.(next);
   };
   const changeHours = (next: HistoryHours): void => {
@@ -231,7 +240,7 @@ export function DetailModal({
     <dialog ref={dialogRef} id="detail-modal" data-open={String(open)} closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
       <div ref={panelRef} id="detail-dialog" data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-5">
         {node && <>
-          <DetailHeader node={node} lang={lang} loggedIn={loggedIn} pinned={pinned} onPinnedChange={(next) => onPinnedChange?.(node.uuid, next)} onClose={dismiss} copyLink={copyLink} />
+          <DetailHeader open={open} presentationId={presentationId} node={node} lang={lang} loggedIn={loggedIn} pinned={pinned} onPinnedChange={(next) => onPinnedChange?.(node.uuid, next)} onClose={dismiss} copyLink={copyLink} />
           <div class="sg-detail-sheet-body sg-scroll-thin">
             <DetailHistoryCard active={open} node={node} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} loadingEffect={loadingEffect} onTabChange={changeTab} onHoursChange={changeHours} />
             <DetailLiveNetCard active={open} node={node} frames={frames} theme={theme} lang={lang} />
