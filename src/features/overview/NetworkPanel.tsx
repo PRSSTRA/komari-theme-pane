@@ -9,7 +9,6 @@ import {
 import { formatRateParts, formatTrafficGB } from '../../core/format';
 import { bilingual, t } from '../../core/i18n';
 import type { LangCode, LiveNetworkFrame, NormalizedNode, ResolvedTheme } from '../../core/types';
-import { Icon } from '../../ui/icons';
 
 export interface NetworkPanelProps {
   readonly nodes: readonly NormalizedNode[];
@@ -176,15 +175,19 @@ export function NetworkPanel({
         role="img" aria-label={bilingual(lang, '实时上行与下行网速图', 'Live upload and download chart')}
         aria-describedby={tooltip ? 'net-unified-tip' : undefined}
         data-tooltip={tooltip?.text}/>
-      <div class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
+      <div id="net-top-header" class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
         <div class="sg-panel-header flex-wrap">
-          <h2 id="network-panel-title" class="sg-panel-title shrink-0">
-            <Icon name="activity" class="sg-panel-title-icon"/>
-            <span class="sg-panel-text">{t(lang, 'networkTitle')}</span>
+          <h2 class="sg-panel-title shrink-0">
+            <svg aria-hidden="true" class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+            </svg>
+            <span id="net-title-label" class="sg-panel-text">{t(lang, 'networkTitle')}</span>
           </h2>
-          {showTotalTraffic && <span class="sg-panel-meta sg-panel-text mono-num whitespace-nowrap text-[10px] sm:text-[10.5px]"
+          {showTotalTraffic && <span class="sg-panel-meta sg-panel-text block mono-num whitespace-nowrap text-[10px] sm:text-[10.5px]"
             style={{ color: 'var(--sg-subtle-fg)' }}>
-            {t(lang, 'totalTraffic')} <strong class="font-medium" style={{ color: 'var(--foreground)' }}>
+            <span id="net-total-label">{t(lang, 'totalTraffic')}</span>{' '}
+            <strong id="net-total-val" class="font-medium" style={{ color: 'var(--foreground)' }}>
               {nodes.length > 0 ? formatTrafficGB(totalTraffic) : '—'}
             </strong>
           </span>}

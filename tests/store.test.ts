@@ -20,6 +20,7 @@ import {
   loading,
   loadingStage,
   loggedIn,
+  mobileAppMode,
   nodes,
   connection,
   openDetail,
@@ -449,11 +450,36 @@ describe('signals store', () => {
     });
   });
 
-  it('redacts public-site billing while logged out and restores it in memory on login', async () => {
-    await bootstrap({ target: null, watchTelemetry: watcherHarness().watch, loadDashboard: dashboard() });
+  it('shows an authenticated public-site expiry once after signing in and removes it on sign-out', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2029-12-27T00:00:00Z'));
+    const harness = watcherHarness();
+    const { price: _price, expired_at: _expiry, ...publicNode } = RAW_NODE;
+    const loadDashboard = vi.fn()
+      .mockImplementationOnce(dashboard({}, false, false, [publicNode]))
+      .mockImplementationOnce(dashboard({}, true));
+    const expiries = () => visibleEvents.value.filter((item) => item.type === 'expiring');
+
+    await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard });
+    harness.emit(snapshot());
     expect(nodes.value[0]).toMatchObject({ price: '', billingAmount: '', expireDays: null });
+    expect(expiries()).toEqual([]);
+
+    mobileAppMode.value = true;
     setLoggedIn(true);
-    expect(nodes.value[0]).toMatchObject({ price: 'USD 12', billingAmount: 'USD 12' });
+    await vi.waitFor(() => expect(nodes.value[0]).toMatchObject({
+      price: 'USD 12', billingAmount: 'USD 12', expireDays: 5,
+    }));
+    expect(mobileAppMode.value).toBe(true);
+    harness.emit(snapshot());
+    expect(expiries()).toEqual([expect.objectContaining({ nodeUuid: 'node-1', days: 5, price: 'USD 12' })]);
+    harness.emit(snapshot());
+    harness.emit(snapshot());
+    expect(expiries()).toHaveLength(1);
+
+    setLoggedIn(false);
+    harness.emit(snapshot());
+    expect(nodes.value[0]).toMatchObject({ price: '', billingAmount: '', expireDays: null });
+    expect(expiries()).toEqual([]);
   });
 
   it('never exposes expiring events after logout', () => {

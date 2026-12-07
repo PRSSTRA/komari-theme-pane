@@ -13,7 +13,7 @@ import {
 import { HeroWordmark, HERO_REPLAY_EVENT } from '../src/features/header/HeroWordmark';
 import { Navbar } from '../src/features/header/Navbar';
 import { ProbeStatusPopover } from '../src/features/header/ProbeStatusPopover';
-import { sanitizeNoticeHtml, SiteNotice } from '../src/features/header/SiteNotice';
+import { prepareSiteNotice, SiteNotice } from '../src/features/header/SiteNotice';
 import { ToolbarControls } from '../src/features/header/ToolbarControls';
 import { MobilePopoverPortal } from '../src/features/header/popoverPortal';
 
@@ -362,16 +362,16 @@ describe('navbar authentication state', () => {
 describe('site notice sanitization', () => {
   it('drops scripts, event handlers, javascript links, and illegal elements', () => {
     const source = '<script>alert(1)</script><img src=x onerror=alert(2)><a href="javascript:alert(3)" onclick="alert(4)">unsafe</a><span onmouseover="alert(5)">plain</span>';
-    const html = sanitizeNoticeHtml(source);
-    expect(html).not.toMatch(/script|img|javascript:|onclick|onmouseover/i);
-    expect(html).toContain('unsafe');
-    expect(html).toContain('plain');
-    const { container } = render(<SiteNotice notice={source} />);
+    const notice = prepareSiteNotice(source);
+    expect(notice?.html).not.toMatch(/script|img|javascript:|onclick|onmouseover/i);
+    expect(notice?.html).toContain('unsafe');
+    expect(notice?.html).toContain('plain');
+    const { container } = render(<SiteNotice notice={notice} />);
     expect(container.querySelector('a')).toBeNull();
   });
 
   it('preserves allowlisted formatting and safe links with hardened rel', () => {
-    const { container } = render(<SiteNotice notice={'<strong>Status</strong><br><em>Good</em> <code>200</code> <a href="https://example.com/x">details</a> <a href="mailto:ops@example.com">mail</a>'} />);
+    const { container } = render(<SiteNotice notice={prepareSiteNotice('<strong>Status</strong><br><em>Good</em> <code>200</code> <a href="https://example.com/x">details</a> <a href="mailto:ops@example.com">mail</a>')} />);
     expect(container.querySelector('strong')?.textContent).toBe('Status');
     expect(container.querySelector('br')).not.toBeNull();
     expect(container.querySelector('em')?.textContent).toBe('Good');

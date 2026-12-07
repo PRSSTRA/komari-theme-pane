@@ -92,17 +92,17 @@ export function OverviewSection({
   const settings = effectiveSettings.value;
   const currentNodes = nodes.value;
   const currentLang = lang.value;
-  const isLoggedIn = loggedIn.value;
+  const isLoggedIn = loggedIn.value === true;
   const showMap = settings.show_world_map;
   const showSummary = settings.show_summary_bar;
   const showEvents = settings.show_event_feed;
   const visibleCount = Number(showMap) + Number(showSummary) + Number(showEvents);
-  const eligibleEvents = events.value.filter((item) => isLoggedIn || item.type !== 'expiring');
+  const hasEvents = events.value.some((item) => isLoggedIn || item.type !== 'expiring');
   const plan = createOverviewCarouselPlan({
     showMap,
     showSummary,
     showEvents,
-    hasEvents: eligibleEvents.length > 0,
+    hasEvents,
     labels: {
       map: t(currentLang, 'mapTitle'),
       summary: t(currentLang, 'networkTitle'),
@@ -135,8 +135,8 @@ export function OverviewSection({
   useEffect(() => {
     const panel = document.getElementById('world-map-panel');
     if (!showMap || !panel) return;
-    panel.classList.add('order-1');
-    return () => panel.classList.remove('order-1');
+    panel.classList.add('order-1', 'min-w-0');
+    return () => panel.classList.remove('order-1', 'min-w-0');
   }, [showMap]);
 
   return <>

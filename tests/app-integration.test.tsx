@@ -90,7 +90,11 @@ describe('App integration', () => {
     expect(view.container.querySelector('.km-navbar')).not.toBeNull();
     expect(view.container.querySelector('.km-main')).not.toBeNull();
     expect(view.container.querySelector('.km-footer')?.textContent).toContain('Powered by Komari Monitor.');
-    expect(view.container.querySelector('.km-node-display')).not.toBeNull();
+    const panel = view.container.querySelector('#nodes-panel')!;
+    expect(panel.querySelector('#toolbar-section > div:first-child > #group-tabs')?.textContent).toContain('1');
+    expect(panel.querySelector(':scope > #nodes-container.km-node-display .km-node-card')).not.toBeNull();
+    expect(view.container.querySelector('#hero-stage > #hero-wordmark-wrap + #notice-bar + #overview-hero')).not.toBeNull();
+    expect(view.container.querySelector('#hero-wordmark-wrap')?.getAttribute('data-overlap')).toBe('false');
     expect(screen.getByText('Fleet ready')).not.toBeNull();
 
     const authTrigger = screen.getByRole('button', { name: '登录 Komari' });
@@ -123,6 +127,15 @@ describe('App integration', () => {
     view.unmount();
     expect(runtimeCleanup).toHaveBeenCalledOnce();
     expect(disconnectObserver).toHaveBeenCalled();
+  });
+
+  it('keeps the original wordmark overlap treatment when both the notice and overview are visible', () => {
+    displayOverrides.value = { ...displayOverrides.value, show_event_feed: true };
+    const { container } = render(<App bootstrapApp={async () => false} />);
+    const wrapper = container.querySelector('#hero-stage > #hero-wordmark-wrap');
+    expect(wrapper?.getAttribute('data-overlap')).toBe('true');
+    expect(container.querySelector('#notice-bar + #overview-hero > #event-feed-panel')).not.toBeNull();
+    expect(screen.getByText('Fleet ready')).not.toBeNull();
   });
 
   it('renders the component error fallback', () => {

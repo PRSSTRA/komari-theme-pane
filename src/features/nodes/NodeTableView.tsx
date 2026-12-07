@@ -11,9 +11,7 @@ import {
 } from '../../core/format';
 import { formatNodeGroupsLabel, isNodeFeatured } from '../../core/nodes';
 import type { DisplayPreferences, LangCode, NormalizedNode } from '../../core/types';
-import { Icon } from '../../ui/icons';
-import { NodeBadge } from '../../ui/primitives';
-import { TactileButton } from '../../ui/tactile';
+import { PinnedNodeBadge } from './PinnedNodeBadge';
 import { unpinFeaturedNode, unpinSaveFailed } from './unpinQueue';
 
 export interface NodeTableViewProps {
@@ -35,7 +33,7 @@ function percent(used: number, total: number): number {
   return total > 0 ? used / total * 100 : 0;
 }
 
-function MiniBar({ value, label }: { value: number; label: string }) {
+function MiniBar({ value, label, roomy, metric }: { value: number; label: string; roomy: boolean; metric?: 'cpu' }) {
   const safe = Math.min(100, Math.max(0, Number.isFinite(value) ? value : 0));
   return (
     <div
@@ -45,9 +43,9 @@ function MiniBar({ value, label }: { value: number; label: string }) {
       aria-valuemax={100}
       aria-valuenow={Math.round(safe)}
       data-slot="progress-track"
-      class="mt-1 h-1 w-14 overflow-hidden rounded-full bg-muted"
+      class={`mt-1 h-1 ${roomy ? 'w-16' : 'w-14'} overflow-hidden rounded-full bg-muted`}
     >
-      <div class="h-full rounded-full" style={{ width: `${safe}%`, background: toneColor(safe) }} />
+      <div data-m-bar={metric} data-slot="progress-indicator" class="h-full rounded-full" style={{ width: `${safe}%`, background: toneColor(safe) }} />
     </div>
   );
 }
@@ -162,38 +160,15 @@ export function NodeTableView({
                       <div role="cell" class="min-w-0 px-2.5">
                         <div class="flex items-center gap-2">
                           <span
+                            data-m-dot=""
                             aria-hidden="true"
                             class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]"
                             style={{ background: nodeStatusColor(node) }}
                           />
-                          <span data-tooltip={node.region} class="shrink-0"><FlagBadge region={node.region} size="md" /></span>
+                          <FlagBadge region={node.region} size="md" unsetLabel={en ? 'Region unset' : '未设置地区'} />
                           <span class="truncate font-medium">{node.name}</span>
-                          {isNodeFeatured(node, featuredNodes) && (loggedIn ? (
-                            <TactileButton type="button" data-unpin-node={node.uuid}
-                              class="sg-pin-badge-btn shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)"
-                              title={en ? 'Click to unpin' : '点击取消置顶'}
-                              data-tooltip={en ? 'Click to unpin' : '点击取消置顶'}
-                              aria-label={en ? `Click to unpin ${node.name}` : `点击取消置顶 ${node.name}`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onUnpin(node.uuid);
-                              }}
-                              onKeyDown={(event) => event.stopPropagation()}>
-                              <NodeBadge class="px-1">
-                                <Icon name="pin" class="size-3" />
-                                <span class="sr-only">{en ? 'Pinned' : '置顶'}</span>
-                              </NodeBadge>
-                            </TactileButton>
-                          ) : (
-                            <span data-tooltip={en ? 'Pinned' : '置顶'}>
-                              <NodeBadge class="px-1">
-                                <Icon name="pin" class="size-3" />
-                                <span class="sr-only">{en ? 'Pinned' : '置顶'}</span>
-                              </NodeBadge>
-                            </span>
-                          ))}
-                          {node.online !== true && (
-                            <NodeBadge class="km-node-badge-offline">{en ? 'Offline' : '离线'}</NodeBadge>
+                          {isNodeFeatured(node, featuredNodes) && (
+                            <PinnedNodeBadge node={node} lang={lang} loggedIn={loggedIn} onUnpin={onUnpin} />
                           )}
                         </div>
                         <div class="mt-0.5 truncate pl-3.5 text-[11px] text-[var(--sg-subtle-fg)]">
@@ -202,41 +177,41 @@ export function NodeTableView({
                         </div>
                       </div>
                       <div role="cell" class="mono-num min-w-0 px-2.5">
-                        <div style={{ color: node.cpu >= 70 ? toneColor(node.cpu) : 'var(--foreground)' }}>{node.online === true ? `${node.cpu.toFixed(1)}%` : '—'}</div>
-                        <MiniBar value={node.online === true ? node.cpu : 0} label={`${node.name} CPU`} />
+                        <div data-m-val="cpu" style={{ color: node.cpu >= 70 ? toneColor(node.cpu) : 'var(--foreground)' }}>{node.online === true ? `${node.cpu.toFixed(1)}%` : '—'}</div>
+                        <MiniBar value={node.online === true ? node.cpu : 0} label={`${node.name} CPU`} roomy={roomy} metric="cpu" />
                       </div>
                       <div role="cell" class="mono-num min-w-0 px-2.5">
                         <div style={{ color: ramPercent >= 70 ? toneColor(ramPercent) : 'var(--foreground)' }}>{node.online === true && node.ramTotal > 0 ? `${ramPercent.toFixed(0)}%` : '—'}</div>
-                        <MiniBar value={node.online === true ? ramPercent : 0} label={`${node.name} RAM`} />
+                        <MiniBar value={node.online === true ? ramPercent : 0} label={`${node.name} RAM`} roomy={roomy} />
                       </div>
                       <div role="cell" class="mono-num min-w-0 px-2.5">
                         <div>{node.hasTelemetry && node.diskTotal > 0 ? `${diskPercent.toFixed(0)}%` : '—'}</div>
-                        <MiniBar value={node.hasTelemetry ? diskPercent : 0} label={`${node.name} Disk`} />
+                        <MiniBar value={diskPercent} label={`${node.name} Disk`} roomy={roomy} />
                       </div>
                       <div role="cell" class="mono-num min-w-0 px-2.5 whitespace-nowrap">
-                        <div class="sg-rate-line"><span class="sg-dir-arrow" aria-hidden="true">↑</span><span>{up.value}</span><span class="text-[var(--sg-subtle-fg)]">{up.unit}</span></div>
-                        <div class="sg-rate-line text-muted-foreground"><span class="sg-dir-arrow" aria-hidden="true">↓</span><span>{down.value}</span><span class="text-[var(--sg-subtle-fg)]">{down.unit}</span></div>
+                        <div class="sg-rate-line"><span class="sg-dir-arrow" aria-hidden="true">↑</span><span data-m-up>{up.value}</span><span data-m-up-unit class="text-[var(--sg-subtle-fg)]">{up.unit}</span></div>
+                        <div class="sg-rate-line text-muted-foreground"><span class="sg-dir-arrow" aria-hidden="true">↓</span><span data-m-down>{down.value}</span><span data-m-down-unit class="text-[var(--sg-subtle-fg)]">{down.unit}</span></div>
                       </div>
                       {settings.show_total_traffic && (
                         <div role="cell" class="mono-num min-w-0 px-2.5 whitespace-nowrap">
-                          <div class="sg-traffic-line"><span class="sg-dir-arrow" aria-hidden="true">↑</span><span>{totalUp.value}</span><span class="text-[var(--sg-subtle-fg)]">{totalUp.unit}</span></div>
-                          <div class="sg-traffic-line text-muted-foreground"><span class="sg-dir-arrow" aria-hidden="true">↓</span><span>{totalDown.value}</span><span class="text-[var(--sg-subtle-fg)]">{totalDown.unit}</span></div>
+                          <div class="sg-traffic-line"><span class="sg-dir-arrow" aria-hidden="true">↑</span><span data-m-totup>{totalUp.value}</span><span data-m-totup-unit class="text-[var(--sg-subtle-fg)]">{totalUp.unit}</span></div>
+                          <div class="sg-traffic-line text-muted-foreground"><span class="sg-dir-arrow" aria-hidden="true">↓</span><span data-m-totdown>{totalDown.value}</span><span data-m-totdown-unit class="text-[var(--sg-subtle-fg)]">{totalDown.unit}</span></div>
                         </div>
                       )}
                       {settings.show_traffic_bar && (
                         <div role="cell" class="mono-num min-w-0 px-2.5 whitespace-nowrap">
                           <div class="truncate">{quota.value}</div>
-                          {quota.hasQuota ? <MiniBar value={quota.percent} label={`${node.name} quota`} /> : <div class="text-[10px] text-[var(--sg-subtle-fg)]">{quota.unlimitedLabel}</div>}
+                          {quota.hasQuota ? <MiniBar value={quota.percent} label={`${node.name} quota`} roomy={roomy} /> : <div class="text-[10px] text-[var(--sg-subtle-fg)]">{quota.unlimitedLabel}</div>}
                         </div>
                       )}
                       {settings.show_load_temp && (
                         <div role="cell" class="mono-num min-w-0 px-2.5 whitespace-nowrap">
-                          <div>{node.online === true ? node.load.toFixed(2) : '—'}</div>
+                          <div data-m-load>{node.online === true ? node.load.toFixed(2) : '—'}</div>
                           {node.online === true && node.temp > 0 && <div class="text-[11px] text-[var(--sg-subtle-fg)]">{node.temp.toFixed(1)}°C</div>}
                         </div>
                       )}
                       <div role="cell" class="mono-num min-w-0 px-2.5 text-right whitespace-nowrap">
-                        <div>{node.online === true ? formatUptime(node.uptimeSec) : en ? 'Offline' : '离线'}</div>
+                        <div data-m-uptime>{node.online === true ? formatUptime(node.uptimeSec) : en ? 'Offline' : '离线'}</div>
                         {hasBilling && <Billing node={node} lang={lang} />}
                       </div>
                     </div>

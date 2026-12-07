@@ -155,7 +155,8 @@ describe('NodesSection views and filtering', () => {
       makeNode({ uuid: 'berlin', name: 'Berlin Core', region: 'DE', group: 'Europe' }),
       makeNode({ uuid: 'paris', name: 'Paris Offline', region: 'FR', group: 'Europe', online: false }),
     ];
-    render(<NodesSection />);
+    const selectGroup = (value: string) => { group.value = value; };
+    render(<><GroupTabs nodes={nodes.value} selected="ALL" lang="en" onSelect={selectGroup} /><NodesSection /></>);
     fireEvent.click(screen.getByRole('tab', { name: 'Europe 2' }));
     await waitFor(() => expect(screen.queryByText('Tokyo Edge')).toBeNull());
     expect(screen.getByText('Berlin Core')).not.toBeNull();

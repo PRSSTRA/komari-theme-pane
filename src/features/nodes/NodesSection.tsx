@@ -4,7 +4,6 @@ import {
   group,
   lang,
   loggedIn,
-  nodes,
   onlyOnline,
   openDetail,
   privateSite,
@@ -14,7 +13,6 @@ import {
 } from '../../core/store';
 import { Icon } from '../../ui/icons';
 import { TactileButton } from '../../ui/tactile';
-import { GroupTabs } from './GroupTabs';
 import { NodeCardGrid } from './NodeCardGrid';
 import { NodeTableView } from './NodeTableView';
 
@@ -38,7 +36,7 @@ export function NodesSection({ onOpenDetail, onLogin, onResetFilters }: NodesSec
 
   if (privateSite.value && !isLoggedIn) {
     return (
-      <section class="km-node-display relative z-10 px-4 py-12" aria-labelledby="private-nodes-title">
+      <div id="nodes-container" class="km-node-display relative z-10 px-4 py-12" role="region" aria-labelledby="private-nodes-title">
         <div class="mx-auto flex max-w-md flex-col items-center gap-3 text-center" role="status">
           <Icon name="circle-alert" class="size-7 text-muted-foreground" />
           <h2 id="private-nodes-title" class="text-sm font-semibold">
@@ -57,21 +55,13 @@ export function NodesSection({ onOpenDetail, onLogin, onResetFilters }: NodesSec
             {currentLang === 'en' ? 'Sign in' : '登录'}
           </TactileButton>
         </div>
-      </section>
+      </div>
     );
   }
 
   const visibleNodes = filteredNodes.value;
   return (
-    <section class="km-node-display relative z-10" aria-label={currentLang === 'en' ? 'Nodes' : '节点'}>
-      <div class="px-4 pb-3">
-        <GroupTabs
-          nodes={nodes.value}
-          selected={group.value}
-          lang={currentLang}
-          onSelect={(value) => { group.value = value; }}
-        />
-      </div>
+    <div id="nodes-container" class="km-node-display relative z-10" role="region" aria-label={currentLang === 'en' ? 'Nodes' : '节点'}>
       {visibleNodes.length === 0 ? (
         <div class="flex flex-col items-center gap-3 px-4 py-14 text-center" role="status">
           <p class="text-xs text-muted-foreground">
@@ -104,6 +94,6 @@ export function NodesSection({ onOpenDetail, onLogin, onResetFilters }: NodesSec
           onOpenDetail={openNode}
         />
       )}
-    </section>
+    </div>
   );
 }

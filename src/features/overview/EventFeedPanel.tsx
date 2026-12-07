@@ -93,10 +93,11 @@ export function EventFeedPanel({
   class: className = 'glass-panel relative flex min-h-0 flex-col overflow-hidden rounded-lg',
   innerClass = 'flex min-h-0 flex-1 flex-col',
 }: EventFeedPanelProps) {
-  const eligible = events.filter((item) => loggedIn || item.type !== 'expiring');
+  const eligible = loggedIn === true ? events : events.filter((item) => item.type !== 'expiring');
   const visible = filter === 'alert' ? eligible.filter((item) => item.isAlert) : eligible;
   const alertCount = eligible.filter((item) => item.isAlert).length;
-  const showConnection = !privateSite && connection !== 'live' && connection !== 'paused';
+  const showConnection = !privateSite && (connection === 'disconnected' || connection === 'stale'
+    || (nodes.length > 0 && connection === 'connecting'));
   const status = connectionMessage(connection, lang);
   const regionByNode = new Map(nodes.map((node) => [node.uuid, node.region]));
 
@@ -104,15 +105,15 @@ export function EventFeedPanel({
     <div id="event-feed-inner" class={innerClass}>
       <div class="sg-panel-header shrink-0 px-4 pt-3.5 pb-0.5">
         <div class="flex min-w-0 items-center gap-2">
-          <h2 id="event-feed-title" class="sg-panel-title">
+          <h2 class="sg-panel-title">
             <Icon name="radio" class="sg-panel-title-icon"/>
-            <span class="truncate">{t(lang, 'eventsTitle')}</span>
+            <span id="event-feed-title" class="truncate">{t(lang, 'eventsTitle')}</span>
           </h2>
-          {alertCount > 0 && <span class="mono-num inline-flex shrink-0 items-center gap-1 text-[11px]"
+          <span id="event-feed-alert-badge" class={`mono-num ${alertCount > 0 ? 'inline-flex' : 'hidden'} shrink-0 items-center gap-1 text-[11px]`}
             style={{ color: 'var(--muted-foreground)' }} aria-label={bilingual(lang, `${alertCount} 条异常`, `${alertCount} alerts`)}>
             <span class="h-[6px] w-[6px] rounded-[1.5px]" style={{ background: 'var(--sg-danger)' }}/>
-            <span>{alertCount}</span>
-          </span>}
+            <span id="event-feed-alert-num">{alertCount || ''}</span>
+          </span>
         </div>
         <SegmentedTabs<EventFilter> id="event-filters" ariaLabelledBy="event-feed-title"
           class="inline-flex h-9 shrink-0" optionAttribute="data-evfilter" selected={filter}
@@ -122,8 +123,9 @@ export function EventFeedPanel({
           ]}
           onSelect={onFilterChange}/>
       </div>
-      <p role="status" class="h-5 shrink-0 truncate px-4 text-[11px] leading-5"
-        style={{ color: 'var(--sg-warn)' }}>{showConnection ? status : ''}</p>
+      <p id="event-connection-status" role="status" class="h-5 shrink-0 truncate px-4 text-[11px] leading-5"
+        style={{ color: 'var(--sg-warn)' }} title={showConnection ? status : undefined}
+        data-tooltip={showConnection ? status : undefined}>{showConnection ? status : ''}</p>
       <div id="event-feed-list" class="sg-scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-2.5">
         {visible.length > 0 ? visible.map((item) => <button key={item.id} type="button"
           data-event-node={item.nodeUuid}
@@ -131,8 +133,8 @@ export function EventFeedPanel({
           onClick={(event) => onSelectNode(item.nodeUuid, event.currentTarget)}>
           <span class="mt-[5px] h-[6px] w-[6px] shrink-0 rounded-[1.5px]"
             style={{ background: severityColor(item.severity) }}/>
-          <span class="min-w-0 flex-1">
-            <span class="flex items-center justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2">
               <span class="flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium">
                 <FlagBadge region={item.region || regionByNode.get(item.nodeUuid)} size="sm"/>
                 <span class="truncate" style={{ color: 'var(--foreground)' }}>{item.nodeName}</span>
@@ -140,10 +142,10 @@ export function EventFeedPanel({
               <span class="mono-num shrink-0 text-[10px]" style={{ color: 'var(--sg-subtle-fg)' }}>
                 {item.timeStr}
               </span>
-            </span>
-            <span class="mt-0.5 block truncate text-[10.5px] mono-num"
-              style={{ color: 'var(--muted-foreground)' }}>{formatTelemetryEvent(item, lang)}</span>
-          </span>
+            </div>
+            <div class="mt-0.5 truncate text-[10.5px] mono-num"
+              style={{ color: 'var(--muted-foreground)' }}>{formatTelemetryEvent(item, lang)}</div>
+          </div>
         </button>) : !showConnection && <div
           class="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 text-center text-[11.5px]"
           style={{ color: 'var(--muted-foreground)' }}>

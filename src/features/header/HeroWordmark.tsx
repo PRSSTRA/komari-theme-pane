@@ -10,6 +10,7 @@ export interface HeroWordmarkProps {
   title?: string;
   offlineCount?: number;
   show?: boolean;
+  overlap?: boolean;
   replayToken?: string | number;
   eventTarget?: Window;
 }
@@ -216,6 +217,7 @@ export function HeroWordmark({
   title,
   offlineCount,
   show,
+  overlap = true,
   replayToken,
   eventTarget,
 }: HeroWordmarkProps) {
@@ -285,16 +287,15 @@ export function HeroWordmark({
     }
   };
 
-  if (!visible) return null;
   return (
-    <div id="hero-wordmark-wrap" data-overlap="true" class="relative z-0 select-none text-center">
-      <svg class="pointer-events-none absolute h-0 w-0 overflow-hidden" aria-hidden="true">
-        <defs ref={defsRef} />
+    <div id="hero-wordmark-wrap" hidden={!visible} data-overlap={String(overlap)} class="pointer-events-none relative z-0 select-none text-center">
+      <svg id="sg-shuffle-defs-svg" class="pointer-events-none absolute h-0 w-0 overflow-hidden" aria-hidden="true">
+        <defs id="sg-shuffle-defs" ref={defsRef} />
       </svg>
       <h1
         id="hero-wordmark"
         ref={wordmarkRef}
-        class="sg-hero-wordmark mx-auto cursor-pointer"
+        class="sg-hero-wordmark pointer-events-auto mx-auto cursor-pointer"
         role="button"
         tabIndex={0}
         data-tooltip={lang.value === 'zh-CN' ? '重播顶部标语动画' : 'Replay wordmark animation'}

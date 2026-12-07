@@ -296,7 +296,11 @@ describe('NetworkPanel', () => {
     act(() => flushAnimationFrames());
     expect(view.container.textContent).toContain('2.5 MB/s');
     expect(view.container.textContent).toContain('4.3 MB/s');
-    expect(view.container.textContent).toContain('20.0 GB');
+    const header = view.container.querySelector('#network-traffic-cell > #net-top-header > .sg-panel-header');
+    expect(header?.querySelector('h2 > #net-title-label')?.textContent).toBe('Network & Traffic');
+    const total = header?.querySelector('.sg-panel-meta');
+    expect(total?.querySelector('#net-total-label')?.textContent).toBe('Total');
+    expect(total?.querySelector('strong#net-total-val')?.textContent).toBe('20.0 GB');
     const canvas = view.container.querySelector<HTMLCanvasElement>('#net-slats-canvas')!;
     expect(canvas.getAttribute('role')).toBe('img');
     expect(context.clearRect).toHaveBeenCalled();
@@ -326,7 +330,7 @@ describe('NetworkPanel', () => {
     const resize = addWindow.mock.calls[resizeIndex]?.[1];
     const [networkRaf] = pendingAnimationFrames();
 
-    expect(view.container.textContent).not.toContain('Total');
+    expect(view.container.querySelector('#net-top-header .sg-panel-meta')).toBeNull();
     expect(networkRaf).toBeDefined();
     expect(observer.disconnect).not.toHaveBeenCalled();
     expect(pointerMove).toEqual(expect.any(Function));

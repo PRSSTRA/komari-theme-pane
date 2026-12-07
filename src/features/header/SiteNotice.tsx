@@ -45,29 +45,25 @@ function appendSafeNodes(target: Node, source: Node, owner: Document): void {
   }
 }
 
-export function sanitizeNoticeHtml(source: string, owner: Document = document): string {
+type NoticeContent = { text: string; html?: never } | { html: string; text?: never };
+
+export function prepareSiteNotice(source: string, owner: Document = document): NoticeContent | null {
+  if (!/<(?:\/?[a-z]|[!?])/i.test(source)) return source.trim() ? { text: source } : null;
   const template = owner.createElement('template');
   template.innerHTML = source;
   const output = owner.createElement('div');
   appendSafeNodes(output, template.content, owner);
-  return output.innerHTML;
+  return output.textContent?.trim() ? { html: output.innerHTML } : null;
 }
 
-export interface SiteNoticeProps {
-  notice: string;
-}
-
-export function SiteNotice({ notice }: SiteNoticeProps) {
-  const html = sanitizeNoticeHtml(notice);
-  const textProbe = document.createElement('div');
-  textProbe.innerHTML = html;
-  if (!textProbe.textContent?.trim()) return null;
-
+export function SiteNotice({ notice }: { notice: NoticeContent | null }) {
   return (
-    <div id="notice-bar" data-slot="panel" class="glass-panel relative z-10 mb-4 flex items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-xs">
+    <div id="notice-bar" data-slot="panel" class={`glass-panel relative z-10 mb-4 ${notice ? 'flex' : 'hidden'} items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-xs`}>
       <div class="flex min-w-0 items-center gap-2">
         <Icon name="megaphone" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <span id="notice-text" class="wrap-anywhere text-muted-foreground" dangerouslySetInnerHTML={{ __html: html }} />
+        {notice?.html
+          ? <span id="notice-text" class="wrap-anywhere text-muted-foreground" dangerouslySetInnerHTML={{ __html: notice.html }} />
+          : <span id="notice-text" class="truncate text-muted-foreground">{notice?.text}</span>}
       </div>
     </div>
   );

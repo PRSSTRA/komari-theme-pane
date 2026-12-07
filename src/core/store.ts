@@ -258,9 +258,9 @@ export function setLanguage(value: LangCode, persist = true): void {
   if (persist) writePreferences({ lang: value }, runtimeStorage);
 }
 export function setLoggedIn(value: boolean): void {
-  const wasPrivate = privateSite.value;
-  if (value && wasPrivate) {
-    if (bootstrapOptions) void bootstrap(bootstrapOptions).catch(() => undefined);
+  // Refresh authenticated node metadata and rebuild events from the first authenticated snapshot.
+  if (value && !loggedIn.value && (bootstrapOptions || privateSite.value)) {
+    if (bootstrapOptions) void bootstrap({ ...bootstrapOptions, mobileAppMode: mobileAppMode.value }).catch(() => undefined);
     return;
   }
   if (!value) { loadVersion++; bootstrapController?.abort(); bootstrapController = null; }

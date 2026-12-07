@@ -12,6 +12,7 @@ import {
   detailTab,
   displayOverrides,
   dispose,
+  group,
   effectiveSettings,
   historyOverride,
   lang,
@@ -22,6 +23,7 @@ import {
   mobileAppMode,
   nodes,
   openDetail,
+  privateSite,
   resolvedTheme,
   selectedNodeId,
   setDisplayPreferences,
@@ -34,10 +36,11 @@ import type { DevPreviewBridge, MapOverlapMode, RawThemeSettings } from './core/
 import { AuthModal } from './features/auth/AuthModal';
 import { HeroWordmark } from './features/header/HeroWordmark';
 import { Navbar } from './features/header/Navbar';
-import { SiteNotice } from './features/header/SiteNotice';
+import { prepareSiteNotice, SiteNotice } from './features/header/SiteNotice';
 import { ToolbarControls } from './features/header/ToolbarControls';
 import { MobileDock } from './features/mobile/MobileDock';
 import { createMobileShell, type MobileShellController } from './features/mobile/mobileShell';
+import { GroupTabs } from './features/nodes/GroupTabs';
 import { NodesSection } from './features/nodes/NodesSection';
 import { OverviewSection } from './features/overview/OverviewSection';
 import { bindTooltips } from './ui/floating';
@@ -84,6 +87,10 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
   const modal = activeModal.value;
   const selectedNode = nodes.value.find((node) => node.uuid === selectedNodeId.value) ?? null;
   const overviewMode = settings.mobile_overview_inline ? 'inline' : 'tab';
+  const hasOverview = settings.show_world_map || settings.show_summary_bar || settings.show_event_feed;
+  const privateLocked = privateSite.value && !loggedIn.value;
+  const noticeText = siteSettings.value.site_notice;
+  const notice = useMemo(() => prepareSiteNotice(noticeText), [noticeText]);
   const detailOpen = modal === 'detail' && selectedNode !== null;
   const drawerOpen = modal === 'drawer';
   const detailMounted = useRef(false);
@@ -139,7 +146,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       dock,
       tab: mobileTab,
       overviewMode,
-      hasHero: settings.show_hero_wordmark,
+      hasHero: hasOverview,
       onModeChange: (mobile) => { mobileAppMode.value = mobile; },
     });
     const releaseTooltips = bindTooltips(tip);
@@ -178,12 +185,12 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     const shell = shellRef.current;
     if (!shell) return;
     shell.setOverviewMode(overviewMode);
-    shell.setHasHero(settings.show_hero_wordmark);
-    if (overviewMode === 'inline' || !settings.show_hero_wordmark) {
+    shell.setHasHero(hasOverview);
+    if (overviewMode === 'inline' || !hasOverview) {
       shell.setTab('nodes');
       setMobileTab('nodes');
     }
-  }, [overviewMode, settings.show_hero_wordmark]);
+  }, [overviewMode, hasOverview]);
 
   const selectMobileTab = (tab: 'nodes' | 'overview'): void => {
     shellRef.current?.setTab(tab);
@@ -238,6 +245,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       id="sg-stage"
       data-theme={resolvedTheme.value}
       data-glass={settings.reduce_transparency ? 'opaque' : 'translucent'}
+      data-private-locked={String(privateLocked)}
       data-mobile-app={String(mobileAppMode.value)}
       data-mobile-tab={mobileTab}
       data-mobile-overview={overviewMode}
@@ -248,12 +256,16 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       <Navbar onOpenManaged={openDrawer} onOpenAuth={openAuth} />
       <main class="km-main flex w-full flex-1 flex-col gap-4 px-5 pb-5 pt-1 sm:px-7">
         <div id="hero-stage" class="relative isolate w-full">
-          <HeroWordmark />
-          <SiteNotice notice={siteSettings.value.site_notice} />
+          <HeroWordmark overlap={mobileAppMode.value || hasOverview} />
+          <SiteNotice notice={notice} />
           <OverviewSection overlapMode={overlapMode} onOpenDetail={openNode} />
         </div>
         <section id="nodes-panel" data-slot="panel" class="glass-panel relative isolate z-20 flex w-full flex-col rounded-lg">
           <div id="toolbar-section" class="relative z-20 flex flex-col gap-2.5 px-4 pb-3 pt-3.5 md:flex-row md:flex-wrap md:items-center">
+            <div class="w-full min-w-0 sm:w-auto sm:max-w-full sm:self-start md:grow md:self-auto">
+              <GroupTabs nodes={privateLocked ? [] : nodes.value} selected={group.value} lang={lang.value}
+                onSelect={(value) => { group.value = value; }} />
+            </div>
             <ToolbarControls />
           </div>
           <NodesSection onOpenDetail={openNode} onLogin={openAuth} />
@@ -269,19 +281,12 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       <MobileDock
         tab={mobileTab}
         overviewMode={overviewMode}
-        hasHero={settings.show_hero_wordmark}
+        hasHero={hasOverview}
         loggedIn={loggedIn.value}
         labels={lang.value === 'en' ? { nodes: 'Nodes', overview: 'Overview', managed: 'Theme', auth: 'Sign in', admin: 'Admin' } : undefined}
         onTabChange={selectMobileTab}
         onOpenManaged={openDrawer}
         onOpenAuth={openAuth}
-      />
-      <AuthModal
-        open={modal === 'auth'}
-        invoker={authInvoker}
-        lang={lang.value}
-        onOpenChange={(open) => { if (!open) closeModal('auth'); }}
-        onAuthenticated={() => { setLoggedIn(true); }}
       />
       <Suspense fallback={<p class="sr-only" role="status">Loading panel…</p>}>
         {drawerMounted.current && (
@@ -329,6 +334,13 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
           />
         )}
       </Suspense>
+      <AuthModal
+        open={modal === 'auth'}
+        invoker={authInvoker}
+        lang={lang.value}
+        onOpenChange={(open) => { if (!open) closeModal('auth'); }}
+        onAuthenticated={() => { setLoggedIn(true); }}
+      />
       <div id="sg-tooltip" popover="manual" role="tooltip" data-slot="tooltip-content" data-side="top" data-open="false" class="pointer-events-none fixed m-0 max-w-xs rounded-sm border-0 px-2.5 py-1.5 text-[11px] font-medium leading-snug" />
       <p id="global-loader-status" class="sr-only" role="status" />
       <div id="global-loader" hidden aria-hidden="true" />
