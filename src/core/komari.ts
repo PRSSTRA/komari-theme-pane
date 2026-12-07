@@ -2,16 +2,9 @@ import manifest from '../../komari-theme.json' with { type: 'json' };
 import countryLabelPoints from '../data/country-label-points';
 import type { ConnectionStatus, LoginResultStatus, NormalizedNode, RawNode, RawPingTask,
   RawPublicSettings, RawTelemetryReport, RawThemeSettings, TelemetrySnapshot } from './types';
-const MiB = 1024 ** 2;
-const GiB = 1024 ** 3;
-const TiB = 1024 ** 4;
-const DAY_MS = 86_400_000;
-const REQUEST_TIMEOUT_MS = 10_000;
-export const DEFAULT_REFRESH_SECONDS = 2;
-export const MIN_REFRESH_SECONDS = 1;
-export const MAX_REFRESH_SECONDS = 60;
-const POLL_INTERVAL_MS = DEFAULT_REFRESH_SECONDS * 1_000;
-const MAX_RETRY_MS = 15_000;
+const MiB = 1024 ** 2, GiB = 1024 ** 3, TiB = 1024 ** 4, DAY_MS = 86_400_000;
+const REQUEST_TIMEOUT_MS = 10_000, POLL_INTERVAL_MS = 2_000, MAX_RETRY_MS = 15_000;
+export const DEFAULT_REFRESH_SECONDS = 2, MIN_REFRESH_SECONDS = 1, MAX_REFRESH_SECONDS = 60;
 type JsonObject = Record<string, unknown>;
 type Timer = ReturnType<typeof setTimeout>;
 export function normalizeRefreshInterval(value: unknown): number;
@@ -28,13 +21,19 @@ const text = (value: unknown): string => typeof value === 'string' ? value : '';
 const number = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? value : 0;
 const timestamp = (value: unknown): string | null =>
   typeof value === 'string' && !value.startsWith('0001-') && Number.isFinite(Date.parse(value)) ? value : null;
-function fetchKomari(path: string, init?: RequestInit): Promise<Response> {
-  return fetch(path, {
-    cache: 'no-store',
-    credentials: 'same-origin',
-    ...init,
-    signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+async function fetchKomari(path: string, init?: RequestInit): Promise<Response> {
+  const controller = new AbortController(), external = init?.signal;
+  const abort = (): void => { controller.abort(external?.reason); };
+  if (external?.aborted) abort();
+  else external?.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(path, {
+      cache: 'no-store', credentials: 'same-origin', ...init, signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout); external?.removeEventListener('abort', abort);
+  }
 }
 function postJson(body: unknown): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };

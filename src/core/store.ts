@@ -70,7 +70,7 @@ let telemetryFactory: typeof startTelemetryWatcher = startTelemetryWatcher;
 let bootstrapOptions: StoreBootstrapOptions | null = null, bootstrapController: AbortController | null = null;
 let loadVersion = 0, nodesReady = false, siteRequiresAuth = false, receivedSnapshot = false;
 let devRestoreNodes: readonly NormalizedNode[] | null = null;
-let devRestoreState: { loggedIn: boolean; display: DisplayPreferenceOverrides; settings: SiteManagedSettings; appearance: AppearanceMode; lang: LangCode } | null = null;
+let devRestoreState: { loggedIn: boolean; display: DisplayPreferenceOverrides; settings: SiteManagedSettings; appearance: AppearanceMode; lang: LangCode; loading: boolean; connection: ConnectionStatus; stage: 'connecting' | 'telemetry' } | null = null;
 function redactBilling(node: NormalizedNode): NormalizedNode {
   if (!node.price && !node.billingAmount && node.expireDays === null && !node.expiredDate
     && node.billingCycleDays === 0 && !node.autoRenewal) return node;
@@ -86,10 +86,8 @@ function publishNodes(): void {
     nodes.value = sourceNodes.map(redactBilling);
   } else nodes.value = sourceNodes;
 }
-function stopTelemetry(): void {
-  telemetryWatcher?.stop(); telemetryWatcher = null;
-}
-function clearPrivateData(): void {
+function stopTelemetry(): void { telemetryWatcher?.stop(); telemetryWatcher = null; }
+function clearPrivateData(closeRoute = selectedNodeId.value !== null || activeModal.value === 'detail'): void {
   stopTelemetry();
   rawNodes = []; sourceNodes = []; eventState = createTelemetryEventState();
   nodesReady = false; receivedSnapshot = false;
@@ -98,7 +96,7 @@ function clearPrivateData(): void {
     selectedNodeId.value = null; connection.value = 'disconnected'; loading.value = false;
     if (activeModal.value === 'detail') activeModal.value = null;
   });
-  if (router?.current() !== null) router?.close();
+  if (closeRoute) router?.close();
 }
 function pingTaskOrder(value: RawThemeSettings['featured_ping_tasks']): ReadonlyMap<number, number> {
   let parsed: unknown = value;
@@ -228,6 +226,7 @@ export async function bootstrap(options: StoreBootstrapOptions = {}): Promise<bo
     else { publishNodes(); router?.sync(); startTelemetry(); }
     return dashboard.loggedIn;
   } catch (error) {
+    controller.abort();
     if (version === loadVersion) { loading.value = false; connection.value = 'disconnected'; }
     throw error;
   } finally {
@@ -260,21 +259,20 @@ export function setLanguage(value: LangCode, persist = true): void {
 }
 export function setLoggedIn(value: boolean): void {
   const wasPrivate = privateSite.value;
-  loggedIn.value = value; privateSite.value = siteRequiresAuth && !value;
-  if (privateSite.value) { clearPrivateData(); return; }
-  if (value && wasPrivate && bootstrapOptions) {
-    void bootstrap(bootstrapOptions).catch(() => undefined);
+  if (value && wasPrivate) {
+    if (bootstrapOptions) void bootstrap(bootstrapOptions).catch(() => undefined);
     return;
   }
+  if (!value) { loadVersion++; bootstrapController?.abort(); bootstrapController = null; }
+  loggedIn.value = value; privateSite.value = siteRequiresAuth && !value;
+  if (privateSite.value) { clearPrivateData(); return; }
   if (!value) {
     eventState = { ...eventState, items: eventState.items.filter((item) => item.type !== 'expiring') };
     events.value = eventState.items;
   }
   publishNodes(); startTelemetry();
 }
-function clearDetailRoute(): void {
-  selectedNodeId.value = null; router?.close();
-}
+function clearDetailRoute(): void { selectedNodeId.value = null; router?.close(); }
 export function togglePopover(value: Exclude<ActivePopover, null>): void {
   activePopover.value = activePopover.value === value ? null : value;
   if (activePopover.value !== null) {
@@ -295,14 +293,14 @@ export function openDetail(nodeId: string): boolean {
   return true;
 }
 function rememberDevPreviewState(): void {
-  devRestoreState ??= { loggedIn: loggedIn.value, display: displayOverrides.value,
-    settings: siteSettings.value, appearance: appearance.value, lang: lang.value };
+  devRestoreState ??= { loggedIn: loggedIn.value, display: displayOverrides.value, settings: siteSettings.value, appearance: appearance.value, lang: lang.value, loading: loading.value, connection: connection.value, stage: loadingStage.value };
 }
 function restoreDevPreviewState(): void {
   if (!devRestoreState) return;
   batch(() => {
     loggedIn.value = devRestoreState!.loggedIn; displayOverrides.value = devRestoreState!.display;
     siteSettings.value = devRestoreState!.settings; appearance.value = devRestoreState!.appearance; lang.value = devRestoreState!.lang;
+    loading.value = devRestoreState!.loading; connection.value = devRestoreState!.connection; loadingStage.value = devRestoreState!.stage;
   });
   devRestoreState = null;
 }
@@ -327,6 +325,7 @@ export function createDevPreviewBridge(extensions: DevPreviewExtensions = {}): D
     },
     finishHomepageReveal: () => { extensions.finishHomepageReveal?.(); },
     setEmbeddedActive: (active) => {
+      rememberDevPreviewState();
       loading.value = active;
       connection.value = active ? 'connecting'
         : (effectiveSettings.value.refresh_interval === 0 ? 'paused' : 'live');
@@ -334,6 +333,7 @@ export function createDevPreviewBridge(extensions: DevPreviewExtensions = {}): D
     openDetailLoadingPreview: () => { extensions.openDetailLoadingPreview?.(); },
     openDetailTransitionPreview: () => { extensions.openDetailTransitionPreview?.(); },
     getStageLabel: (stage) => {
+      rememberDevPreviewState();
       loadingStage.value = stage;
       return lang.value === 'zh-CN'
         ? (stage === 'telemetry' ? '正在同步实时遥测' : '正在连接 Komari')

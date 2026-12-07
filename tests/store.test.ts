@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { NormalizedNode, RawNode, RawThemeSettings, TelemetryEventItem, TelemetrySnapshot } from '../src/core/types';
+import type { NormalizedNode, RawNode, RawPublicSettings, RawThemeSettings, TelemetryEventItem, TelemetrySnapshot } from '../src/core/types';
 import { createTelemetryEventState, diffTelemetryEvents } from '../src/core/events';
 import { buildInstancePath, copyInstanceLink, createInstanceRouter, parseInstancePath } from '../src/core/route';
 import { CACHED_LOADING_EFFECT_KEY } from '../src/core/preferences';
@@ -18,8 +18,10 @@ import {
   lastSyncAt,
   liveNetworkFrames,
   loading,
+  loadingStage,
   loggedIn,
   nodes,
+  connection,
   openDetail,
   privateSite,
   registerDevPreviewBridge,
@@ -262,33 +264,100 @@ describe('signals store', () => {
     });
   });
 
-  it('aborts bootstrap requests on dispose before a nodes request can start', async () => {
+  it.each([
+    ['rejects', async () => { throw new Error('reauth failed'); }],
+    ['still reports a guest', dashboard({}, false, true)],
+  ])('keeps a private site locked when reauthentication %s', async (_case, reauthenticate) => {
+    const harness = watcherHarness();
+    const loadDashboard = vi.fn()
+      .mockImplementationOnce(dashboard({}, false, true))
+      .mockImplementationOnce(reauthenticate);
+    await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard });
+    setLoggedIn(true);
+    await vi.waitFor(() => expect(loadDashboard).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => {
+      expect(loggedIn.value).toBe(false);
+      expect(privateSite.value).toBe(true);
+      expect(loading.value).toBe(false);
+    });
+    expect(nodes.value).toEqual([]);
+    expect(harness.starts()).toBe(0);
+  });
+
+  it('invalidates a pending private-site reauthentication when logout wins', async () => {
+    const harness = watcherHarness();
+    let resolveReauthentication!: (value: {
+      nodes: RawNode[]; settings: RawThemeSettings; loggedIn: boolean; publicSettings: RawPublicSettings;
+    }) => void;
+    const reauthentication = new Promise<Parameters<typeof resolveReauthentication>[0]>((resolve) => {
+      resolveReauthentication = resolve;
+    });
+    let requestSignal: AbortSignal | undefined;
+    const loadDashboard = vi.fn()
+      .mockImplementationOnce(dashboard({}, false, true))
+      .mockImplementationOnce(async (signal?: AbortSignal) => {
+        requestSignal = signal;
+        return reauthentication;
+      });
+    await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard });
+    setLoggedIn(true);
+    await vi.waitFor(() => expect(requestSignal).toBeDefined());
+    setLoggedIn(false);
+    expect(requestSignal?.aborted).toBe(true);
+    resolveReauthentication(await dashboard({}, true, true)());
+    await vi.waitFor(() => expect(loading.value).toBe(false));
+    expect(loggedIn.value).toBe(false);
+    expect(privateSite.value).toBe(true);
+    expect(nodes.value).toEqual([]);
+    expect(harness.starts()).toBe(0);
+  });
+
+  it('aborts the rest of a failed startup batch and retries it from manual refresh', async () => {
+    const harness = watcherHarness();
+    let retry = false;
+    let pendingSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!retry && url === '/api/public') return Promise.reject(new Error('offline'));
+      if (!retry && url === '/api/me') {
+        pendingSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          pendingSignal?.addEventListener('abort', () => reject(pendingSignal?.reason), { once: true });
+        });
+      }
+      if (url === '/api/public') return Promise.resolve(Response.json({
+        status: 'success', data: { private_site: false, theme_settings: {} },
+      }));
+      if (url === '/api/me') return Promise.resolve(Response.json({ logged_in: false }));
+      if (url === '/api/nodes') return Promise.resolve(Response.json({ status: 'success', data: [RAW_NODE] }));
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    await expect(bootstrap({ target: null, watchTelemetry: harness.watch })).rejects.toThrow('offline');
+    expect(pendingSignal?.aborted).toBe(true);
+    retry = true;
+    refreshNow();
+    await vi.waitFor(() => expect(nodes.value).toHaveLength(1));
+    expect(harness.starts()).toBe(1);
+  });
+
+  it('aborts every in-flight bootstrap request on dispose before a nodes request can start', async () => {
     const urls: string[] = [];
-    let resolveSignal!: (signal: AbortSignal) => void;
-    const signalSeen = new Promise<AbortSignal>((resolve) => { resolveSignal = resolve; });
+    const signals: AbortSignal[] = [];
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       urls.push(url);
-      if (url === '/api/public') {
-        return Promise.resolve(Response.json({ status: 'success', data: {
-          private_site: false, theme_settings: {},
-        } }));
-      }
-      if (url === '/api/me') {
-        const signal = init?.signal;
-        if (!signal) throw new Error('Missing bootstrap abort signal');
-        resolveSignal(signal);
-        return new Promise<Response>((_resolve, reject) => {
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-        });
-      }
-      throw new Error(`Unexpected request: ${url}`);
+      if (url !== '/api/public' && url !== '/api/me') throw new Error(`Unexpected request: ${url}`);
+      const signal = init?.signal;
+      if (!signal) throw new Error('Missing bootstrap abort signal');
+      signals.push(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
     }));
     const pending = bootstrap({ target: null, watchTelemetry: watcherHarness().watch });
-    const startupSignal = await signalSeen;
-    expect(urls).toHaveLength(2);
+    await vi.waitFor(() => expect(signals).toHaveLength(2));
     dispose();
-    expect(startupSignal.aborted).toBe(true);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     expect(urls).not.toContain('/api/nodes');
   });
@@ -336,6 +405,22 @@ describe('signals store', () => {
     toggleModal('detail');
     expect(back).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe('/');
+  });
+
+  it('preserves a private direct link while locked and opens it after reauthentication', async () => {
+    const harness = watcherHarness();
+    const loadDashboard = vi.fn()
+      .mockImplementationOnce(dashboard({}, false, true))
+      .mockImplementationOnce(dashboard({}, true, true));
+    window.history.replaceState({}, '', '/instance/node-1');
+    await bootstrap({ target: window, watchTelemetry: harness.watch, loadDashboard });
+    expect(window.location.pathname).toBe('/instance/node-1');
+    expect(nodes.value).toEqual([]);
+    expect(selectedNodeId.value).toBeNull();
+    setLoggedIn(true);
+    await vi.waitFor(() => expect(selectedNodeId.value).toBe('node-1'));
+    expect(window.location.pathname).toBe('/instance/node-1');
+    expect(activeModal.value).toBe('detail');
   });
 
   it('clears private telemetry on logout and reloads authenticated data on login', async () => {
@@ -419,6 +504,49 @@ describe('signals store', () => {
     expect(loggedIn.value).toBe(false);
     expect(effectiveSettings.value.reduce_transparency).toBe(false);
     expect(siteSettings.value.loading_effect).toBe('drive');
+  });
+
+  it('restores preview loading state on cleanup and dispose after bootstrap', async () => {
+    await bootstrap({ target: null, watchTelemetry: watcherHarness().watch, loadDashboard: dashboard() });
+    loading.value = false; connection.value = 'stale'; loadingStage.value = 'telemetry';
+    const first = createDevPreviewBridge();
+    const cleanup = registerDevPreviewBridge(first);
+    first.setEmbeddedActive(true);
+    first.getStageLabel('connecting');
+    cleanup();
+    expect([loading.value, connection.value, loadingStage.value]).toEqual([false, 'stale', 'telemetry']);
+    const second = createDevPreviewBridge();
+    registerDevPreviewBridge(second);
+    second.setEmbeddedActive(true);
+    second.getStageLabel('connecting');
+    dispose();
+    expect([loading.value, connection.value, loadingStage.value]).toEqual([false, 'stale', 'telemetry']);
+  });
+
+  it('restores cold preview loading state without network or storage side effects', () => {
+    const fetch = vi.fn(), storage = new MemoryStorage(), write = vi.spyOn(storage, 'setItem');
+    const localStorage = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: storage });
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const first = createDevPreviewBridge();
+      const cleanup = registerDevPreviewBridge(first);
+      first.setEmbeddedActive(false);
+      first.getStageLabel('telemetry');
+      cleanup();
+      expect([loading.value, connection.value, loadingStage.value]).toEqual([true, 'connecting', 'connecting']);
+      const second = createDevPreviewBridge();
+      registerDevPreviewBridge(second);
+      second.setEmbeddedActive(false);
+      second.getStageLabel('telemetry');
+      dispose();
+      expect([loading.value, connection.value, loadingStage.value]).toEqual([true, 'connecting', 'connecting']);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      if (localStorage) Object.defineProperty(window, 'localStorage', localStorage);
+      else Reflect.deleteProperty(window, 'localStorage');
+    }
   });
 
   it('applies appearance and dispose clears telemetry timers and global listeners', async () => {

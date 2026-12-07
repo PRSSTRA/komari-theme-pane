@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import type { LoginResultStatus } from '../src/core/types';
-import { login } from '../src/core/komari';
+import { loadDashboard, login } from '../src/core/komari';
 
 const credentials = { username: 'fixture-user', password: 'fixture-password' };
 const refused = (status: number, message: string) => (): Response =>
@@ -30,7 +30,7 @@ const cases: Array<[string, LoginResultStatus, LoginResponseFactory]> = [
   }))],
 ];
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 for (const [name, status, respond] of cases) {
   test(`login ${name}`, async () => {
@@ -38,3 +38,45 @@ for (const [name, status, respond] of cases) {
     assert.deepEqual(await login(credentials), { status });
   });
 }
+
+test('dashboard requests still time out when an external signal is supplied', async () => {
+  vi.useFakeTimers();
+  const signals: AbortSignal[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+    const signal = init?.signal;
+    if (!signal) throw new Error('Missing request signal');
+    signals.push(signal);
+    return new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  });
+  const external = new AbortController();
+  const pending = loadDashboard(external.signal);
+  const rejection = expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
+  await vi.advanceTimersByTimeAsync(10_000);
+  await rejection;
+  assert.equal(external.signal.aborted, false);
+  assert.equal(signals.length, 2);
+  assert.equal(signals.every((signal) => signal.aborted), true);
+  assert.equal(vi.getTimerCount(), 0);
+});
+
+test('an external abort immediately cancels dashboard requests and clears their timeouts', async () => {
+  vi.useFakeTimers();
+  const signals: AbortSignal[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+    const signal = init?.signal;
+    if (!signal) throw new Error('Missing request signal');
+    signals.push(signal);
+    return new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  });
+  const external = new AbortController();
+  const pending = loadDashboard(external.signal);
+  const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  external.abort();
+  await rejection;
+  assert.equal(signals.every((signal) => signal.aborted), true);
+  assert.equal(vi.getTimerCount(), 0);
+});
