@@ -1,0 +1,311 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { NormalizedNode, RawNode, RawThemeSettings, TelemetryEventItem, TelemetrySnapshot } from '../src/core/types';
+import { createTelemetryEventState, diffTelemetryEvents } from '../src/core/events';
+import { buildInstancePath, copyInstanceLink, createInstanceRouter, parseInstancePath } from '../src/core/route';
+import {
+  activeModal,
+  activePopover,
+  appearance,
+  bootstrap,
+  createDevPreviewBridge,
+  devPreviewBridge,
+  dispose,
+  displayOverrides,
+  effectiveSettings,
+  events,
+  historyOverride,
+  liveNetworkFrames,
+  nodes,
+  openDetail,
+  privateSite,
+  registerDevPreviewBridge,
+  refreshNow,
+  resetStoreForTest,
+  resolvedTheme,
+  setLoggedIn,
+  setRefreshInterval,
+  toggleModal,
+  togglePopover,
+  visibleEvents,
+  type StoreBootstrapOptions,
+} from '../src/core/store';
+
+class MemoryStorage {
+  readonly values = new Map<string, string>();
+  getItem(key: string): string | null { return this.values.get(key) ?? null; }
+  setItem(key: string, value: string): void { this.values.set(key, value); }
+}
+
+const RAW_NODE: RawNode = {
+  uuid: 'node-1', name: 'Tokyo', region: 'JP', group: 'Asia', price: 12,
+  currency: 'USD', billing_cycle: 30, expired_at: '2030-01-01T00:00:00Z',
+  auto_renewal: true, traffic_limit: 2 * 1024 ** 4,
+};
+
+function makeNode(overrides: Partial<NormalizedNode> = {}): NormalizedNode {
+  return {
+    uuid: 'node-1', name: 'Tokyo', region: 'JP', flag: '🇯🇵', group: 'Asia', city: 'Tokyo',
+    lng: 139, lat: 35, os: 'Linux', kernel: '6.1', virt: 'KVM', arch: 'arm64', cpu_name: 'CPU',
+    cores: 4, physicalCores: 4, gpuName: '', public_remark: '', online: true, hasTelemetry: true,
+    updatedAt: null, weight: 1, tags: [], price: 'USD 12', billingAmount: 'USD 12',
+    billingCycleDays: 30, autoRenewal: true, expiredDate: '2030-01-01', expireDays: 5,
+    uptimeSec: 1_000, cpu: 20, ramUsed: 1, ramTotal: 2, diskUsed: 1, diskTotal: 4,
+    swapUsed: 0, swapTotal: 0, swapUsedGB: 0, swapTotalGB: 0, netIn: 2, netOut: 3,
+    trafficUsedTB: 0.2, trafficLimitTB: 1, totalUpGB: 4, totalDownGB: 5,
+    load: 0.2, load5: 0.1, load15: 0.1, temp: 40, proc: 10, tcp: 2, udp: 1,
+    ...overrides,
+  };
+}
+
+function snapshot(overrides: Partial<TelemetrySnapshot['data'][string]> = {}): TelemetrySnapshot {
+  return {
+    online: ['node-1'],
+    data: {
+      'node-1': {
+        cpu: { usage: 20 }, load: { load1: 0.2 }, uptime: 1_000,
+        network: { up: 2 * 1024 ** 2, down: 3 * 1024 ** 2, totalUp: 4, totalDown: 5 },
+        ...overrides,
+      },
+    },
+  };
+}
+
+function dashboard(settings: RawThemeSettings = {}, loggedIn = false, privateSiteValue = false) {
+  return async () => ({
+    nodes: [RAW_NODE], settings, loggedIn,
+    publicSettings: { private_site: privateSiteValue, theme_settings: settings },
+  });
+}
+
+function watcherHarness(withTimer = false) {
+  let emitSnapshot: ((value: TelemetrySnapshot) => void) | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const intervals: number[] = [];
+  let refreshes = 0;
+  let stops = 0;
+  const watch: NonNullable<StoreBootstrapOptions['watchTelemetry']> = (onSnapshot, onStatus, options = {}) => {
+    emitSnapshot = onSnapshot;
+    onStatus?.(options.intervalMs === 0 ? 'paused' : 'connecting');
+    if (withTimer) timer = setInterval(() => undefined, 60_000);
+    return {
+      setIntervalMs: (value) => { intervals.push(value); },
+      refreshNow: () => { refreshes++; },
+      stop: () => {
+        stops++;
+        if (timer !== null) clearInterval(timer);
+        timer = null;
+      },
+    };
+  };
+  return {
+    watch,
+    intervals,
+    emit(value: TelemetrySnapshot) { emitSnapshot?.(value); },
+    refreshes: () => refreshes,
+    stops: () => stops,
+  };
+}
+
+beforeEach(() => {
+  resetStoreForTest();
+  window.history.replaceState({}, '', '/');
+});
+
+afterEach(() => {
+  resetStoreForTest();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('telemetry event diff', () => {
+  it('emits all seven event types with legacy thresholds, severity, and alert flags', () => {
+    const offline = makeNode({ uuid: 'off', name: 'Offline', online: false });
+    const stressed = makeNode({ cpu: 90, load: 3, trafficUsedTB: 0.99, expireDays: 7 });
+    let state = diffTelemetryEvents([], [offline, stressed], createTelemetryEventState(), {
+      loggedIn: true, at: 1,
+    });
+    expect(state.items.map((item) => item.type)).toEqual(['offline', 'high_cpu', 'quota', 'expiring']);
+    expect(state.items.map(({ severity, isAlert }) => [severity, isAlert])).toEqual([
+      ['danger', true], ['warn', true], ['danger', true], ['warn', true],
+    ]);
+
+    const reconnected = makeNode({ uuid: 'off', name: 'Offline', online: true });
+    const recovered = makeNode({ cpu: 70, uptimeSec: 100, trafficUsedTB: 0.99, expireDays: 7 });
+    state = diffTelemetryEvents([offline, stressed], [reconnected, recovered], state, {
+      loggedIn: true, at: 2,
+    });
+    expect(state.items.slice(0, 3).map((item) => item.type)).toEqual(['online', 'recovered', 'reboot']);
+    expect(state.items[0]).toMatchObject({ severity: 'success', isAlert: false });
+    expect(state.items[1]).toMatchObject({ severity: 'success', isAlert: false });
+  });
+
+  it('debounces high CPU and quota crossings and filters every expiring item while logged out', () => {
+    const high = makeNode({ cpu: 90, trafficUsedTB: 0.9, expireDays: 3 });
+    let state = diffTelemetryEvents([], [high], createTelemetryEventState(), { loggedIn: true });
+    state = diffTelemetryEvents([high], [{ ...high, cpu: 87, trafficUsedTB: 0.95 }], state, { loggedIn: true });
+    expect(state.items.filter((item) => item.type === 'high_cpu')).toHaveLength(1);
+    expect(state.items.filter((item) => item.type === 'quota')).toHaveLength(1);
+    state = diffTelemetryEvents([high], [high], state, { loggedIn: false });
+    expect(state.items.some((item) => item.type === 'expiring')).toBe(false);
+  });
+});
+
+describe('instance routes', () => {
+  it('parses and builds encoded routes at the root and below a base path', () => {
+    expect(parseInstancePath('/instance/a%2Fb')).toBe('a/b');
+    expect(parseInstancePath('/pane/instance/a%20b/', '/pane')).toBe('a b');
+    expect(parseInstancePath('/pane/instance/%E0%A4%A', '/pane')).toBeNull();
+    expect(buildInstancePath('a/b', { search: '?view=1', hash: '#net' }, '/pane'))
+      .toBe('/pane/instance/a%2Fb?view=1#net');
+  });
+
+  it('synchronizes push, replace, popstate, and removes its listener', () => {
+    const seen: Array<string | null> = [];
+    const router = createInstanceRouter({ target: window, onChange: (value) => seen.push(value) });
+    router.open('node-1');
+    expect(window.location.pathname).toBe('/instance/node-1');
+    router.open('node-2');
+    expect(window.location.pathname).toBe('/instance/node-2');
+    window.history.replaceState({}, '', '/');
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    expect(seen.at(-1)).toBeNull();
+    router.dispose();
+    window.history.replaceState({}, '', '/instance/node-3');
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    expect(seen.at(-1)).toBeNull();
+  });
+
+  it('copies a direct instance URL through the clipboard API', async () => {
+    const writeText = vi.fn(async () => undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(window.navigator, 'clipboard');
+    Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText } });
+    window.history.replaceState({}, '', '/pane/?view=1#net');
+    await expect(copyInstanceLink('a/b', { target: window, basePath: '/pane' })).resolves.toBe(true);
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/pane/instance/a%2Fb?view=1#net`);
+    if (clipboard) Object.defineProperty(window.navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(window.navigator, 'clipboard');
+  });
+});
+
+describe('signals store', () => {
+  it('merges cards/standard site defaults with visitor overrides and updates polling', async () => {
+    const storage = new MemoryStorage();
+    storage.setItem('komari-pane-preferences', JSON.stringify({
+      displayOverrides: { refresh_interval: 5, show_world_map: false },
+    }));
+    const harness = watcherHarness();
+    await bootstrap({
+      target: window, storage, watchTelemetry: harness.watch,
+      loadDashboard: dashboard({ default_view: 'cards', default_density: 'standard', default_refresh_interval: 2 }),
+    });
+    expect(effectiveSettings.value).toMatchObject({
+      view: 'card', card_density: 'comfortable', refresh_interval: 5, show_world_map: false,
+    });
+    expect(displayOverrides.value.refresh_interval).toBe(5);
+    expect(setRefreshInterval(10)).toBe(true);
+    expect(harness.intervals.at(-1)).toBe(10_000);
+    refreshNow();
+    expect(harness.refreshes()).toBe(1);
+    expect(setRefreshInterval(99)).toBe(false);
+  });
+
+  it('keeps a 160-frame live network window', async () => {
+    const harness = watcherHarness();
+    await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard: dashboard() });
+    for (let index = 0; index < 161; index++) harness.emit(snapshot({ uptime: 1_000 + index }));
+    expect(liveNetworkFrames.value).toHaveLength(160);
+    expect(liveNetworkFrames.value.at(-1)).toMatchObject({ up: 2, down: 3 });
+  });
+
+  it('keeps popovers and modals mutually exclusive and round-trips detail state through the URL', async () => {
+    const harness = watcherHarness();
+    await bootstrap({ target: window, watchTelemetry: harness.watch, loadDashboard: dashboard() });
+    togglePopover('probe');
+    togglePopover('sort');
+    expect(activePopover.value).toBe('sort');
+    toggleModal('auth');
+    expect(activePopover.value).toBeNull();
+    expect(activeModal.value).toBe('auth');
+    expect(openDetail('node-1')).toBe(true);
+    expect(window.location.pathname).toBe('/instance/node-1');
+    window.history.replaceState({}, '', '/');
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    expect(activeModal.value).toBeNull();
+  });
+
+  it('reacts to login changes without exposing private-site nodes or billing fields', async () => {
+    const harness = watcherHarness();
+    await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard: dashboard({}, false, true) });
+    expect(privateSite.value).toBe(true);
+    expect(nodes.value).toEqual([]);
+    setLoggedIn(true);
+    expect(nodes.value[0]).toMatchObject({ price: 'USD 12', billingAmount: 'USD 12' });
+    setLoggedIn(false);
+    expect(nodes.value).toEqual([]);
+    expect(harness.stops()).toBe(1);
+
+    await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard: dashboard({}, false, false) });
+    expect(nodes.value[0]).toMatchObject({ price: '', billingAmount: '', expireDays: null });
+    setLoggedIn(true);
+    expect(nodes.value[0]).toMatchObject({ price: 'USD 12', billingAmount: 'USD 12' });
+  });
+
+  it('never exposes expiring events after logout', () => {
+    events.value = [{
+      id: 1, nodeUuid: 'node-1', nodeName: 'Tokyo', type: 'expiring', severity: 'warn',
+      isAlert: true, timeStr: '00:00:00', days: 3,
+    } satisfies TelemetryEventItem];
+    setLoggedIn(false);
+    expect(events.value).toEqual([]);
+    expect(visibleEvents.value).toEqual([]);
+  });
+
+  it('provides all bridge hooks and restores injected nodes and history overrides on cleanup', async () => {
+    const harness = watcherHarness();
+    await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard: dashboard() });
+    const bridge = createDevPreviewBridge();
+    const cleanup = registerDevPreviewBridge(bridge);
+    expect(Object.keys(bridge)).toHaveLength(13);
+    bridge.injectVirtualNodes([makeNode({ uuid: 'virtual', name: 'Virtual' })]);
+    const fetcher = async () => ({ ok: true });
+    bridge.setHistoryOverride(fetcher);
+    expect(nodes.value.map((node) => node.uuid)).toContain('virtual');
+    expect(historyOverride.value).toBe(fetcher);
+    cleanup();
+    expect(nodes.value.map((node) => node.uuid)).toEqual(['node-1']);
+    expect(historyOverride.value).toBeNull();
+    expect(devPreviewBridge.value).toBeNull();
+  });
+
+  it('applies appearance and dispose clears telemetry timers and global listeners', async () => {
+    vi.useFakeTimers();
+    const mediaListeners = new Set<(event: MediaQueryListEvent) => void>();
+    const media = {
+      matches: false, media: '(prefers-color-scheme: dark)', onchange: null,
+      addEventListener: vi.fn((_type: string, listener: EventListenerOrEventListenerObject) => {
+        if (typeof listener === 'function') mediaListeners.add(listener as (event: MediaQueryListEvent) => void);
+      }),
+      removeEventListener: vi.fn((_type: string, listener: EventListenerOrEventListenerObject) => {
+        if (typeof listener === 'function') mediaListeners.delete(listener as (event: MediaQueryListEvent) => void);
+      }),
+      addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(() => true),
+    } as unknown as MediaQueryList;
+    vi.spyOn(window, 'matchMedia').mockReturnValue(media);
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    const harness = watcherHarness(true);
+    await bootstrap({ target: window, watchTelemetry: harness.watch, loadDashboard: dashboard() });
+    appearance.value = 'system';
+    expect(resolvedTheme.value).toBe('light');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(vi.getTimerCount()).toBe(1);
+    const popListener = add.mock.calls.find(([type]) => type === 'popstate')?.[1];
+    const storageListener = add.mock.calls.find(([type]) => type === 'storage')?.[1];
+    dispose();
+    expect(harness.stops()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(mediaListeners.size).toBe(0);
+    expect(remove).toHaveBeenCalledWith('popstate', popListener);
+    expect(remove).toHaveBeenCalledWith('storage', storageListener);
+  });
+});
