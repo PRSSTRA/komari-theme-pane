@@ -169,15 +169,13 @@ describe('network and detail chart geometry', () => {
     expect(hitNetworkSlats(validX, meta.downBarTopY, meta)).toEqual({ direction: 'down', column: 3 });
   });
 
-  it.each(['load', 'ping'] as const)('renders dormant %s slats without guides or hit metadata', (mode) => {
+  it.each(['load', 'ping'] as const)('renders explicitly dormant %s slats without guides or hit metadata', (mode) => {
     const calls: string[] = [];
-    const common = { width: 320, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark' as const };
+    const common = {
+      width: 320, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark' as const, dormant: true as const,
+    };
     const meta = mode === 'load'
-      ? drawDetailSlats(recordingContext(calls), {
-        ...common, mode, sample: {
-          buckets: buckets(0), usesCurrentRamCapacity: false, cpu: [], ram: [], up: [], down: [],
-        },
-      })
+      ? drawDetailSlats(recordingContext(calls), { ...common, mode })
       : drawDetailSlats(recordingContext(calls), { ...common, mode, series: [], expanded: false });
     expect(meta).toBeNull();
     expect(calls).toContain('destination-out');
@@ -185,7 +183,22 @@ describe('network and detail chart geometry', () => {
     expect(calls).not.toContain('stroke');
   });
 
-  it('attenuates data caps, packet-loss rims, guides, and separators with reveal', () => {
+  it('keeps guides and hit metadata for ready load history whose readings are all null', () => {
+    const calls: string[] = [];
+    const meta = drawDetailSlats(recordingContext(calls), {
+      mode: 'load', width: 320, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark', dormant: false,
+      sample: {
+        buckets: buckets(2), usesCurrentRamCapacity: false,
+        cpu: [null, null], ram: [null, null], up: [null, null], down: [null, null],
+      },
+    });
+    expect(meta).toMatchObject({ mode: 'load', maxY: 100 });
+    expect(meta?.plotColumns).toBeGreaterThan(0);
+    expect(meta?.trackBounds).toHaveLength(2);
+    expect(calls).toContain('stroke');
+  });
+
+  it('attenuates data caps, packet-loss rims, and guides with reveal', () => {
     const hiddenPing: string[] = [];
     drawDetailSlats(recordingContext(hiddenPing), {
       mode: 'ping', width: 320, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark',
@@ -218,6 +231,27 @@ describe('network and detail chart geometry', () => {
     });
     expect(full.some((call) => call.startsWith('fillStyle:rgba(218, 114, 105,'))).toBe(true);
     expect(full).toContain('fillStyle:rgba(255, 198, 192, 0.62)');
+  });
+
+  it('reveals the separator row only for a fully revealed dual-track ping chart', () => {
+    const width = 320;
+    const series = [
+      pingSeries(1, [null], [null]),
+      pingSeries(2, [null], [null]),
+    ];
+    const hiddenContext = recordingContext();
+    drawDetailSlats(hiddenContext, {
+      mode: 'ping', width, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark',
+      reveal: 0, series, expanded: false,
+    });
+    const revealedContext = recordingContext();
+    drawDetailSlats(revealedContext, {
+      mode: 'ping', width, height: 260, plotTop: 24, plotHeight: 212, theme: 'dark',
+      reveal: 1, series, expanded: false,
+    });
+    const hiddenFills = vi.mocked(hiddenContext.fill).mock.calls.length;
+    const revealedFills = vi.mocked(revealedContext.fill).mock.calls.length;
+    expect(hiddenFills - revealedFills).toBe(Math.max(24, Math.round(width / 8)));
   });
 
   it('emits the legacy network, load, and packet-loss fill palettes', () => {

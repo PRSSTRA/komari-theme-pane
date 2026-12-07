@@ -25,12 +25,18 @@ export interface DetailSlatsGeometry {
   readonly plotTop: number; readonly plotHeight: number;
   readonly layoutPlotTop?: number; readonly layoutPlotHeight?: number;
   readonly theme: ResolvedTheme; readonly reveal?: number; readonly hoverColumn?: number;
+  readonly dormant?: boolean;
 }
 
 interface LoadDetailOptions extends DetailSlatsGeometry {
   readonly mode: 'load';
+  readonly dormant?: false;
   readonly sample: LoadHistorySample;
 }
+interface DormantLoadDetailOptions extends DetailSlatsGeometry {
+  readonly mode: 'load'; readonly dormant: true; readonly sample?: LoadHistorySample;
+}
+
 
 interface PingDetailOptions extends DetailSlatsGeometry {
   readonly mode: 'ping';
@@ -40,7 +46,7 @@ interface PingDetailOptions extends DetailSlatsGeometry {
   readonly focusIndex?: number;
 }
 
-export type DetailSlatsOptions = LoadDetailOptions | PingDetailOptions;
+export type DetailSlatsOptions = LoadDetailOptions | DormantLoadDetailOptions | PingDetailOptions;
 
 export interface DetailSlatsMeta {
   readonly mode: DetailTab;
@@ -225,15 +231,16 @@ function drawGuideLines(ctx: CanvasRenderingContext2D, theme: ResolvedTheme, end
   }
   ctx.restore();
 }
-function drawLoad(ctx: CanvasRenderingContext2D, options: LoadDetailOptions, base: BaseLayout): DetailSlatsMeta {
+function drawLoad(ctx: CanvasRenderingContext2D, options: DetailSlatsGeometry,
+  sample: LoadHistorySample, base: BaseLayout): DetailSlatsMeta {
   const { rowStart, rowEnd, rows, columns, plotColumns, originX, originY, pitchX, radius } = base;
   const gapRows = 3;
   const trackRows = Math.max(5, Math.floor((rowEnd - rowStart + 1 - gapRows) / 2));
   const cpuEnd = rowStart + trackRows - 1;
   const ramStart = cpuEnd + gapRows + 1;
   const ramEnd = Math.min(rowEnd, ramStart + trackRows - 1);
-  const cpuTops = loadColumnTops(options.sample.cpu, rowStart, cpuEnd);
-  const ramTops = loadColumnTops(options.sample.ram, ramStart, ramEnd);
+  const cpuTops = loadColumnTops(sample.cpu, rowStart, cpuEnd);
+  const ramTops = loadColumnTops(sample.ram, ramStart, ramEnd);
   const reveal = options.reveal ?? 1;
   const palette = palettes(options.theme);
   const grid = SLAT_GRID[options.theme];
@@ -245,7 +252,7 @@ function drawLoad(ctx: CanvasRenderingContext2D, options: LoadDetailOptions, bas
     const leftFade = 0.78 + 0.22 * sgSmoothstep(2, 22, centerX);
     const rightFade = 0.62 + 0.38 * sgSmoothstep(options.width - 2, options.width - 46, centerX);
     const hovered = column === options.hoverColumn;
-    const bucket = column < plotColumns ? bucketForColumn(options.sample.buckets, column) : -1;
+    const bucket = column < plotColumns ? bucketForColumn(sample.buckets, column) : -1;
     const cpuLit = bucket >= 0 && row >= rowStart && row <= cpuEnd && row >= (cpuTops[bucket] ?? cpuEnd + 1);
     const ramLit = bucket >= 0 && row >= ramStart && row <= ramEnd && row >= (ramTops[bucket] ?? ramEnd + 1);
     drawSlatRoundRect(ctx, x, y, SLAT_WIDTH, SLAT_HEIGHT, radius);
@@ -369,14 +376,16 @@ export function drawDetailSlats(ctx: CanvasRenderingContext2D, options: DetailSl
   if (options.width < 20 || options.height < 20 || options.plotHeight < 20) return null;
   ctx.clearRect(0, 0, options.width, options.height);
   const base = baseLayout(options, options.mode === 'ping' && options.series.length > COLLAPSED_PING_TRACKS);
-  const hasData = options.mode === 'load'
-    ? options.sample.cpu.some((value) => value !== null) || options.sample.ram.some((value) => value !== null)
+  const sample = options.mode === 'load' ? options.sample : undefined;
+  const hasHistory = options.mode === 'load'
+    ? Boolean(sample && (sample.cpu.length > 0 || sample.ram.length > 0))
     : options.series.length > 0;
-  if (!hasData) {
+  if (options.dormant === true || (options.dormant === undefined && !hasHistory)) {
     drawDormantDetailSlats(ctx, { ...base, pitchY: PITCH_Y, slatWidth: SLAT_WIDTH, slatHeight: SLAT_HEIGHT }, options.theme);
     fadeDetailSlats(ctx, options.width, base.visibleHeight, base.originY + base.rowStart * PITCH_Y + 4,
       Math.min(base.visibleHeight - 2, base.originY + base.rowEnd * PITCH_Y + SLAT_HEIGHT + 2), options.theme);
     return null;
   }
-  return options.mode === 'load' ? drawLoad(ctx, options, base) : drawPing(ctx, options, base);
+  if (options.mode === 'load') return sample ? drawLoad(ctx, options, sample, base) : null;
+  return drawPing(ctx, options, base);
 }

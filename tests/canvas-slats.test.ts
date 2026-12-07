@@ -175,17 +175,59 @@ describe('loading controllers', () => {
     loader.destroy();
   });
 
-  it('does not restart minimum dwell when show opts out of resetting the timer', async () => {
+  it.each([
+    ['default', undefined],
+    ['reset', true],
+    ['preserved', false],
+  ] as const)('does not restart minimum dwell when a visible loader is shown with %s timing', async (_name, resetTimer) => {
     const overlay = createOverlay();
     const loader = createGlobalLoader(overlay);
     loader.show({ delayMs: 0 });
     vi.advanceTimersByTime(300);
-    loader.show({ delayMs: 0, resetTimer: false });
+    loader.show(resetTimer === undefined ? { delayMs: 0 } : { delayMs: 0, resetTimer });
     const hidden = loader.hide();
     vi.advanceTimersByTime(119);
     expect(overlay.hidden).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await hidden;
+    expect(overlay.hidden).toBe(true);
+  });
+
+  it('shares one dwell wait across concurrent hides and settles both callers', async () => {
+    const overlay = createOverlay();
+    const loader = createGlobalLoader(overlay);
+    loader.show({ delayMs: 0 });
+    vi.advanceTimersByTime(300);
+    const first = loader.hide();
+    const timerCount = vi.getTimerCount();
+    const second = loader.hide();
+    expect(vi.getTimerCount()).toBe(timerCount);
+    let firstSettled = false, secondSettled = false;
+    void first.then(() => { firstSettled = true; });
+    void second.then(() => { secondSettled = true; });
+    await vi.advanceTimersByTimeAsync(120);
+    await Promise.resolve();
+    expect(firstSettled).toBe(true);
+    expect(secondSettled).toBe(true);
+    await Promise.all([first, second]);
+    expect(overlay.hidden).toBe(true);
+  });
+
+  it.each(['destroy', 'immediate hide'] as const)('settles a pending dwell when interrupted by %s', async (action) => {
+    const overlay = createOverlay();
+    const loader = createGlobalLoader(overlay);
+    loader.show({ delayMs: 0 });
+    vi.advanceTimersByTime(100);
+    const pending = loader.hide();
+    let settled = false;
+    void pending.then(() => { settled = true; });
+    if (action === 'destroy') loader.destroy();
+    else await loader.hide({ immediate: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(true);
+    await pending;
+    expect(vi.getTimerCount()).toBe(0);
     expect(overlay.hidden).toBe(true);
   });
 

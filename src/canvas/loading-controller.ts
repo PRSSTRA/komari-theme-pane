@@ -115,7 +115,7 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
   let visible = false, cardVisible = false, destroyed = false;
   let startedAt = 0, shownAt = 0, sequence = 0;
   let revealTimer: Timer | null = null, dwellTimer: Timer | null = null;
-  let dwellResolve: (() => void) | null = null;
+  let dwellPromise: Promise<void> | null = null, dwellResolve: (() => void) | null = null;
   let elapsedTimer: ReturnType<typeof setInterval> | null = null;
   let curtainExit: Animation | null = null;
   const vignette = (width: number): { startX: number; endX: number } => {
@@ -129,10 +129,20 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
     revealTimer = null;
   };
   const clearDwell = (): void => {
-    if (dwellTimer !== null) clearTimeout(dwellTimer);
+    clearTimeout(dwellTimer ?? undefined);
     dwellTimer = null;
-    dwellResolve?.();
+    const resolve = dwellResolve;
+    dwellPromise = null;
     dwellResolve = null;
+    resolve?.();
+  };
+  const waitForDwell = (remaining: number): Promise<void> => {
+    if (dwellPromise) return dwellPromise;
+    dwellPromise = new Promise<void>((resolve) => {
+      dwellResolve = resolve;
+      dwellTimer = setTimeout(clearDwell, remaining);
+    });
+    return dwellPromise;
   };
   const cancelExit = (): boolean => {
     const exit = curtainExit;
@@ -158,12 +168,12 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
   const updateElapsed = (): void => {
     elapsedElement.textContent = formatElapsed(Math.floor((performance.now() - startedAt) / 100));
   };
-  const reveal = (resetAnimation: boolean, resetDwell = resetAnimation): void => {
+  const reveal = (resetAnimation: boolean): void => {
     if (destroyed || !visible) return;
     clearReveal();
     const wasCardVisible = cardVisible;
     cardVisible = true;
-    if (!wasCardVisible || resetDwell) shownAt = performance.now();
+    if (!wasCardVisible) shownAt = performance.now();
     overlay.hidden = false;
     labelElement.textContent = currentLabel;
     if (options.statusElement) options.statusElement.textContent = currentLabel;
@@ -200,7 +210,7 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
       visible = true;
       setStageActive(true);
       const delay = showOptions.delayMs ?? LOADING_INDICATOR_DELAY_MS;
-      if (cardVisible || wasClosing || delay <= 0) reveal(resetTimer, resetTimer);
+      if (cardVisible || wasClosing || delay <= 0) reveal(resetTimer);
       else revealTimer = setTimeout(() => reveal(true), delay);
     },
     hide: async (hideOptions = {}) => {
@@ -210,21 +220,22 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
         hideOptions.onReveal?.();
         return;
       }
-      if (immediate) cancelExit();
-      const ownSequence = immediate ? ++sequence : sequence;
+      if (immediate) {
+        sequence += 1;
+        clearDwell();
+        cancelExit();
+      }
+      const ownSequence = sequence;
       clearReveal();
       if (!immediate && cardVisible && !animator.reducedMotion()) {
         const remaining = Math.ceil(GLOBAL_MIN_DWELL_MS - (performance.now() - shownAt));
         if (remaining > 0) {
-          await new Promise<void>((resolve) => {
-            dwellResolve = resolve;
-            dwellTimer = setTimeout(() => {
-              dwellTimer = null;
-              dwellResolve = null;
-              resolve();
-            }, remaining);
-          });
+          await waitForDwell(remaining);
           if (destroyed || ownSequence !== sequence) return;
+          if (!visible) {
+            hideOptions.onReveal?.();
+            return;
+          }
         }
       }
       const mode: RevealMode = cardVisible ? 'standard' : 'fast';
