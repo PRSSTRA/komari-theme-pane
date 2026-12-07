@@ -3,8 +3,11 @@ import type { LiveNetworkFrame, ResolvedTheme } from '../src/core/types';
 import {
   drawNetworkSlats,
   fadeNetworkSlats,
+  formatNetworkRateTick,
   hitNetworkSlats,
   networkColumnAtX,
+  networkTimeAxis,
+  networkValueTickTops,
   type NetworkSlatsMeta,
 } from '../src/canvas/network-slats';
 import {
@@ -27,7 +30,10 @@ function recordingContext(calls: string[] = []): CanvasRenderingContext2D {
   return {
     save: () => { calls.push('save'); },
     restore: () => { calls.push('restore'); },
-    createLinearGradient: () => { calls.push('fillEasedVignette'); return gradient; },
+    createLinearGradient: (...points: number[]) => {
+      calls.push('fillEasedVignette', `gradient:${points.map((point) => Number(point.toFixed(3))).join(',')}`);
+      return gradient;
+    },
     clearRect: vi.fn(),
     fillRect: () => { calls.push('fillRect'); },
     beginPath: vi.fn(),
@@ -169,6 +175,23 @@ describe('network and detail chart geometry', () => {
     expect(hitNetworkSlats(validX, meta.downBarTopY, meta)).toEqual({ direction: 'down', column: 3 });
   });
 
+  it.each([false, true])('keeps both live time rows outside the lit bands (detail=%s)', (detail) => {
+    const meta = networkMeta(detail);
+    const up = networkTimeAxis(meta, 'up');
+    const down = networkTimeAxis(meta, 'down');
+    expect([up.startLabel, up.endLabel]).toEqual(['12:00:00', '12:00:23']);
+    expect([down.startLabel, down.endLabel]).toEqual(['12:00:00', '12:00:23']);
+    expect(Math.round(up.baselineY + 7) + 9).toBeLessThan(meta.downHeaderY);
+    expect(Math.round(down.baselineY + 7) + 9).toBeLessThan(meta.height);
+    expect(320 - up.rightInset).toBe(282.75);
+    expect(down.rightInset).toBe(up.rightInset);
+    const [maxTop, midTop] = networkValueTickTops(meta.upBarTopY, meta.upBarMidY, 38);
+    expect(maxTop).toBeCloseTo(43.25);
+    expect(midTop).toBeCloseTo(72.45);
+    expect([20 / 1024, 10 / 1024, 350, 175].map(formatNetworkRateTick))
+      .toEqual(['20K', '10K', '350M', '175M']);
+  });
+
   it.each(['load', 'ping'] as const)('renders explicitly dormant %s slats without guides or hit metadata', (mode) => {
     const calls: string[] = [];
     const common = {
@@ -181,6 +204,8 @@ describe('network and detail chart geometry', () => {
     expect(calls).toContain('destination-out');
     expect(calls).toContain('fillEasedVignette');
     expect(calls).not.toContain('stroke');
+    expect(calls).toContain('gradient:0,0,0,38.5');
+    expect(calls).toContain('gradient:0,260,0,204.6');
   });
 
   it('keeps guides and hit metadata for ready load history whose readings are all null', () => {

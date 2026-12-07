@@ -59,19 +59,36 @@ export interface NetworkTimeAxis {
   readonly rightInset: number;
 }
 
+export function formatNetworkRateTick(rate: number): string {
+  if (!Number.isFinite(rate) || rate <= 0) return '0';
+  const bytes = rate * 1024 ** 2;
+  if (bytes < 1024) return `${Math.round(bytes)}B`;
+  const [value, unit] = bytes < 1024 ** 2 ? [bytes / 1024, 'K']
+    : bytes < 1024 ** 3 ? [rate, 'M'] : [rate / 1024, 'G'];
+  return `${value >= 10 ? Math.round(value) : value.toFixed(1)}${unit}`;
+}
+
+export function networkValueTickTops(barTop: number, barMid: number, clearY: number): readonly [number, number] {
+  const maxTop = Math.max(clearY, barTop - 11);
+  return [maxTop, Math.max(maxTop + 13, barMid - 11)];
+}
+
 export function resizeNetworkCanvas(
   canvas: HTMLCanvasElement,
   width: number,
   height: number,
   devicePixelRatio = globalThis.devicePixelRatio || 1,
+  sizeCss = true,
 ): CanvasRenderingContext2D | null {
   const dpr = Math.min(Math.max(devicePixelRatio, 1), 2);
   const pixelWidth = Math.round(width * dpr);
   const pixelHeight = Math.round(height * dpr);
   if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
   if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
+  if (sizeCss) {
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+  }
   const context = canvas.getContext('2d');
   context?.setTransform(dpr, 0, 0, dpr, 0, 0);
   return context;
@@ -79,7 +96,8 @@ export function resizeNetworkCanvas(
 
 function networkLayout(options: NetworkSlatsOptions): NetworkSlatsMeta | null {
   const { width, height } = options;
-  if (width < 10 || height < 10) return null;
+  const minimumSize = options.detail ? 20 : 10;
+  if (width < minimumSize || height < minimumSize) return null;
   const columns = Math.max(16, Math.round(width / (SLAT_WIDTH + GAP_X)));
   const pitchX = width / columns;
   const pitchY = SLAT_HEIGHT + GAP_Y;
@@ -100,6 +118,7 @@ function networkLayout(options: NetworkSlatsOptions): NetworkSlatsMeta | null {
   const downRows = Math.max(4,
     Math.floor((downBaseLineY - SLAT_HEIGHT - downHeaderY - 30) / pitchY) + 1);
   const barRows = Math.max(4, Math.min(upRows, downRows));
+  // Leave full-bleed dormant slats; only data columns stop at the tick gutter.
   const tickColumns = Math.min(5, Math.max(4, Math.ceil(38 / pitchX)));
   const plotColumns = Math.max(12, columns - tickColumns);
   const samples = sampleLiveNetworkWindow(
@@ -199,6 +218,7 @@ export function drawNetworkSlats(ctx: CanvasRenderingContext2D, options: Network
   if (!meta) return null;
   ctx.clearRect(0, 0, meta.width, meta.height);
   const grid = SLAT_GRID[options.theme];
+  const gridRgb = grid.rgb.join(', ');
   const dark = options.theme === 'dark';
   const radius = Math.max(0.6, 0.25 * Math.min(SLAT_WIDTH * 0.5, SLAT_HEIGHT * 0.5));
   const barRows = meta.upBaseRow - Math.round((meta.upBarTopY - meta.originY) / meta.pitchY) + 1;
@@ -215,8 +235,9 @@ export function drawNetworkSlats(ctx: CanvasRenderingContext2D, options: Network
     const downTop = meta.downBaseRow - downCount + 1;
     for (let row = 0; row < meta.rows; row += 1) {
       const upper = row < meta.splitRow;
-      const lit = plotted && (upper ? row >= upTop && row <= meta.upBaseRow : row >= downTop && row <= meta.downBaseRow);
-      const hovered = plotted && hover.column === column && hover.direction === (upper ? 'up' : 'down');
+      const inTrack = upper ? row <= meta.upBaseRow : row > meta.splitRow && row <= meta.downBaseRow;
+      const lit = plotted && inTrack && row >= (upper ? upTop : downTop);
+      const hovered = plotted && inTrack && hover.column === column && hover.direction === (upper ? 'up' : 'down');
       const x = meta.originX + column * meta.pitchX;
       const y = meta.originY + row * meta.pitchY;
       const centerX = x + SLAT_WIDTH * 0.5;
@@ -247,7 +268,7 @@ export function drawNetworkSlats(ctx: CanvasRenderingContext2D, options: Network
         const bottomFade = upper
           ? 0.30 + 0.70 * sgSmoothstep(meta.upBaseLineY + 6, meta.upBaseLineY - 2, centerY)
           : 0.28 + 0.72 * sgSmoothstep(meta.height - 2, meta.downBaseLineY - 2, centerY);
-        ctx.fillStyle = `rgba(${grid.rgb.join(', ')}, ${(grid.alpha * (0.28 + 0.72 * vertical) * rightFade * leftFade * bottomFade * (hovered ? 1.8 : 1)).toFixed(4)})`;
+        ctx.fillStyle = `rgba(${gridRgb}, ${(grid.alpha * (0.28 + 0.72 * vertical) * rightFade * leftFade * bottomFade * (hovered ? 1.8 : 1)).toFixed(4)})`;
         ctx.fill();
       }
     }

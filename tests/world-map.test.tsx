@@ -8,9 +8,10 @@ import {
   WORLD_MASK_COLUMNS,
   WORLD_MASK_ROWS,
 } from '../src/data/world-mask';
-import { getSolarSubpoint } from '../src/canvas/world-map-field';
+import { ensurePatternWavesField, getSolarSubpoint } from '../src/canvas/world-map-field';
 import {
   buildMapClusters,
+  renderWorldMap,
   sortNodesBySeverity,
 } from '../src/canvas/world-map-renderer';
 import {
@@ -198,6 +199,36 @@ describe('solar terminator', () => {
     expect(degrees(summer.declRad)).toBeCloseTo(23.44, 0);
     expect(degrees(winter.declRad)).toBeCloseTo(-23.44, 0);
     expect(degrees(spring.subsolarLngRad)).toBeCloseTo(0, 5);
+  });
+
+  it('draws a 4.75px node on the lifted grid and a one-pixel focus outline after the field', () => {
+    const marker = node('marker');
+    const nowMs = Date.UTC(2024, 2, 20, 12);
+    const roundRect = vi.fn();
+    const fillColors: string[] = [];
+    const ctx = {
+      ...context, roundRect,
+      fill(this: CanvasRenderingContext2D) { fillColors.push(String(this.fillStyle)); },
+    } as unknown as CanvasRenderingContext2D;
+    const [{ cx, cy } = { cx: NaN, cy: NaN }] = renderWorldMap(ctx, {
+      width: 1024, height: 473, nodes: [marker], activeNodeIds: new Set(),
+      overlapMode: 'cluster', isLight: false, showTerminator: true, nowMs,
+      keyboardKey: 'c-marker',
+    });
+    const field = ensurePatternWavesField(1024, 473, false, true, nowMs);
+    const column = Math.round((cx - field.originX) / 5 - 0.5);
+    const row = Math.round((cy - field.originY) / 5 - 0.5);
+    expect(cx).toBe(414.5);
+    expect(field.dayFactor[row * field.cols + column]).toBeCloseTo(1, 5);
+    expect(cy).toBeCloseTo(263.1675, 4);
+    expect(roundRect).toHaveBeenCalledWith(cx - 4.75 * 0.5 * 1.05, cy - 4.75 * 0.5 * 1.05,
+      4.75 * 1.05, 4.75 * 1.05, 4.75 * 0.5 * 1.05 * 0.3);
+    expect(fillColors).toContain('rgba(133,201,163,0.240)');
+    expect(roundRect.mock.lastCall?.[0]).toBeCloseTo(cx - 4.575, 5);
+    expect(roundRect.mock.lastCall?.[1]).toBeCloseTo(cy - 4.575, 5);
+    expect(roundRect.mock.lastCall?.[2]).toBeCloseTo(9.15, 5);
+    expect(roundRect.mock.lastCall?.[4]).toBe(2.5);
+    expect(ctx.lineWidth).toBe(1);
   });
 });
 

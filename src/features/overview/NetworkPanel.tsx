@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   drawNetworkSlats,
+  formatNetworkRateTick,
   hitNetworkSlats,
+  networkTimeAxis,
+  networkValueTickTops,
   resizeNetworkCanvas,
   type NetworkSlatsHover,
+  type NetworkDirection,
+  type NetworkTimeAxis,
   type NetworkSlatsMeta,
 } from '../../canvas/network-slats';
 import { formatRateParts, formatTrafficGB } from '../../core/format';
@@ -19,7 +24,8 @@ export interface NetworkPanelProps {
 }
 
 interface NetworkTooltip {
-  readonly left: number;
+  readonly anchorX: number;
+  readonly alignLeft: boolean;
   readonly top: number;
   readonly text: string;
 }
@@ -27,12 +33,11 @@ interface NetworkTooltip {
 interface AxisLayout {
   readonly upMax: number;
   readonly downMax: number;
-  readonly upTop: number;
-  readonly upMid: number;
-  readonly downTop: number;
-  readonly downMid: number;
-  readonly start: string;
-  readonly end: string;
+  readonly upTicks: readonly [number, number];
+  readonly downTicks: readonly [number, number];
+  readonly upTime: NetworkTimeAxis;
+  readonly downTime: NetworkTimeAxis;
+  readonly downHeaderY: number;
 }
 
 const EMPTY_HOVER: NetworkSlatsHover = { direction: null, column: -1 };
@@ -41,16 +46,16 @@ function sameHover(left: NetworkSlatsHover, right: NetworkSlatsHover): boolean {
   return left.direction === right.direction && left.column === right.column;
 }
 
-function axisLayout(meta: NetworkSlatsMeta): AxisLayout {
+function axisLayout(meta: NetworkSlatsMeta, topClearY: number, downHeaderHeight: number): AxisLayout {
   return {
     upMax: meta.upMax,
     downMax: meta.downMax,
-    upTop: meta.upBarTopY,
-    upMid: meta.upBarMidY,
-    downTop: meta.downBarTopY,
-    downMid: meta.downBarMidY,
-    start: meta.startLabel,
-    end: meta.endLabel,
+    upTicks: networkValueTickTops(meta.upBarTopY, meta.upBarMidY, topClearY),
+    downTicks: networkValueTickTops(meta.downBarTopY, meta.downBarMidY,
+      meta.downHeaderY + Math.max(18, downHeaderHeight + 2)),
+    upTime: networkTimeAxis(meta, 'up'),
+    downTime: networkTimeAxis(meta, 'down'),
+    downHeaderY: meta.downHeaderY,
   };
 }
 
@@ -61,6 +66,9 @@ export function NetworkPanel({
   lang,
   class: className = 'glass-panel relative flex min-h-0 flex-col overflow-hidden rounded-lg',
 }: NetworkPanelProps) {
+  const cellRef = useRef<HTMLDivElement>(null);
+  const topHeaderRef = useRef<HTMLDivElement>(null);
+  const downHeaderRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const metaRef = useRef<NetworkSlatsMeta | null>(null);
   const hoverRef = useRef<NetworkSlatsHover>(EMPTY_HOVER);
@@ -82,28 +90,34 @@ export function NetworkPanel({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const cell = cellRef.current;
+    const topHeader = topHeaderRef.current;
+    const downHeader = downHeaderRef.current;
+    if (!canvas || !cell || !topHeader || !downHeader) return;
     let raf = 0;
     const draw = (): void => {
       raf = 0;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width < 10 || rect.height < 10) {
+      const width = cell.offsetWidth;
+      const height = cell.offsetHeight;
+      if (width < 10 || height < 10) {
         metaRef.current = null;
+        setAxis(null);
         return;
       }
-      const context = resizeNetworkCanvas(canvas, rect.width, rect.height);
+      const context = resizeNetworkCanvas(canvas, width, height, undefined, false);
       if (!context) return;
       const input = renderInputRef.current;
+      const topClearY = topHeader.offsetTop + topHeader.offsetHeight + 4;
       const meta = drawNetworkSlats(context, {
-        width: rect.width,
-        height: rect.height,
-        topClearY: 60,
+        width,
+        height,
+        topClearY,
         frames: input.frames,
         theme: input.theme,
         hover: hoverRef.current,
       });
       metaRef.current = meta;
-      setAxis(meta ? axisLayout(meta) : null);
+      setAxis(meta ? axisLayout(meta, topClearY, downHeader.offsetHeight) : null);
     };
     const schedule = (): void => {
       if (raf) return;
@@ -111,7 +125,6 @@ export function NetworkPanel({
     };
     scheduleRef.current = schedule;
     const clearHover = (): void => {
-      if (hoverRef.current.direction === null && tooltip === null) return;
       hoverRef.current = EMPTY_HOVER;
       setTooltip(null);
       schedule();
@@ -120,8 +133,8 @@ export function NetworkPanel({
       const meta = metaRef.current;
       if (!meta) return;
       const rect = canvas.getBoundingClientRect();
-      const x = event.clientX - rect.left;
-      const y = event.clientY - rect.top;
+      const x = (event.clientX - rect.left) * meta.width / rect.width;
+      const y = (event.clientY - rect.top) * meta.height / rect.height;
       const hover = hitNetworkSlats(x, y, meta);
       if (hover.direction === null) {
         clearHover();
@@ -131,21 +144,26 @@ export function NetworkPanel({
         ? meta.upSamples[hover.column] : meta.downSamples[hover.column];
       const time = hover.direction === 'up'
         ? meta.upTimes[hover.column] : meta.downTimes[hover.column];
-      const direction = hover.direction === 'up'
-        ? bilingual(lang, '上行', 'Upload') : bilingual(lang, '下行', 'Download');
-      const text = `${time || '—'} · ${direction} ${formatRateParts(value ?? 0).text}`;
+      const isUp = hover.direction === 'up';
+      const text = `${time || '—'} · ${isUp ? '↑' : '↓'} ${value == null ? '—' : formatRateParts(value).text}`;
       if (!sameHover(hoverRef.current, hover)) {
         hoverRef.current = hover;
         schedule();
       }
+      const barCenter = meta.originX + hover.column * meta.pitchX + meta.slatWidth * 0.5;
+      const alignLeft = barCenter > meta.width * 0.58;
       setTooltip({
-        left: Math.max(8, Math.min(x + 10, Math.max(8, rect.width - 150))),
-        top: Math.max(8, Math.min(y + 10, Math.max(8, rect.height - 28))),
+        anchorX: Math.round(barCenter + (alignLeft ? -6 : 6)),
+        alignLeft,
+        top: isUp ? Math.max(46, Math.round(meta.upBarTopY - 4))
+          : Math.max(meta.downHeaderY + 20, Math.round(meta.downBarTopY - 4)),
         text,
       });
     };
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
-    observer?.observe(canvas);
+    observer?.observe(cell);
+    observer?.observe(topHeader);
+    observer?.observe(downHeader);
     canvas.addEventListener('pointermove', onPointerMove, { passive: true });
     canvas.addEventListener('pointerleave', clearHover);
     canvas.addEventListener('pointercancel', clearHover);
@@ -160,20 +178,20 @@ export function NetworkPanel({
       window.removeEventListener('resize', schedule);
       scheduleRef.current = null;
     };
-  }, [lang]);
+  }, []);
 
   useEffect(() => {
     scheduleRef.current?.();
   }, [frames, theme]);
 
   return <div id="summary-bar" data-slot="panel" class={className}>
-    <div id="network-traffic-cell" class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div id="network-traffic-cell" ref={cellRef} class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <canvas id="net-slats-canvas" ref={canvasRef}
         class="absolute inset-0 block h-full w-full cursor-crosshair"
         role="img" aria-label={bilingual(lang, '实时上行与下行网速图', 'Live upload and download chart')}
         aria-describedby={tooltip ? 'net-unified-tip' : undefined}
         data-tooltip={tooltip?.text}/>
-      <div id="net-top-header" class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
+      <div id="net-top-header" ref={topHeaderRef} class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
         <div class="sg-panel-header flex-wrap">
           <h2 class="sg-panel-title shrink-0">
             <svg aria-hidden="true" class="sg-panel-title-icon" viewBox="0 0 24 24" fill="none"
@@ -192,23 +210,21 @@ export function NetworkPanel({
         </div>
         <RateRow direction="up" lang={lang} value={upParts.value} unit={upParts.unit}/>
       </div>
+      <div id="net-down-header" ref={downHeaderRef} class="pointer-events-none absolute inset-x-0 z-10 px-4"
+        style={{ top: axis?.downHeaderY, visibility: axis ? undefined : 'hidden' }}>
+        <RateRow direction="down" lang={lang} value={downParts.value} unit={downParts.unit}/>
+      </div>
       {axis && <>
-        <AxisTick top={axis.upTop} value={formatRateParts(axis.upMax).text}/>
-        <AxisTick top={axis.upMid} value={formatRateParts(axis.upMax * 0.5).text}/>
-        <div class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-4 mono-num text-[9px] leading-none"
-          style={{ top: `${axis.upMid + 24}px`, color: 'var(--sg-subtle-fg)', textShadow: 'var(--sg-tick-shadow)' }}>
-          <span>{axis.start}</span><span>{axis.end}</span>
-        </div>
-        <div class="pointer-events-none absolute inset-x-0 z-10 px-4"
-          style={{ top: `${axis.downTop - 30}px` }}>
-          <RateRow direction="down" lang={lang} value={downParts.value} unit={downParts.unit}/>
-        </div>
-        <AxisTick top={axis.downTop} value={formatRateParts(axis.downMax).text}/>
-        <AxisTick top={axis.downMid} value={formatRateParts(axis.downMax * 0.5).text}/>
+        <AxisTick id="net-up-ymax" top={axis.upTicks[0]} value={axis.upMax}/>
+        <AxisTick id="net-up-ymid" top={axis.upTicks[1]} value={axis.upMax * 0.5}/>
+        <TimeAxis direction="up" axis={axis.upTime}/>
+        <AxisTick id="net-down-ymax" top={axis.downTicks[0]} value={axis.downMax}/>
+        <AxisTick id="net-down-ymid" top={axis.downTicks[1]} value={axis.downMax * 0.5}/>
+        <TimeAxis direction="down" axis={axis.downTime}/>
       </>}
       {tooltip && <div id="net-unified-tip" role="tooltip"
         class="bg-popover pointer-events-none absolute z-20 rounded-sm px-1.5 py-0.5 mono-num text-[9.5px] whitespace-nowrap"
-        style={{ left: `${tooltip.left}px`, top: `${tooltip.top}px` }}>{tooltip.text}</div>}
+        style={{ left: tooltip.anchorX, top: tooltip.top, transform: tooltip.alignLeft ? 'translateX(-100%)' : undefined }}>{tooltip.text}</div>}
     </div>
   </div>;
 }
@@ -216,7 +232,7 @@ export function NetworkPanel({
 function RateRow({
   direction, lang, value, unit,
 }: {
-  readonly direction: 'up' | 'down';
+  readonly direction: NetworkDirection;
   readonly lang: LangCode;
   readonly value: string;
   readonly unit: string;
@@ -224,19 +240,27 @@ function RateRow({
   const label = direction === 'up'
     ? bilingual(lang, '上行', 'Upload') : bilingual(lang, '下行', 'Download');
   return <div class="flex items-baseline justify-between gap-2">
-    <span class="whitespace-nowrap text-[10.5px]" style={{ color: 'var(--muted-foreground)' }}>
+    <span id={`net-${direction}-label`} class="whitespace-nowrap text-[10.5px]" style={{ color: 'var(--muted-foreground)' }}>
       {direction === 'up' ? '↑' : '↓'} {label}
     </span>
     <span class="mono-num whitespace-nowrap text-[11.5px] font-semibold">
-      <span>{value}</span>{' '}
-      <span class="text-[9.5px] font-normal" style={{ color: 'var(--sg-subtle-fg)' }}>{unit}</span>
+      <span id={`net-${direction}-rate`}>{value}</span>{' '}
+      <span id={`net-${direction}-unit`} class="text-[9.5px] font-normal" style={{ color: 'var(--sg-subtle-fg)' }}>{unit}</span>
     </span>
   </div>;
 }
 
-function AxisTick({ top, value }: { readonly top: number; readonly value: string }) {
-  return <div class="pointer-events-none absolute inset-x-0 z-10 px-4 text-right mono-num text-[9px] leading-tight"
-    style={{ top: `${top}px`, color: 'var(--sg-tick-fg)', textShadow: 'var(--sg-tick-shadow)' }}>
-    <span>{value}</span>
+function TimeAxis({ direction, axis }: { readonly direction: NetworkDirection; readonly axis: NetworkTimeAxis }) {
+  return <div id={`net-${direction}-x-row`} class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-4 mono-num text-[9px] leading-none"
+    style={{ top: Math.round(axis.baselineY + 7), insetInlineEnd: `${axis.rightInset}px`, color: 'var(--sg-subtle-fg)', textShadow: 'var(--sg-tick-shadow)' }}>
+    <span id={`net-${direction}-xstart`}>{axis.startLabel}</span>
+    <span id={`net-${direction}-xend`}>{axis.endLabel}</span>
+  </div>;
+}
+
+function AxisTick({ id, top, value }: { readonly id: string; readonly top: number; readonly value: number }) {
+  return <div id={`${id}-row`} class="pointer-events-none absolute inset-x-0 z-10 px-4 text-right mono-num text-[9px] leading-tight"
+    style={{ top, color: 'var(--sg-tick-fg)', textShadow: 'var(--sg-tick-shadow)' }}>
+    <span id={id}>{formatNetworkRateTick(value)}</span>
   </div>;
 }

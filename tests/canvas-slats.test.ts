@@ -96,12 +96,13 @@ describe('loading effects', () => {
 describe('destination-out vignettes', () => {
   it('uses save, destination-out, vignette fill, and restore in strict order', () => {
     const calls: string[] = [];
+    const addColorStop = vi.fn();
     const context = {
       save: () => calls.push('save'),
       restore: () => calls.push('restore'),
       createLinearGradient: () => {
         calls.push('fillEasedVignette');
-        return { addColorStop: vi.fn() };
+        return { addColorStop };
       },
       set fillStyle(_value: string | CanvasGradient) {},
       fillRect: vi.fn(),
@@ -111,6 +112,11 @@ describe('destination-out vignettes', () => {
     } as unknown as CanvasRenderingContext2D;
     applyDestinationOutVignettes(context, [vignette]);
     expect(calls).toEqual(['save', 'destination-out', 'fillEasedVignette', 'restore']);
+    expect(addColorStop.mock.calls).toEqual([
+      [0, 'rgba(0, 0, 0, 0.500)'], [0.22, 'rgba(0, 0, 0, 0.390)'],
+      [0.48, 'rgba(0, 0, 0, 0.220)'], [0.72, 'rgba(0, 0, 0, 0.080)'],
+      [0.88, 'rgba(0, 0, 0, 0.018)'], [1, 'rgba(0, 0, 0, 0.000)'],
+    ]);
   });
 
   it('restores the context when vignette drawing throws', () => {

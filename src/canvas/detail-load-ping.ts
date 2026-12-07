@@ -17,6 +17,7 @@ interface BaseLayout {
   readonly columns: number; readonly rows: number; readonly plotColumns: number;
   readonly pitchX: number; readonly originX: number; readonly originY: number;
   readonly rowStart: number; readonly rowEnd: number; readonly unifiedRowEnd: number;
+  readonly plotRows: number; readonly guideEndX: number;
   readonly radius: number; readonly visibleHeight: number;
 }
 
@@ -132,25 +133,23 @@ export function layoutPingTracks(
   const expandable = series.length > COLLAPSED_PING_TRACKS;
   const visible = validFocus >= 0
     ? [series[validFocus]!]
-    : expandable && !expanded && expansionProgress <= 0.001
-      ? series.slice(0, COLLAPSED_PING_TRACKS)
-      : series;
+    : expandable && expansionProgress <= 0.001 ? series.slice(0, COLLAPSED_PING_TRACKS) : series;
   const maxY = Math.max(120, Math.ceil(Math.max(0, ...series.map((item) => item.maxLatency ?? 0)) / 40) * 40);
-  const trackRows = visible.length === 1
-    ? Math.max(6, soloRowEnd - plotRowStart + 1)
-    : expandable ? PING_TRACK_ROWS : Math.max(5, Math.floor((plotRowEnd - plotRowStart + 2 - visible.length) / visible.length));
+  const plotRows = Math.max(12, plotRowEnd - plotRowStart + 1);
+  const trackRows = expandable ? PING_TRACK_ROWS
+    : Math.max(5, Math.floor((plotRows + 1 - visible.length) / visible.length));
   const progress = Math.max(0, Math.min(1, expansionProgress));
-  const fullRowEnd = visible.length === 1 ? soloRowEnd : plotRowStart + (visible.length - 1) * (trackRows + 1) + trackRows - 1;
-  const collapsedRowEnd = visible.length <= COLLAPSED_PING_TRACKS ? fullRowEnd
-    : plotRowStart + (COLLAPSED_PING_TRACKS - 1) * (trackRows + 1) + trackRows - 1;
-  const fullBottom = originY + fullRowEnd * PITCH_Y + SLAT_HEIGHT;
-  const collapsedBottom = originY + collapsedRowEnd * PITCH_Y + SLAT_HEIGHT;
-  const currentBottom = expandable && validFocus < 0
+  const fullRowEnd = visible.length === 1 ? soloRowEnd
+    : plotRowStart + (visible.length - 1) * (trackRows + 1) + trackRows - 1;
+  const lastRowEnd = !expandable && visible.length > 1 ? Math.min(plotRowEnd, fullRowEnd) : fullRowEnd;
+  const fullBottom = originY + lastRowEnd * PITCH_Y + SLAT_HEIGHT;
+  const collapsedBottom = originY + (plotRowStart + COLLAPSED_PING_TRACKS * (trackRows + 1) - 2) * PITCH_Y + SLAT_HEIGHT;
+  const currentBottom = visible.length > COLLAPSED_PING_TRACKS
     ? collapsedBottom + (fullBottom - collapsedBottom) * progress : fullBottom;
   const tracks = visible.map((item, index): PingTrackLayout => {
     const rowStart = visible.length === 1 ? plotRowStart : plotRowStart + index * (trackRows + 1);
-    const rowEnd = visible.length === 1 ? soloRowEnd : rowStart + trackRows - 1;
-    const rowCount = Math.max(4, rowEnd - rowStart + 1);
+    const rowEnd = index === visible.length - 1 ? lastRowEnd : rowStart + trackRows - 1;
+    const rowCount = Math.max(visible.length === 1 ? 6 : 4, rowEnd - rowStart + 1);
     const topY = originY + rowStart * PITCH_Y;
     const bottomY = originY + rowEnd * PITCH_Y + SLAT_HEIGHT;
     const extra = validFocus < 0 && index >= COLLAPSED_PING_TRACKS;
@@ -165,8 +164,7 @@ export function layoutPingTracks(
       series: item,
       palette: (['ct', 'cu', 'cm'] as const)[series.indexOf(item) % 3]!,
       rowStart, rowEnd, rowCount,
-      topY: originY + rowStart * PITCH_Y,
-      bottomY: originY + rowEnd * PITCH_Y + SLAT_HEIGHT,
+      topY, bottomY,
       alpha, tops,
     };
   });
@@ -233,12 +231,10 @@ function drawGuideLines(ctx: CanvasRenderingContext2D, theme: ResolvedTheme, end
 }
 function drawLoad(ctx: CanvasRenderingContext2D, options: DetailSlatsGeometry,
   sample: LoadHistorySample, base: BaseLayout): DetailSlatsMeta {
-  const { rowStart, rowEnd, rows, columns, plotColumns, originX, originY, pitchX, radius } = base;
-  const gapRows = 3;
-  const trackRows = Math.max(5, Math.floor((rowEnd - rowStart + 1 - gapRows) / 2));
-  const cpuEnd = rowStart + trackRows - 1;
-  const ramStart = cpuEnd + gapRows + 1;
-  const ramEnd = Math.min(rowEnd, ramStart + trackRows - 1);
+  const { rowStart, rows, columns, plotColumns, originX, originY, pitchX, radius } = base;
+  const cpuEnd = rowStart + Math.max(5, Math.floor((base.plotRows - 3) / 2)) - 1;
+  const ramStart = cpuEnd + 4;
+  const ramEnd = base.unifiedRowEnd;
   const cpuTops = loadColumnTops(sample.cpu, rowStart, cpuEnd);
   const ramTops = loadColumnTops(sample.ram, ramStart, ramEnd);
   const reveal = options.reveal ?? 1;
@@ -251,23 +247,24 @@ function drawLoad(ctx: CanvasRenderingContext2D, options: DetailSlatsGeometry,
     const centerY = y + SLAT_HEIGHT / 2;
     const leftFade = 0.78 + 0.22 * sgSmoothstep(2, 22, centerX);
     const rightFade = 0.62 + 0.38 * sgSmoothstep(options.width - 2, options.width - 46, centerX);
-    const hovered = column === options.hoverColumn;
+    const hovered = column < plotColumns && column === options.hoverColumn;
     const bucket = column < plotColumns ? bucketForColumn(sample.buckets, column) : -1;
-    const cpuLit = bucket >= 0 && row >= rowStart && row <= cpuEnd && row >= (cpuTops[bucket] ?? cpuEnd + 1);
-    const ramLit = bucket >= 0 && row >= ramStart && row <= ramEnd && row >= (ramTops[bucket] ?? ramEnd + 1);
+    const inCpu = row >= rowStart && row <= cpuEnd;
+    const inRam = row >= ramStart && row <= ramEnd;
+    const cpuLit = bucket >= 0 && inCpu && row >= (cpuTops[bucket] ?? cpuEnd + 1);
+    const ramLit = bucket >= 0 && inRam && row >= (ramTops[bucket] ?? ramEnd + 1);
     drawSlatRoundRect(ctx, x, y, SLAT_WIDTH, SLAT_HEIGHT, radius);
     const lit = cpuLit || ramLit;
     if (!lit || reveal < 0.995) {
       const cpuHalf = row <= cpuEnd;
       const vertical = cpuHalf ? 0.28 + 0.72 * sgSmoothstep(6, originY + rowStart * PITCH_Y + 4, centerY)
         : (0.28 + 0.72 * sgSmoothstep(originY + (cpuEnd + 1) * PITCH_Y, originY + ramStart * PITCH_Y + 10, centerY))
-          * (0.28 + 0.72 * sgSmoothstep(base.visibleHeight - 2, originY + ramEnd * PITCH_Y + 9.5, centerY));
+          * (0.28 + 0.72 * sgSmoothstep(base.visibleHeight - 2, originY + ramEnd * PITCH_Y + SLAT_HEIGHT + 4, centerY));
       const edge = 1 + (vertical * leftFade * rightFade - 1) * reveal;
-      ctx.fillStyle = `rgba(${grid.rgb.join(', ')}, ${(grid.alpha * edge * (hovered ? 1.8 : 1)).toFixed(4)})`;
+      ctx.fillStyle = `rgba(${grid.rgb.join(', ')}, ${(grid.alpha * edge * (hovered && (inCpu || inRam) ? 1.8 : 1)).toFixed(4)})`;
       ctx.fill();
     }
     if (lit && reveal > 0.01) {
-      drawSlatRoundRect(ctx, x, y, SLAT_WIDTH, SLAT_HEIGHT, radius);
       const wave = computeSlatWave(centerX, centerY, options.width, 420);
       const top = cpuLit ? cpuTops[bucket]! : ramTops[bucket]!;
       const boost = hovered ? 0.14 : column === plotColumns - 1 ? 0.06 : 0;
@@ -282,8 +279,8 @@ function drawLoad(ctx: CanvasRenderingContext2D, options: DetailSlatsGeometry,
   const bottomY = originY + ramEnd * PITCH_Y + SLAT_HEIGHT;
   fadeDetailSlats(ctx, options.width, base.visibleHeight, Math.min(base.visibleHeight, topY + 4),
     Math.min(base.visibleHeight - 2, bottomY + 2), options.theme,
-    { start: originY + (cpuEnd + 1) * PITCH_Y, end: ramTopY + 12, alphaScale: reveal });
-  drawGuideLines(ctx, options.theme, originX + plotColumns * pitchX + 1.5, base.visibleHeight,
+    { start: originY + (cpuEnd + 1) * PITCH_Y, end: Math.min(base.visibleHeight, ramTopY + 12), alphaScale: reveal });
+  drawGuideLines(ctx, options.theme, base.guideEndX, base.visibleHeight,
     [[topY, reveal], [(topY + cpuBottomY) / 2, reveal], [cpuBottomY, reveal],
       [ramTopY, reveal], [(ramTopY + bottomY) / 2, reveal], [bottomY, reveal]]);
   return { mode: 'load', plotColumns, originX, pitchX, gridTopY: topY, gridBottomY: bottomY, maxY: 100,
@@ -295,6 +292,15 @@ function drawPing(ctx: CanvasRenderingContext2D, options: PingDetailOptions, bas
   const palette = palettes(options.theme);
   const grid = SLAT_GRID[options.theme];
   const reveal = options.reveal ?? 1;
+  const uncovering = tracks.length > COLLAPSED_PING_TRACKS;
+  const rowTracks: Array<PingTrackLayout | undefined> = Array(base.rows);
+  const separators: number[] = [];
+  for (const [index, track] of tracks.entries()) {
+    for (let row = track.rowStart; row <= track.rowEnd; row += 1) rowTracks[row] = track;
+    const next = tracks[index + 1];
+    if (next) separators[track.rowEnd + 1] = reveal * Math.min(track.alpha, next.alpha);
+  }
+  const gridRgb = grid.rgb.join(', ');
   for (let column = 0; column < base.columns; column += 1) for (let row = 0; row < base.rows; row += 1) {
     const x = base.originX + column * base.pitchX;
     const y = base.originY + row * PITCH_Y;
@@ -302,24 +308,22 @@ function drawPing(ctx: CanvasRenderingContext2D, options: PingDetailOptions, bas
     const centerY = y + SLAT_HEIGHT / 2;
     const leftFade = 0.78 + 0.22 * sgSmoothstep(2, 22, centerX);
     const rightFade = 0.62 + 0.38 * sgSmoothstep(options.width - 2, options.width - 46, centerX);
-    const hovered = column === options.hoverColumn;
-    const track = tracks.find((candidate) => row >= candidate.rowStart && row <= candidate.rowEnd);
-    const separatorAlpha = reveal * tracks.reduce((alpha, candidate, index) =>
-      row === candidate.rowEnd + 1 && index < tracks.length - 1
-        ? Math.min(candidate.alpha, tracks[index + 1]!.alpha) : alpha, 0);
+    const hovered = column < base.plotColumns && column === options.hoverColumn;
+    const track = rowTracks[row];
+    const separatorAlpha = separators[row] ?? 0;
     if (separatorAlpha >= 0.995) continue;
     const bucket = track && column < base.plotColumns ? bucketForColumn(track.series.buckets, column) : -1;
     const value = bucket >= 0 && track ? track.series.values[bucket] ?? null : null;
     const loss = bucket >= 0 && track ? track.series.losses[bucket] ?? null : null;
-    const canDraw = Boolean(track) && column < base.plotColumns && y + SLAT_HEIGHT <= gridBottomY + 1;
-    const kind = canDraw && track ? pingCellKind(value, loss, row, track, track.tops[bucket] ?? -1) : 'dormant';
+    const kind = track && bucket >= 0 && (!uncovering || y + SLAT_HEIGHT <= gridBottomY + 1)
+      ? pingCellKind(value, loss, row, track, track.tops[bucket] ?? -1) : 'dormant';
     const alpha = (track?.alpha ?? 1) * reveal;
     drawSlatRoundRect(ctx, x, y, SLAT_WIDTH, SLAT_HEIGHT, base.radius);
     if (kind === 'dormant' || alpha < 0.995) {
       const vertical = (0.28 + 0.72 * sgSmoothstep(6, (tracks[0]?.topY ?? 6) + 4, centerY))
         * (0.28 + 0.72 * sgSmoothstep(base.visibleHeight - 2, gridBottomY + 4, centerY));
       const edge = 1 + (vertical * leftFade * rightFade - 1) * reveal;
-      ctx.fillStyle = `rgba(${grid.rgb.join(', ')}, ${(grid.alpha * edge * (hovered ? 1.8 : 1) * (1 - separatorAlpha)).toFixed(4)})`;
+      ctx.fillStyle = `rgba(${gridRgb}, ${(grid.alpha * edge * (hovered && track && alpha > 0.5 ? 1.8 : 1) * (1 - separatorAlpha)).toFixed(4)})`;
       ctx.fill();
       if (kind === 'dormant') continue;
     }
@@ -328,12 +332,13 @@ function drawPing(ctx: CanvasRenderingContext2D, options: PingDetailOptions, bas
     const boost = hovered ? 0.14 : column === base.plotColumns - 1 ? 0.06 : 0;
     const edge = hovered ? 1 : (0.90 + 0.10 * leftFade) * (0.82 + 0.18 * rightFade);
     if (kind === 'full-loss' || kind === 'partial-loss') {
-      const baseAlpha = kind === 'partial-loss' || row === track?.rowStart
+      const cap = kind === 'partial-loss' || row === track?.rowStart;
+      const baseAlpha = cap
         ? (options.theme === 'dark' ? 0.90 : 0.86)
         : (options.theme === 'dark' ? 0.22 + wave.light * 0.08 : 0.18 + wave.light * 0.08);
-      ctx.fillStyle = `rgba(${palette.loss.rgb.join(', ')}, ${Math.min(0.96, (baseAlpha + boost) * edge * alpha).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${palette.loss.rgb.join(', ')}, ${Math.min(0.96, (baseAlpha + boost * (cap ? 1 : 0.45)) * edge * alpha).toFixed(3)})`;
       ctx.fill();
-      if ((kind === 'partial-loss' || row === track?.rowStart) && alpha > 0.2) {
+      if (cap && alpha > 0.2) {
         ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = palette.loss.rim;
         ctx.fillRect(x + base.radius, y, Math.max(1, SLAT_WIDTH - base.radius * 2), 1);
         ctx.restore();
@@ -348,8 +353,9 @@ function drawPing(ctx: CanvasRenderingContext2D, options: PingDetailOptions, bas
     Math.min(base.visibleHeight - 2, gridBottomY + 2), options.theme);
   const guideLines: Array<readonly [number, number]> = tracks.length === 1
     ? [0, 0.25, 0.5, 0.75, 1].map((ratio) => [topY + (gridBottomY - topY) * (1 - ratio), tracks[0]!.alpha * reveal] as const)
-    : tracks.flatMap((track) => [[track.topY, track.alpha * reveal] as const, [track.bottomY, track.alpha * reveal] as const]);
-  drawGuideLines(ctx, options.theme, base.originX + base.plotColumns * base.pitchX + 1.5, base.visibleHeight, guideLines);
+    : tracks.flatMap(({ topY, bottomY, alpha }) => alpha * reveal <= 0.02 ? []
+      : [topY, bottomY].filter((y) => !uncovering || y <= gridBottomY + 1).map((y) => [y, alpha * reveal] as const));
+  drawGuideLines(ctx, options.theme, base.guideEndX, base.visibleHeight, guideLines);
   return { mode: 'ping', plotColumns: base.plotColumns, originX: base.originX, pitchX: base.pitchX,
     gridTopY: topY, gridBottomY, maxY,
     trackBounds: tracks.map(({ topY: boundTop, bottomY, alpha }) => ({ topY: boundTop, bottomY, alpha })) };
@@ -367,9 +373,11 @@ function baseLayout(options: DetailSlatsGeometry, hasPingExpand: boolean): BaseL
   const rowStart = Math.max(1, Math.ceil((plotTop + (hasPingExpand ? 12 : 10) - originY) / PITCH_Y));
   const rowEnd = Math.min(rows - 2, Math.floor((plotTop + plotHeight
     - (hasPingExpand ? 54 : 26) - SLAT_HEIGHT - originY) / PITCH_Y));
-  const trackRows = Math.max(5, Math.floor((rowEnd - rowStart - 2) / 2));
+  const plotRows = Math.max(12, rowEnd - rowStart + 1);
+  const trackRows = Math.max(5, Math.floor((plotRows - 3) / 2));
   const unifiedRowEnd = Math.min(rowEnd, rowStart + trackRows * 2 + 2);
-  return { columns, pitchX, originX, originY, rows, plotColumns, rowStart, rowEnd, unifiedRowEnd,
+  const guideEndX = Math.max(0, originX + plotColumns * pitchX + 1.5);
+  return { columns, pitchX, originX, originY, rows, plotColumns, rowStart, rowEnd, unifiedRowEnd, guideEndX, plotRows,
     radius: Math.max(0.6, 0.25 * SLAT_HEIGHT * 0.5), visibleHeight };
 }
 export function drawDetailSlats(ctx: CanvasRenderingContext2D, options: DetailSlatsOptions): DetailSlatsMeta | null {
@@ -382,8 +390,8 @@ export function drawDetailSlats(ctx: CanvasRenderingContext2D, options: DetailSl
     : options.series.length > 0;
   if (options.dormant === true || (options.dormant === undefined && !hasHistory)) {
     drawDormantDetailSlats(ctx, { ...base, pitchY: PITCH_Y, slatWidth: SLAT_WIDTH, slatHeight: SLAT_HEIGHT }, options.theme);
-    fadeDetailSlats(ctx, options.width, base.visibleHeight, base.originY + base.rowStart * PITCH_Y + 4,
-      Math.min(base.visibleHeight - 2, base.originY + base.rowEnd * PITCH_Y + SLAT_HEIGHT + 2), options.theme);
+    fadeDetailSlats(ctx, options.width, base.visibleHeight, base.originY + base.rowStart * PITCH_Y,
+      base.originY + base.rowEnd * PITCH_Y + SLAT_HEIGHT, options.theme);
     return null;
   }
   if (options.mode === 'load') return sample ? drawLoad(ctx, options, sample, base) : null;

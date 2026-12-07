@@ -325,7 +325,16 @@ function drawSquare(
 ): void {
   if (alpha < minimumAlpha) return;
   context.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},${alpha.toFixed(3)})`;
-  drawSlatRoundRect(context, x - extent, y - extent, extent * 2, extent * 2, extent * 0.3);
+  const left = x - extent;
+  const top = y - extent;
+  const size = extent * 2;
+  const radius = extent * 0.3;
+  if (typeof context.roundRect === 'function') {
+    context.beginPath();
+    context.roundRect(left, top, size, size, radius);
+  } else {
+    drawSlatRoundRect(context, left, top, size, size, radius);
+  }
   context.fill();
 }
 
