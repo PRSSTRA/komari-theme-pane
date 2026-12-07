@@ -234,20 +234,24 @@ describe('AuthModal', () => {
     expect(document.activeElement).toBe(invoker);
   });
 
-  it('falls back to the visible admin entry when the login invoker is removed', () => {
+  it('skips a hidden desktop admin link after login and focuses the visible Dock admin link', () => {
     vi.useFakeTimers();
     const invoker = document.createElement('button');
-    const admin = document.createElement('a');
-    invoker.id = 'btn-login';
-    admin.id = 'btn-admin';
-    admin.href = '/admin';
+    const desktopAdmin = document.createElement('a');
+    const dockAdmin = document.createElement('a');
+    invoker.id = 'dock-btn-auth';
+    desktopAdmin.href = '/admin';
+    desktopAdmin.hidden = true;
+    dockAdmin.href = '/admin';
+    dockAdmin.className = 'sg-dock-item';
     document.body.append(invoker);
     const view = render(<AuthModal open invoker={invoker} lang="en" onOpenChange={vi.fn()} />);
     invoker.remove();
-    document.body.append(admin);
+    document.body.append(desktopAdmin, dockAdmin);
     view.rerender(<AuthModal open={false} invoker={invoker} lang="en" onOpenChange={vi.fn()} />);
     vi.runAllTimers();
-    expect(document.activeElement).toBe(admin);
+    expect(document.activeElement).toBe(dockAdmin);
+    expect(document.activeElement).not.toBe(desktopAdmin);
   });
 
   it('routes a real empty submit through field validation and keeps the legacy input hooks', () => {

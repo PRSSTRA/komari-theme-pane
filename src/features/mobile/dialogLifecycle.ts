@@ -71,22 +71,24 @@ function focusable(element: HTMLElement | null): element is HTMLElement {
       return false;
     }
   }
-  return element.getClientRects().length > 0;
+  const rects = Array.from(element.getClientRects());
+  const viewport = element.ownerDocument.documentElement.getBoundingClientRect();
+  return rects.some((rect) => rect.width > 0 && rect.height > 0)
+    || rects.every((rect) => rect.width === 0 && rect.height === 0)
+      && viewport.width === 0 && viewport.height === 0;
 }
 
 function fallbackFocus(dialog: HTMLDialogElement): HTMLElement | null {
-  const selectors = [
-    '#btn-admin',
-    '#dock-btn-admin',
-    'a[href="/admin"]',
-    '#search-input',
-    'header input',
-    'header button',
-    'header a[href]',
-  ];
+  const selectors = dialog.id === 'auth-modal'
+    ? ['#dock-btn-admin', '#btn-admin', 'a[href="/admin"]', '#dock-btn-auth', '#btn-auth', '#search-input']
+    : dialog.id === 'managed-drawer'
+      ? ['#dock-btn-managed', '#btn-managed', '#search-input']
+      : ['#search-input'];
+  selectors.push('header input', 'header button', 'header a[href]');
   for (const selector of selectors) {
-    const candidate = dialog.ownerDocument.querySelector<HTMLElement>(selector);
-    if (candidate && !dialog.contains(candidate) && focusable(candidate)) return candidate;
+    for (const candidate of dialog.ownerDocument.querySelectorAll<HTMLElement>(selector)) {
+      if (!dialog.contains(candidate) && focusable(candidate)) return candidate;
+    }
   }
   return null;
 }

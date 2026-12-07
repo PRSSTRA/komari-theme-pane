@@ -109,6 +109,26 @@ describe('MobileDock', () => {
     shell.dispose();
   });
 
+  it('passes each action button as the managed or auth invoker', () => {
+    const onOpenManaged = vi.fn();
+    const onOpenAuth = vi.fn();
+    render(
+      <MobileDock
+        tab="nodes"
+        overviewMode="tab"
+        onTabChange={vi.fn()}
+        onOpenManaged={onOpenManaged}
+        onOpenAuth={onOpenAuth}
+      />,
+    );
+    const managed = screen.getByRole('button', { name: '配置' });
+    const auth = screen.getByRole('button', { name: '登录' });
+    fireEvent.click(managed);
+    fireEvent.click(auth);
+    expect(onOpenManaged).toHaveBeenCalledWith(managed);
+    expect(onOpenAuth).toHaveBeenCalledWith(auth);
+  });
+
   it('resets scroll and reveals the dock when switching split tabs with reduced-motion support', () => {
     const stage = document.createElement('div');
     const dock = document.createElement('nav');
@@ -368,6 +388,29 @@ describe('mobile shell lifecycle', () => {
     expect(unrelated.open).toBe(true);
   });
 
+  it('falls back from removed detail and drawer invokers to the visible search field', () => {
+    vi.useFakeTimers();
+    const search = document.createElement('input');
+    search.id = 'search-input';
+    document.body.append(search);
+    for (const id of ['detail-modal', 'managed-drawer']) {
+      const invoker = document.createElement('button');
+      const dialog = document.createElement('dialog');
+      const panel = document.createElement('div');
+      dialog.id = id;
+      dialog.append(panel);
+      document.body.append(invoker, dialog);
+      const lifecycle = createDialogLifecycle({ dialog, panel });
+      lifecycle.present(invoker);
+      invoker.remove();
+      lifecycle.dismiss();
+      vi.advanceTimersByTime(520);
+      expect(document.activeElement).toBe(search);
+      lifecycle.dispose();
+      dialog.remove();
+    }
+  });
+
   it('hides on downward scroll, reveals upward and at the top, then detaches the listener', () => {
     const stage = document.createElement('div');
     const dock = document.createElement('nav');
@@ -408,6 +451,37 @@ describe('mobile shell lifecycle', () => {
     scrollY = 100;
     window.dispatchEvent(new Event('scroll'));
     expect(frame).toBeUndefined();
+  });
+
+  it('hides at a short page bottom before a second wheel pull reveals the dock', () => {
+    const stage = document.createElement('div');
+    const dock = document.createElement('nav');
+    const surface = document.createElement('div');
+    surface.className = 'sg-mobile-dock-surface';
+    dock.append(surface);
+    document.body.append(stage, dock);
+    const media = new EventTarget() as MediaQueryList;
+    Object.defineProperties(media, {
+      matches: { value: true },
+      media: { value: '(test)' },
+    });
+    let scrollY = 0;
+    let frame: FrameRequestCallback | undefined;
+    Object.defineProperty(window, 'scrollY', { configurable: true, get: () => scrollY });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 610 });
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frame = callback;
+      return 1;
+    });
+    const shell = createMobileShell({ stage, dock, mediaQuery: media });
+    scrollY = 10;
+    window.dispatchEvent(new Event('scroll'));
+    frame?.(0);
+    expect(dock.dataset.dockHidden).toBe('true');
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: 24 }));
+    expect(dock.dataset.dockHidden).toBe('false');
+    shell.dispose();
   });
 
   it('reveals a hidden dock from wheel and upward touch intent at an unchanged page bottom', () => {
@@ -470,6 +544,34 @@ describe('mobile shell lifecycle', () => {
     expect(removeListener).toHaveBeenCalledWith('resize', expect.any(Function));
     expect(removeListener).toHaveBeenCalledWith('scroll', expect.any(Function));
     expect(dock.style.getPropertyValue('--sg-dock-viewport-offset')).toBe('');
+  });
+
+  it('starts hidden when iOS Safari mounts with its address bar already collapsed', () => {
+    const stage = document.createElement('div');
+    const dock = document.createElement('nav');
+    const surface = document.createElement('div');
+    surface.className = 'sg-mobile-dock-surface';
+    dock.append(surface);
+    document.body.append(stage, dock);
+    const viewport = new EventTarget() as VisualViewport;
+    Object.defineProperties(viewport, {
+      height: { value: 780 },
+      offsetTop: { value: 0 },
+    });
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('screen', { height: 844 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 780 });
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 100 });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 1_200 });
+    const media = new EventTarget() as MediaQueryList;
+    Object.defineProperties(media, {
+      matches: { value: true },
+      media: { value: '(test)' },
+    });
+    const shell = createMobileShell({ stage, dock, mediaQuery: media, isIOSSafari: true });
+    expect(dock.dataset.dockHidden).toBe('true');
+    expect(dock.dataset.dockSettledHidden).toBe('true');
+    shell.dispose();
   });
 });
 

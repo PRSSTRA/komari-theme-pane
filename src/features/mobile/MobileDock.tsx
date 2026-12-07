@@ -17,8 +17,8 @@ export interface MobileDockProps {
   overviewMode: MobileOverviewMode;
   hasHero?: boolean;
   onTabChange: (tab: MobileTab) => void;
-  onOpenManaged?: () => void;
-  onOpenAuth?: () => void;
+  onOpenManaged?: (invoker?: HTMLElement | null) => void;
+  onOpenAuth?: (invoker?: HTMLElement | null) => void;
   loggedIn?: boolean;
   adminHref?: string;
   labels?: Partial<MobileDockLabels>;
@@ -42,7 +42,7 @@ interface DockButtonProps {
   hidden?: boolean;
   tab?: MobileTab;
   controls?: string;
-  onClick: () => void;
+  onClick: (invoker: HTMLButtonElement) => void;
 }
 
 function DockButton({
@@ -69,7 +69,7 @@ function DockButton({
       onPointerUp={(event) => {
         if (event.pointerType === 'touch') vibrateTap();
       }}
-      onClick={onClick}
+      onClick={(event) => onClick(event.currentTarget)}
     >
       <Icon name={icon} class="h-4 w-4 shrink-0" />
       <span class="sg-dock-label">{label}</span>
@@ -77,13 +77,14 @@ function DockButton({
   );
 }
 
-function DockLink({ href, icon, children }: {
+function DockLink({ id, href, icon, children }: {
+  id: string;
   href: string;
   icon: IconName;
   children: ComponentChildren;
 }) {
   return (
-    <a class="sg-dock-item" href={href} data-tactile-row>
+    <a id={id} class="sg-dock-item" href={href} data-tactile-row>
       <Icon name={icon} class="h-4 w-4 shrink-0" />
       <span class="sg-dock-label">{children}</span>
     </a>
@@ -155,7 +156,7 @@ export function MobileDock({
             onClick={onOpenAuth}
           />
         )}
-        {loggedIn && <DockLink href={adminHref} icon="settings">{labels.admin}</DockLink>}
+        {loggedIn && <DockLink id="dock-btn-admin" href={adminHref} icon="settings">{labels.admin}</DockLink>}
       </div>
     </nav>
   );

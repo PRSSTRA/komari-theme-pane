@@ -1,5 +1,6 @@
 import type { MobileTab } from '../../core/types';
 import { createDialogLifecycle, type DialogLifecycleController } from './dialogLifecycle';
+import { createDockScrollState } from './dockScrollState';
 
 export const MOBILE_APP_QUERY = '(pointer: coarse) and (max-width: 767px)';
 
@@ -78,14 +79,6 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
   let settleTimer: number | null = null;
   let resizeFrame: number | null = null;
   let transitionFrame: number | null = null;
-  let scrollFrame: number | null = null;
-  let lastScrollY = Math.max(0, target.scrollY || 0);
-  let lastViewportHeight = target.innerHeight || 0;
-  let lastVisualViewportHeight = target.visualViewport?.height ?? lastViewportHeight;
-  let scrollAccum = 0;
-  let bottomTouchId: number | null = null;
-  let bottomTouchX = 0;
-  let bottomTouchY = 0;
   let disposed = false;
 
   const clearSettle = (): void => {
@@ -102,12 +95,6 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
     stage.dataset.mobileTab = tab;
     stage.dataset.mobileOverview = overviewMode;
   };
-  const scrollBounds = (): { rawY: number; y: number; maxScrollY: number } => {
-    const documentElement = target.document.documentElement;
-    const rawY = target.scrollY || documentElement.scrollTop || 0;
-    const maxScrollY = Math.max(0, documentElement.scrollHeight - target.innerHeight);
-    return { rawY, y: Math.max(0, Math.min(rawY, maxScrollY)), maxScrollY };
-  };
   const scrollToTop = (): void => {
     const reducedMotion = target.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     target.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
@@ -118,7 +105,7 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
     stage.dataset.mobileApp = String(next);
     syncStageContract();
     if (!mobile) {
-      scrollAccum = 0;
+      dockScroll.reset();
       setDockHidden(false, { fast: true });
     }
     if (changed) options.onModeChange?.(next);
@@ -148,72 +135,6 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
       syncMode();
     });
   };
-  const onScroll = (): void => {
-    if (!mobile || scrollFrame !== null || disposed) return;
-    scrollFrame = target.requestAnimationFrame(() => {
-      scrollFrame = null;
-      const { rawY, y, maxScrollY } = scrollBounds();
-      const viewportHeight = target.innerHeight || 0;
-      const delta = y - lastScrollY;
-      lastScrollY = y;
-      if (Math.abs(viewportHeight - lastViewportHeight) > 10) {
-        lastViewportHeight = viewportHeight;
-        scrollAccum = 0;
-        if (y <= 40) setDockHidden(false, { fast: true });
-        return;
-      }
-      if (maxScrollY <= 40 || y <= 40) {
-        scrollAccum = 0;
-        setDockHidden(false, { fast: true });
-        return;
-      }
-      if (rawY < 0 || rawY > maxScrollY) {
-        scrollAccum = 0;
-        return;
-      }
-      if (delta > 0 && scrollAccum < 0 || delta < 0 && scrollAccum > 0) scrollAccum = 0;
-      scrollAccum += delta;
-      if (scrollAccum > 18 && y > 56) {
-        scrollAccum = 0;
-        setDockHidden(true);
-      } else if (scrollAccum < -14) {
-        scrollAccum = 0;
-        setDockHidden(false);
-      }
-    });
-  };
-  const atScrollableBottom = (): boolean => {
-    const { y, maxScrollY } = scrollBounds();
-    return maxScrollY > 40 && y >= maxScrollY - 20;
-  };
-  const onWheel = (event: WheelEvent): void => {
-    if (mobile && dockHidden && event.deltaY > 0 && atScrollableBottom()) {
-      scrollAccum = 0;
-      setDockHidden(false, { fast: true });
-    }
-  };
-  const resetBottomTouch = (): void => { bottomTouchId = null; };
-  const onTouchStart = (event: TouchEvent): void => {
-    resetBottomTouch();
-    if (!mobile || !dockHidden || event.touches.length !== 1 || !atScrollableBottom()) return;
-    const touch = event.touches[0];
-    if (!touch) return;
-    bottomTouchId = touch.identifier;
-    bottomTouchX = touch.clientX;
-    bottomTouchY = touch.clientY;
-  };
-  const onTouchMove = (event: TouchEvent): void => {
-    if (bottomTouchId === null || !mobile || !dockHidden) return;
-    const touch = Array.from(event.touches).find((candidate) => candidate.identifier === bottomTouchId);
-    if (!touch) return;
-    const upwardIntent = bottomTouchY - touch.clientY;
-    const horizontalDrift = Math.abs(touch.clientX - bottomTouchX);
-    if (upwardIntent > 28 && upwardIntent > horizontalDrift * 1.2) {
-      resetBottomTouch();
-      scrollAccum = 0;
-      setDockHidden(false, { fast: true });
-    }
-  };
 
   const setDockHidden = (hidden: boolean, visibility: DockVisibilityOptions = {}): void => {
     if (!dock || !dockSurface || disposed) return;
@@ -239,30 +160,15 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
     dock.dataset.dockHidden = String(hidden);
     if (hidden) settleTimer = target.setTimeout(settleHidden, 650);
   };
-  const syncVisualViewport = (updateVisibility = true): void => {
-    if (!dock) return;
-    const viewport = target.visualViewport;
-    const height = viewport?.height ?? target.innerHeight;
-    const offset = mobile && iOSSafari && viewport
-      ? Math.max(0, Math.round(target.innerHeight - viewport.height - viewport.offsetTop))
-      : 0;
-    dock.style.setProperty('--sg-dock-viewport-offset', `${offset}px`);
-    dock.style.transform = offset > 0
-      ? `${initialDockTransform} translate3d(0, -${offset}px, 0)`.trim()
-      : initialDockTransform;
-    const previousHeight = lastVisualViewportHeight;
-    lastVisualViewportHeight = height;
-    if (!updateVisibility || !mobile || !iOSSafari || Math.abs(height - previousHeight) <= 10) return;
-    scrollAccum = 0;
-    const { y, maxScrollY } = scrollBounds();
-    lastScrollY = y;
-    if (maxScrollY <= 40 || y <= 40 || height < previousHeight) {
-      setDockHidden(false, { fast: true });
-    } else {
-      setDockHidden(true);
-    }
-  };
-  const onVisualViewportChange = (): void => syncVisualViewport();
+  const dockScroll = createDockScrollState({
+    target,
+    dock,
+    mobile: () => mobile,
+    iOSSafari,
+    initialDockTransform,
+    dockHidden: () => dockHidden,
+    setDockHidden,
+  });
 
   const onAnimationEnd = (event: AnimationEvent): void => {
     if (event.animationName === 'sg-dock-reveal-in' && dock) dock.dataset.dockRevealed = 'true';
@@ -314,45 +220,45 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
 
   media?.addEventListener('change', onMediaChange);
   target.addEventListener('resize', onResize, { passive: true });
-  target.addEventListener('scroll', onScroll, { passive: true });
-  target.addEventListener('wheel', onWheel, { passive: true });
-  target.addEventListener('touchstart', onTouchStart, { passive: true });
-  target.addEventListener('touchmove', onTouchMove, { passive: true });
-  target.addEventListener('touchend', resetBottomTouch, { passive: true });
-  target.addEventListener('touchcancel', resetBottomTouch, { passive: true });
-  target.visualViewport?.addEventListener('resize', onVisualViewportChange, { passive: true });
-  target.visualViewport?.addEventListener('scroll', onVisualViewportChange, { passive: true });
+  target.addEventListener('scroll', dockScroll.onScroll, { passive: true });
+  target.addEventListener('wheel', dockScroll.onWheel, { passive: true });
+  target.addEventListener('touchstart', dockScroll.onTouchStart, { passive: true });
+  target.addEventListener('touchmove', dockScroll.onTouchMove, { passive: true });
+  target.addEventListener('touchend', dockScroll.resetBottomTouch, { passive: true });
+  target.addEventListener('touchcancel', dockScroll.resetBottomTouch, { passive: true });
+  target.visualViewport?.addEventListener('resize', dockScroll.onVisualViewportChange, { passive: true });
+  target.visualViewport?.addEventListener('scroll', dockScroll.onVisualViewportChange, { passive: true });
   dock?.addEventListener('animationend', onAnimationEnd);
   dock?.addEventListener('transitionend', onTransitionEnd);
   stage.dataset.mobileApp = String(mobile);
   stage.dataset.iosSafari = String(iOSSafari);
   syncStageContract();
-  syncVisualViewport(false);
-  options.onModeChange?.(mobile);
   if (dock && !dock.hasAttribute('data-dock-hidden')) dock.dataset.dockHidden = 'false';
+  dockScroll.syncVisualViewport(false);
+  if (iOSSafari) dockScroll.syncIOSSafariBarDock(true);
+  options.onModeChange?.(mobile);
 
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
     media?.removeEventListener('change', onMediaChange);
     target.removeEventListener('resize', onResize);
-    target.removeEventListener('scroll', onScroll);
-    target.removeEventListener('wheel', onWheel);
-    target.removeEventListener('touchstart', onTouchStart);
-    target.removeEventListener('touchmove', onTouchMove);
-    target.removeEventListener('touchend', resetBottomTouch);
-    target.removeEventListener('touchcancel', resetBottomTouch);
-    target.visualViewport?.removeEventListener('resize', onVisualViewportChange);
-    target.visualViewport?.removeEventListener('scroll', onVisualViewportChange);
+    target.removeEventListener('scroll', dockScroll.onScroll);
+    target.removeEventListener('wheel', dockScroll.onWheel);
+    target.removeEventListener('touchstart', dockScroll.onTouchStart);
+    target.removeEventListener('touchmove', dockScroll.onTouchMove);
+    target.removeEventListener('touchend', dockScroll.resetBottomTouch);
+    target.removeEventListener('touchcancel', dockScroll.resetBottomTouch);
+    target.visualViewport?.removeEventListener('resize', dockScroll.onVisualViewportChange);
+    target.visualViewport?.removeEventListener('scroll', dockScroll.onVisualViewportChange);
     dock?.removeEventListener('animationend', onAnimationEnd);
     dock?.removeEventListener('transitionend', onTransitionEnd);
+    dockScroll.dispose();
     clearSettle();
     if (resizeFrame !== null) target.cancelAnimationFrame(resizeFrame);
     if (transitionFrame !== null) target.cancelAnimationFrame(transitionFrame);
-    if (scrollFrame !== null) target.cancelAnimationFrame(scrollFrame);
     resizeFrame = null;
     transitionFrame = null;
-    scrollFrame = null;
     for (const record of sheets.values()) record.controller.dispose();
     sheets.clear();
     restoreAttribute(stage, 'data-mobile-app', initialMobile);
