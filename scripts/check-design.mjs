@@ -176,10 +176,8 @@ async function checkTypeScript() {
     'src/features/drawer/ThemeDrawer.tsx': ['managed-drawer', 'managed-drawer-panel', 'aside', 'drawer-content'],
   };
   const fadeNames = new Set(['fadeNetworkSlats', 'fadeDetailSlats']);
-  const sharedFade = 'applyDestinationOutVignettes';
-  const slatsFile = 'src/canvas/slats.ts';
-  const fades = [];
-  let sharedFadeBody;
+  const fadeResults = new Map();
+  const inertTags = new Set(['template', 'noscript', 'script', 'style', 'title', 'textarea']);
 
   function* sources(dir) {
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
@@ -189,9 +187,24 @@ async function checkTypeScript() {
     }
   }
 
+  // Bind the scanned files without loading library types or running a typecheck.
+  const files = new Map();
+  const sourceKey = (file) => path.relative(root, path.resolve(root, file));
+  for (const file of sources('src')) {
+    files.set(file, ts.createSourceFile(path.join(root, file), read(file), ts.ScriptTarget.Latest, true));
+  }
+  const options = {
+    noLib: true, types: [], module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+  };
+  const host = ts.createCompilerHost(options);
+  host.getCurrentDirectory = () => root;
+  host.fileExists = (file) => files.has(sourceKey(file));
+  host.getSourceFile = (file) => files.get(sourceKey(file));
+  const checker = ts.createProgram([...files.values()].map(({ fileName }) => fileName), options, host).getTypeChecker();
+
   function where(node) {
     const source = node.getSourceFile();
-    return `${source.fileName}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
+    return `${sourceKey(source.fileName)}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
   }
 
   function attribute(node, name) {
@@ -205,108 +218,430 @@ async function checkTypeScript() {
     return node && ts.isStringLiteralLike(node) ? node.text : undefined;
   }
 
-  function addClassTokens(node, tokens) {
-    const add = (child) => addClassTokens(child, tokens);
-    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
-      for (const token of node.text.split(/\s+/)) if (token) tokens.add(token);
-    } else if (ts.isTemplateExpression(node)) {
-      add(node.head);
-      for (const span of node.templateSpans) {
-        add(span.expression);
-        add(span.literal);
-      }
-    } else if (ts.isConditionalExpression(node)) {
-      add(node.whenTrue);
-      add(node.whenFalse);
-    } else if (ts.isBinaryExpression(node)) {
-      const operator = node.operatorToken.kind;
-      if ([ts.SyntaxKind.PlusToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(operator)) add(node.left);
-      if ([ts.SyntaxKind.PlusToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken,
-        ts.SyntaxKind.AmpersandAmpersandToken].includes(operator)) add(node.right);
-    } else if (ts.isCallExpression(node)) {
-      node.arguments.forEach(add);
-    } else if (ts.isArrayLiteralExpression(node)) {
-      node.elements.forEach(add);
-    } else if (ts.isObjectLiteralExpression(node)) {
-      for (const prop of node.properties) if (ts.isPropertyAssignment(prop)) add(prop.name);
-    } else if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
-      add(node.expression);
+  function unwrap(node) {
+    while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node))) node = node.expression;
+    return node;
+  }
+
+  function declaration(node, followImport = false) {
+    let symbol = checker.getSymbolAtLocation(node);
+    if (followImport && symbol?.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+    return symbol?.valueDeclaration;
+  }
+
+  function constInitializer(node) {
+    if (!ts.isIdentifier(node)) return;
+    const decl = declaration(node);
+    if (decl && ts.isVariableDeclaration(decl) && decl.parent.flags & ts.NodeFlags.Const) {
+      return decl.initializer;
     }
   }
 
-  function checkDialog(elements, file) {
-    const [outerId, innerId, tag, slot, semanticClass] = dialogs[file];
-    const tagged = (id) => elements.filter(({ node }) => literal(attribute(node, 'id')) === id);
-    const [outer, ...extraOuter] = tagged(outerId);
-    const [inner, ...extraInner] = tagged(innerId);
-    const validOuter = outer && !extraOuter.length && ts.isJsxOpeningElement(outer.node) &&
-      outer.node.tagName.getText() === 'dialog' && outer.classes.has('sg-native-dialog') &&
-      !attribute(outer.node, 'data-slot');
-    const validInner = inner && !extraInner.length && inner.node.tagName.getText() === tag &&
-      literal(attribute(inner.node, 'data-slot')) === slot && !inner.classes.has('sg-native-dialog') &&
-      inner.classes.has('bg-popover') && (!semanticClass || inner.classes.has(semanticClass)) &&
-      (tag !== 'form' || literal(attribute(inner.node, 'method')) === 'dialog');
-    assert(validOuter && validInner && isDialogChild(inner.node, outer.node.parent),
-      `${file} must nest a separate <${tag} id="${innerId}" data-slot="${slot}"> in <dialog id="${outerId}" class="sg-native-dialog">.`);
+  function functionValue(node) {
+    if (!node) return;
+    if (ts.isVariableDeclaration(node)) node = unwrap(node.initializer);
+    if (node && ts.isFunctionLike(node) && node.body) return node;
   }
 
-  function isDialogChild(node, dialog) {
-    for (let parent = node.parent; parent; parent = parent.parent) {
-      if (parent === dialog) return true;
-      if (ts.isJsxAttribute(parent) || ts.isFunctionLike(parent) ||
-        (ts.isJsxElement(parent) && parent.openingElement.tagName.getText() === 'dialog')) return false;
+  function staticValue(node, seen = new Set()) {
+    node = unwrap(node);
+    if (!node || seen.has(node)) return;
+    const text = literal(node);
+    if (text !== undefined) return text;
+    if (ts.isNumericLiteral(node)) return Number(node.text);
+    if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+    if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+    if (node.kind === ts.SyntaxKind.NullKeyword) return null;
+    seen.add(node);
+    const init = constInitializer(node);
+    if (init) return staticValue(init, seen);
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+      const value = staticValue(node.operand, seen);
+      if (value !== undefined) return !value;
+    }
+  }
+
+  // Keep alternatives separate: a class in one branch cannot satisfy another.
+  // The sentinel prevents partial tokens next to unknown runtime text from counting.
+  const unknownClass = '\0';
+  const classCombiners = new Set(['cn', 'clsx', 'classnames', 'classNames', 'twMerge']);
+  function classValues(node, bindings = new Map(), active = new Set(), separator) {
+    node = unwrap(node);
+    if (!node || active.has(node)) return [unknownClass];
+    const text = literal(node);
+    if (text !== undefined) return [text];
+    const child = (expr, join) => classValues(expr, bindings, active, join);
+    const concat = (left, right, between = '') => [...new Set(
+      left.flatMap((prefix) => right.map((suffix) => prefix + between + suffix)))];
+    const join = (args, between) => args.reduce((values, arg, index) =>
+      concat(values, child(ts.isSpreadElement(arg) ? arg.expression : arg, between), index ? between : ''), ['']);
+    active.add(node);
+    try {
+      if (ts.isIdentifier(node)) {
+        const binding = bindings.get(declaration(node));
+        if (binding) return binding(separator);
+        const init = constInitializer(node);
+        return init ? child(init, separator) : [unknownClass];
+      }
+      if (ts.isTemplateExpression(node)) {
+        let values = [node.head.text];
+        for (const span of node.templateSpans) {
+          values = concat(values, child(span.expression)).map((value) => value + span.literal.text);
+        }
+        return values;
+      }
+      if (ts.isConditionalExpression(node)) {
+        const condition = staticValue(node.condition);
+        return condition === undefined
+          ? [...new Set([...child(node.whenTrue, separator), ...child(node.whenFalse, separator)])]
+          : child(condition ? node.whenTrue : node.whenFalse, separator);
+      }
+      if (ts.isBinaryExpression(node)) {
+        const op = node.operatorToken.kind;
+        if (op === ts.SyntaxKind.PlusToken) return concat(child(node.left), child(node.right));
+        const left = staticValue(node.left);
+        if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+          if (left !== undefined) return left ? child(node.right, separator) : [''];
+          return ['', ...child(node.right, separator)];
+        }
+        if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
+          if (left !== undefined) {
+            const keepLeft = op === ts.SyntaxKind.BarBarToken ? left : left !== null;
+            return child(keepLeft ? node.left : node.right, separator);
+          }
+          return [...new Set([...child(node.left, separator), ...child(node.right, separator)])];
+        }
+      }
+      if (separator !== undefined && ts.isArrayLiteralExpression(node)) return join(node.elements, separator);
+      if (separator === ' ' && ts.isObjectLiteralExpression(node)) {
+        let values = [''];
+        for (const prop of node.properties) {
+          if (!ts.isPropertyAssignment(prop)) continue;
+          const key = literal(prop.name) ?? (ts.isIdentifier(prop.name) ? prop.name.text : unknownClass);
+          const condition = staticValue(prop.initializer);
+          if (condition !== undefined && !condition) continue;
+          values = concat(values, condition === undefined ? ['', key] : [key], ' ');
+        }
+        return values;
+      }
+      if (ts.isCallExpression(node)) {
+        const callee = unwrap(node.expression);
+        if (ts.isPropertyAccessExpression(callee)) {
+          const { name, expression } = callee;
+          if (name.text === 'join' && literal(node.arguments[0]) === ' ') return child(expression, ' ');
+          if (separator === ' ' && name.text === 'filter' && node.arguments[0]?.getText() === 'Boolean') {
+            return child(expression, separator);
+          }
+        } else if (ts.isIdentifier(callee)) {
+          const fn = functionValue(declaration(callee));
+          if (fn?.getSourceFile() === node.getSourceFile() && !active.has(fn)) {
+            const params = new Map(bindings);
+            fn.parameters.forEach((param, index) => {
+              params.set(param, (joinWith) => param.dotDotDotToken
+                ? join(node.arguments.slice(index), joinWith ?? ' ')
+                : node.arguments[index] ? child(node.arguments[index], joinWith)
+                : classValues(param.initializer, params, active, joinWith));
+            });
+            active.add(fn);
+            const returns = [];
+            const fallsThrough = ts.isBlock(fn.body)
+              ? collectReturns(fn.body, returns)
+              : (returns.push(fn.body), false);
+            const values = returns.flatMap((expr) => classValues(expr, params, active, separator));
+            active.delete(fn);
+            return fallsThrough || !values.length ? [unknownClass, ...values] : values;
+          }
+          if (classCombiners.has(callee.text)) return join(node.arguments, ' ');
+        }
+      }
+      return node.kind === ts.SyntaxKind.FalseKeyword || node.kind === ts.SyntaxKind.NullKeyword ||
+        ts.isOmittedExpression(node) ? [''] : [unknownClass];
+    } finally {
+      active.delete(node);
+    }
+  }
+
+  function collectReturns(node, returns) {
+    if (ts.isBlock(node)) return node.statements.every((stmt) => collectReturns(stmt, returns));
+    if (ts.isReturnStatement(node)) {
+      returns.push(node.expression);
+      return false;
+    }
+    if (ts.isThrowStatement(node)) return false;
+    if (ts.isIfStatement(node)) {
+      const condition = staticValue(node.expression);
+      const thenFallsThrough = condition !== undefined && !condition || collectReturns(node.thenStatement, returns);
+      const elseFallsThrough = condition !== undefined && condition ||
+        !node.elseStatement || collectReturns(node.elseStatement, returns);
+      return condition === undefined ? thenFallsThrough || elseFallsThrough :
+        condition ? thenFallsThrough : elseFallsThrough;
+    }
+    return true;
+  }
+
+  function classesOf(node) {
+    const expr = attribute(node, 'class') ?? attribute(node, 'className');
+    return expr ? classValues(expr).map((value) => new Set(
+      value.split(/\s+/).filter((token) => token && !token.includes(unknownClass)))) : [new Set()];
+  }
+
+  function hasLegendSize(classes) {
+    return [['[6px]', '1.5'], ['[7px]']].some((sizes) =>
+      sizes.some((size) => classes.has(`size-${size}`)) ||
+      sizes.some((size) => classes.has(`h-${size}`)) && sizes.some((size) => classes.has(`w-${size}`)));
+  }
+
+  function isHidden(node) {
+    const hidden = node.attributes.properties.find((prop) =>
+      ts.isJsxAttribute(prop) && prop.name.getText() === 'hidden');
+    if (!hidden) return false;
+    if (!hidden.initializer) return true;
+    const value = staticValue(attribute(node, 'hidden'));
+    return typeof value === 'string' || !!value;
+  }
+
+  function* renderedChildren(node) {
+    node = unwrap(node);
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = ts.isJsxElement(node) ? node.openingElement : node;
+      const name = tag.tagName.getText();
+      // A component can discard its children; only traverse intrinsic DOM wrappers.
+      if (!/^[a-z][\w-]*$/.test(name) || inertTags.has(name) || name === 'dialog' || isHidden(tag)) return;
+      yield tag;
+      if (ts.isJsxElement(node)) for (const child of node.children) yield* renderedChildren(child);
+    } else if (ts.isJsxFragment(node)) {
+      for (const child of node.children) yield* renderedChildren(child);
+    } else if (ts.isJsxExpression(node) && node.expression) {
+      yield* renderedChildren(node.expression);
+    } else if (ts.isConditionalExpression(node)) {
+      const condition = staticValue(node.condition);
+      if (condition === undefined || condition) yield* renderedChildren(node.whenTrue);
+      if (condition === undefined || !condition) yield* renderedChildren(node.whenFalse);
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+      const condition = staticValue(node.left);
+      if (condition === undefined || condition) yield* renderedChildren(node.right);
+    } else if (ts.isArrayLiteralExpression(node)) {
+      for (const child of node.elements) yield* renderedChildren(child);
+    }
+  }
+
+  function hasInertAncestor(node) {
+    for (let parent = node.parent; parent; node = parent, parent = parent.parent) {
+      if (ts.isJsxAttribute(parent)) return true;
+      if (ts.isJsxElement(parent) && (inertTags.has(parent.openingElement.tagName.getText()) ||
+        isHidden(parent.openingElement))) return true;
+      if (ts.isConditionalExpression(parent)) {
+        const condition = staticValue(parent.condition);
+        if (condition !== undefined && node !== (condition ? parent.whenTrue : parent.whenFalse)) return true;
+      }
+      if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+        node === parent.right && !staticValue(parent.left) && staticValue(parent.left) !== undefined) return true;
     }
     return false;
   }
 
-  function importedSharedFade(source) {
-    for (const stmt of source.statements) {
-      if (!ts.isImportDeclaration(stmt)) continue;
-      const spec = literal(stmt.moduleSpecifier);
-      const imports = stmt.importClause?.namedBindings;
-      if (!spec?.startsWith('.') || !imports || !ts.isNamedImports(imports)) continue;
-      const target = path.posix.join(path.posix.dirname(source.fileName), spec).replace(/\.[jt]s$/, '');
-      if (target !== slatsFile.slice(0, -3)) continue;
-      const binding = imports.elements.find((element) =>
-        (element.propertyName ?? element.name).text === sharedFade);
-      if (binding) return binding.name.text;
-    }
+  function checkDialog(elements, file) {
+    const [outerId, innerId, tag, slot, semanticClass] = dialogs[file];
+    const id = (node) => staticValue(attribute(node, 'id'));
+    const [outer, ...extraOuter] = elements.filter((node) => id(node) === outerId && !hasInertAncestor(node));
+    const closedby = tag === 'aside' ? '' : ' closedby="any"';
+    const validOuter = outer && !extraOuter.length && ts.isJsxOpeningElement(outer) &&
+      outer.tagName.getText() === 'dialog' && classesOf(outer).every((classes) => classes.has('sg-native-dialog')) &&
+      !isHidden(outer) && !attribute(outer, 'data-slot') &&
+      (!closedby || staticValue(attribute(outer, 'closedby')) === 'any');
+    const [inner, ...extraInner] = validOuter
+      ? outer.parent.children.flatMap((child) => [...renderedChildren(child)].filter((node) => id(node) === innerId))
+      : [];
+    const validInner = inner && !extraInner.length && inner.tagName.getText() === tag &&
+      staticValue(attribute(inner, 'data-slot')) === slot &&
+      classesOf(inner).every((classes) => !classes.has('sg-native-dialog') && classes.has('bg-popover') &&
+        (!semanticClass || classes.has(semanticClass))) &&
+      (tag !== 'form' || staticValue(attribute(inner, 'method')) === 'dialog');
+    assert(validOuter && validInner,
+      `${file} must render <${tag} id="${innerId}" data-slot="${slot}"> inside <dialog id="${outerId}" class="sg-native-dialog"${closedby}>.`);
   }
 
-  function fadeOperations(fn, delegate) {
-    const ctx = fn.parameters[0]?.name.getText();
-    const ops = [];
-    function visit(node) {
-      if (ts.isFunctionLike(node)) return;
-      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        ts.isPropertyAccessExpression(node.left) && node.left.name.text === 'globalCompositeOperation' &&
-        node.left.expression.getText() === ctx) {
-        ops.push(literal(node.right) === 'destination-out' ? 'mask' : 'other');
+  // Interpret only canvas effects, preserving separate states at control-flow joins.
+  // A callee that takes the same context must leave its own save stack balanced.
+  function fadeFlow(fn) {
+    if (fadeResults.has(fn)) return fadeResults.get(fn);
+    const result = { valid: false, fills: false, exits: [] };
+    fadeResults.set(fn, result);
+    const ctx = fn.parameters[0];
+    if (!ctx || !ts.isIdentifier(ctx.name)) return result;
+    function isContext(expr, seen = new Set()) {
+      const node = unwrap(expr);
+      if (!node || !ts.isIdentifier(node) || seen.has(node)) return false;
+      if (declaration(node) === ctx) return true;
+      seen.add(node);
+      return isContext(constInitializer(node), seen);
+    }
+    const property = (node) => ts.isPropertyAccessExpression(node) ? node.name.text :
+      ts.isElementAccessExpression(node) ? staticValue(node.argumentExpression) : undefined;
+    let valid = true;
+    const key = (state) => `${state.exit}/${state.mask}/${state.stack.map(({ site, mask }) => `${site}:${mask}`)}`;
+    const merge = (states) => [...new Map(states.map((state) => [key(state), state])).values()];
+    const next = (state) => state.exit === 'next';
+    const withExit = (state, exit) => ({ ...state, exit });
+    const run = (node, states) => {
+      if (!node) return states;
+      const live = states.filter(next);
+      return live.length ? merge([...states.filter((state) => !next(state)), ...flow(node, live)]) : states;
+    };
+    const branch = (expression, states, yes, no) => {
+      const visited = run(expression, states);
+      const value = staticValue(expression);
+      const live = visited.filter(next);
+      return [...visited.filter((state) => !next(state)),
+        ...(value === undefined || value ? yes(live) : []),
+        ...(value === undefined || !value ? no(live) : [])];
+    };
+
+    function loop(node, states) {
+      const iterator = ts.isForInStatement(node) || ts.isForOfStatement(node);
+      const condition = iterator ? undefined : ts.isForStatement(node) ? node.condition : node.expression;
+      const unbounded = !iterator && (!condition || staticValue(condition) === true);
+      const exits = [];
+      const seen = new Set();
+      let head = run(iterator ? node.expression : node.initializer, states);
+      let first = true;
+      while (head.length) {
+        const enter = (live) => run(node.statement, live);
+        const body = ts.isDoStatement(node) && first || !iterator && !condition
+          ? enter(head)
+          : branch(condition, head, enter, (live) => { exits.push(...live); return []; });
+        first = false;
+        const again = [];
+        for (const state of body) {
+          if (state.exit === 'break') exits.push(withExit(state, 'next'));
+          else if (next(state) || state.exit === 'continue') again.push(withExit(state, 'next'));
+          else exits.push(state);
+        }
+        head = run(ts.isForStatement(node) ? node.incrementor : undefined, again).filter((state) => {
+          const id = key(state);
+          if (seen.has(id)) {
+            if (unbounded && state.stack.length) valid = false;
+            return false;
+          }
+          seen.add(id);
+          return true;
+        });
       }
-      if (ts.isCallExpression(node)) {
-        const callee = node.expression;
-        if (ts.isPropertyAccessExpression(callee) && callee.expression.getText() === ctx &&
-          (callee.name.text === 'save' || callee.name.text === 'restore')) {
-          ops.push(callee.name.text);
-        } else if (ts.isIdentifier(callee) && node.arguments[0]?.getText() === ctx) {
-          if (callee.text === 'fillEasedVignette') ops.push('fill');
-          else if (callee.text === delegate) ops.push('delegate');
+      return exits;
+    }
+
+    function flow(node, states) {
+      if (ts.isFunctionLike(node)) {
+        // A callback can run outside the visible control flow; don't assume its canvas effects are guarded.
+        const capturesContext = (child) => isContext(child) || !!ts.forEachChild(child, capturesContext);
+        if (node.body && capturesContext(node.body)) valid = false;
+        return states;
+      }
+      if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
+        const statement = ts.isIfStatement(node);
+        return branch(statement ? node.expression : node.condition, states,
+          (live) => run(statement ? node.thenStatement : node.whenTrue, live),
+          (live) => run(statement ? node.elseStatement : node.whenFalse, live));
+      }
+      if (ts.isIterationStatement(node, false)) return loop(node, states);
+      if (ts.isTryStatement(node)) {
+        let exits = run(node.tryBlock, states);
+        if (node.catchClause) {
+          exits = [...exits.filter((state) => state.exit !== 'throw'), ...run(node.catchClause.block,
+            exits.filter((state) => state.exit === 'throw').map((state) => withExit(state, 'next')))];
+        }
+        return node.finallyBlock ? exits.flatMap((state) =>
+          run(node.finallyBlock, [withExit(state, 'next')]).map((after) =>
+            next(after) ? withExit(after, state.exit) : after)) : exits;
+      }
+      if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) {
+        return run(node.expression, states).map((state) => next(state)
+          ? withExit(state, ts.isReturnStatement(node) ? 'return' : 'throw') : state);
+      }
+      if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
+        if (node.label) valid = false;
+        return states.map((state) => withExit(state, ts.isBreakStatement(node) ? 'break' : 'continue'));
+      }
+      if (ts.isSwitchStatement(node) || ts.isLabeledStatement(node)) valid = false;
+      if (ts.isBinaryExpression(node)) {
+        const op = node.operatorToken.kind;
+        if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
+          const right = (live) => run(node.right, live);
+          const skip = (live) => live;
+          return op === ts.SyntaxKind.AmpersandAmpersandToken
+            ? branch(node.left, states, right, skip) : branch(node.left, states, skip, right);
+        }
+        if (op === ts.SyntaxKind.QuestionQuestionToken) {
+          const value = staticValue(node.left);
+          const after = run(node.left, states);
+          if (value === null) return run(node.right, after);
+          return value === undefined ? [...after, ...run(node.right, after)] : after;
         }
       }
-      ts.forEachChild(node, visit);
+      // Evaluate nested arguments and RHS expressions before the enclosing effect.
+      ts.forEachChild(node, (child) => { states = run(child, states); });
+      const effect = (apply) => states.flatMap((state) => next(state) ? apply(state) : state);
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+        const target = unwrap(node.left);
+        if (isContext(target)) valid = false;
+        if (property(target) === 'globalCompositeOperation' && isContext(target.expression)) {
+          const mask = node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            staticValue(node.right) === 'destination-out';
+          return effect((state) => ({ ...state, mask: mask && state.stack.length > 0 }));
+        }
+      }
+      if (!ts.isCallExpression(node) || !states.some(next)) return states;
+      const callee = unwrap(node.expression);
+      const method = property(callee);
+      if (method && isContext(callee.expression)) {
+        if (method === 'save') return effect((state) => {
+          // Revisiting an active save site would grow the stack on a loop backedge.
+          if (state.stack.some(({ site }) => site === node.pos)) { valid = false; return state; }
+          return { ...state, stack: [...state.stack, { site: node.pos, mask: state.mask }] };
+        });
+        if (method === 'restore') return effect((state) => {
+          const saved = state.stack.at(-1);
+          if (!saved) { valid = false; return state; }
+          return { ...state, mask: saved.mask, stack: state.stack.slice(0, -1) };
+        });
+        if (method === 'reset') valid = false;
+      }
+      const called = declaration(callee, true);
+      if (callee.getText() === 'fillEasedVignette' || called?.name?.getText() === 'fillEasedVignette') {
+        result.fills = true;
+        if (!isContext(node.arguments[0]) || states.some((state) => next(state) && state.mask !== true)) valid = false;
+      } else if (isContext(node.arguments[0])) {
+        const delegate = functionValue(called);
+        if (delegate && files.get(sourceKey(delegate.getSourceFile().fileName)) === delegate.getSourceFile()) {
+          const summary = fadeFlow(delegate);
+          if (!summary.valid) valid = false;
+          result.fills ||= summary.fills;
+          return effect((state) => summary.exits.map(({ exit, mask }) => ({
+            ...state, exit, mask: mask === 'incoming' ? state.mask : false,
+          })));
+        }
+        valid = false;
+      } else if (node.arguments.some((arg) => isContext(arg))) {
+        valid = false;
+      }
+      return states;
     }
-    visit(fn.body);
-    return ops.join(' ');
+
+    const ends = run(fn.body, [{ exit: 'next', stack: [], mask: 'incoming' }]);
+    result.valid = valid && ends.every((state) => !state.stack.length &&
+      ['next', 'return', 'throw'].includes(state.exit));
+    result.exits = merge(ends).map(({ exit, mask }) => ({ exit: exit === 'return' ? 'next' : exit, mask }));
+    return result;
   }
 
-  const fadeOrder = /^save mask(?: fill)+ restore$/;
-  for (const file of sources('src')) {
-    const content = read(file);
+  for (const [file, source] of files) {
+    const content = source.text;
     if (!file.startsWith('src/data/')) {
       const lines = content.replace(/\r?\n$/, '').split(/\r\n|\n|\r/).length;
       assert(lines <= 400, `${file} has ${lines} lines; split business modules at 400 lines.`);
     }
-    const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
     for (const diagnostic of source.parseDiagnostics) {
       const line = source.getLineAndCharacterOfPosition(diagnostic.start).line + 1;
       assert(false, `${file}:${line}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`);
@@ -324,32 +659,35 @@ async function checkTypeScript() {
       }
 
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-        const classes = new Set();
-        for (const prop of ['class', 'className']) {
-          const expr = attribute(node, prop);
-          if (expr) addClassTokens(expr, classes);
+        const variants = classesOf(node);
+        const message = (detail) => `${where(node)} ${detail}`;
+        const violations = new Set();
+        for (const classes of variants) {
+          if (classes.has('sg-spec-shell') && (!classes.has('bg-card') || classes.has('glass-panel'))) {
+            violations.add('.sg-spec-shell must use bg-card, not glass-panel.');
+          }
+          for (const cls of classes) {
+            foundClasses.add(cls);
+            const radius = cls.match(/(?:^|:)!?rounded-\[([^\]]*)\]!?$/)?.[1];
+            if (radius === undefined) continue;
+            if (radius !== '1.5px') violations.add(`uses rounded-[${radius}]; use Solid Glass radius tokens.`);
+            else if (!hasLegendSize(classes)) {
+              violations.add('rounded-[1.5px] is reserved for 6px and 7px status and legend dots.');
+            }
+          }
         }
-        if (classes.has('sg-spec-shell')) {
-          assert(!classes.has('glass-panel'), `${where(node)} .sg-spec-shell must use bg-card, not glass-panel.`);
-        }
-        if ([...classes].some((token) => /(?:^|:)rounded-\[1\.5px\]!?$/.test(token))) {
-          const dot = ['size-[6px]', 'size-1.5'].some((token) => classes.has(token)) ||
-            ['h-[6px]', 'h-1.5'].some((token) => classes.has(token)) &&
-            ['w-[6px]', 'w-1.5'].some((token) => classes.has(token));
-          assert(dot, `${where(node)} rounded-[1.5px] is reserved for 6px status and legend dots.`);
-        }
-        for (const cls of classes) foundClasses.add(cls);
-        elements.push({ node, classes });
+        for (const detail of violations) assert(false, message(detail));
+        elements.push(node);
       }
 
-      const isVariableFunction = ts.isVariableDeclaration(node) && node.initializer &&
-        (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer));
-      const fn = isVariableFunction ? node.initializer
-        : ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) ? node : undefined;
-      if (fn?.body && node.name) {
-        const name = node.name.getText();
-        if (fadeNames.has(name)) fades.push({ name, fn, source });
-        if (file === slatsFile && name === sharedFade) sharedFadeBody = fn;
+      if ((ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
+        node.name && fadeNames.has(node.name.getText())) {
+        const fn = functionValue(node);
+        if (fn) {
+          const { valid, fills } = fadeFlow(fn);
+          assert(valid && fills,
+            `${where(fn)} ${node.name.getText()} must save(), set destination-out, fillEasedVignette(), then restore() on every fill path on the same context.`);
+        }
       }
       ts.forEachChild(node, visit);
     }
@@ -358,12 +696,5 @@ async function checkTypeScript() {
       assert(foundClasses.has(cls), `${file} must render semantic class ${cls}.`);
     }
     if (dialogs[file]) checkDialog(elements, file);
-  }
-  for (const { name, fn, source } of fades) {
-    const ops = fadeOperations(fn, importedSharedFade(source));
-    const delegated = /^(?:delegate )*delegate$/.test(ops) &&
-      sharedFadeBody && fadeOrder.test(fadeOperations(sharedFadeBody));
-    assert(fadeOrder.test(ops) || delegated,
-      `${where(fn)} ${name} must call save(), set destination-out, call fillEasedVignette(), then restore() on the same context.`);
   }
 }
