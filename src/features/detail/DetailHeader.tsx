@@ -7,7 +7,7 @@ import type { LangCode, NormalizedNode } from '../../core/types';
 import { FlagBadge } from '../../data/flags';
 import { Icon } from '../../ui/icons';
 import { NodeBadge } from '../../ui/primitives';
-import { TactileButton } from '../../ui/tactile';
+import { clearTactileError, showTactileError, tactileActivation, TactileButton, vibrateTap } from '../../ui/tactile';
 
 export interface DetailHeaderProps {
   readonly open: boolean;
@@ -29,6 +29,10 @@ export function DetailHeader({
   copyLink = (nodeId, host, isCurrent) => copyInstanceLink(nodeId, { host, isCurrent }),
 }: DetailHeaderProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const announceFrame = useRef(0);
+  const lastAnnouncement = useRef('');
+  const [announcement, setAnnouncement] = useState('');
   const attemptRef = useRef(0);
   const openRef = useRef(open);
   const presentationRef = useRef(presentationId);
@@ -39,19 +43,25 @@ export function DetailHeader({
   presentationRef.current = presentationId;
   nodeRef.current = node.uuid;
 
-  useEffect(() => () => {
-    attemptRef.current += 1;
-    clearTimeout(timerRef.current ?? undefined);
-  }, []);
   useEffect(() => {
-    attemptRef.current += 1;
-    clearTimeout(timerRef.current ?? undefined);
-    timerRef.current = null;
-    setFeedback({ state: 'idle', presentationId });
+    const button = buttonRef.current;
+    if (open) {
+      setFeedback({ state: 'idle', presentationId });
+      setAnnouncement('');
+    }
+    return () => {
+      attemptRef.current += 1;
+      clearTimeout(timerRef.current ?? undefined);
+      timerRef.current = null;
+      if (announceFrame.current) cancelAnimationFrame(announceFrame.current);
+      announceFrame.current = 0;
+      if (button) clearTactileError(button);
+    };
   }, [open, presentationId, node.uuid]);
 
-  const copy = async (): Promise<void> => {
+  const copy = async (button: HTMLButtonElement): Promise<void> => {
     if (!openRef.current) return;
+    const touch = tactileActivation(button);
     const attempt = ++attemptRef.current;
     const session = presentationId;
     const nodeId = node.uuid;
@@ -61,17 +71,38 @@ export function DetailHeader({
       && attempt === attemptRef.current;
     clearTimeout(timerRef.current ?? undefined);
     timerRef.current = null;
+    if (announceFrame.current) cancelAnimationFrame(announceFrame.current);
+    announceFrame.current = 0;
+    clearTactileError(button);
+    setAnnouncement('');
     setFeedback({ state: 'idle', presentationId: session });
     let copied = false;
     try { copied = await copyLink(nodeId, rootRef.current, isCurrent); } catch { copied = false; }
     if (!isCurrent()) return;
+    const message = copied ? bilingual(lang, '已复制', 'Copied') : bilingual(lang, '复制失败', 'Copy failed');
+    void button.offsetWidth;
     setFeedback({ state: copied ? 'copied' : 'failed', presentationId: session });
+    if (touch && button.closest('dialog')?.dataset.open === 'true') {
+      if (copied) vibrateTap(10);
+      else showTactileError(button, true);
+    }
+    announceFrame.current = requestAnimationFrame(() => {
+      announceFrame.current = 0;
+      if (!isCurrent()) return;
+      const next = message === lastAnnouncement.current ? `${message}\u00A0` : message;
+      lastAnnouncement.current = next;
+      setAnnouncement(next);
+    });
     timerRef.current = setTimeout(() => {
-      if (isCurrent()) setFeedback({ state: 'idle', presentationId: session });
-    }, 1600);
+      timerRef.current = null;
+      if (isCurrent()) {
+        setFeedback({ state: 'idle', presentationId: session });
+        setAnnouncement('');
+      }
+    }, 1800);
   };
 
-  const copyState = open && feedback.presentationId === presentationId ? feedback.state : 'idle';
+  const copyState = feedback.presentationId === presentationId ? feedback.state : 'idle';
 
   const status = node.online === null ? '—' : node.online
     ? bilingual(lang, '在线', 'Online') : bilingual(lang, '离线', 'Offline');
@@ -118,7 +149,7 @@ export function DetailHeader({
           {node.public_remark && <div class="mt-0.5 truncate text-[11px] text-(--sg-subtle-fg)">{node.public_remark}</div>}
         </div>
         <div class="sg-detail-head-actions flex shrink-0 items-center gap-1">
-          <TactileButton
+          <button ref={buttonRef} type="button" data-tactile="result"
             id="btn-copy-detail"
             data-slot="button"
             data-variant="ghost"
@@ -128,7 +159,7 @@ export function DetailHeader({
             title={copyAction}
             data-copied={copyState === 'copied' ? '' : undefined}
             data-failed={copyState === 'failed' ? '' : undefined}
-            onClick={() => void copy()}
+            onClick={(event) => void copy(event.currentTarget)}
           >
             <span class="sg-action-icon-stack" aria-hidden="true">
               <Icon name="link" class="sg-copy-icon-link h-3.5 w-3.5 shrink-0" />
@@ -137,8 +168,8 @@ export function DetailHeader({
             </span>
             <span class="sg-copy-label">{copyLabel}</span>
             <span class="sg-copy-feedback" aria-hidden="true">{copyState === 'failed' ? bilingual(lang, '失败', 'Failed') : bilingual(lang, '已复制', 'Copied')}</span>
-          </TactileButton>
-          <span id="detail-copy-status" role="status" class="sr-only">{copyState === 'idle' ? '' : copyLabel}</span>
+          </button>
+          <span id="detail-copy-status" role="status" class="sr-only">{announcement}</span>
           <TactileButton id="btn-close-detail" data-slot="button" data-variant="ghost" autofocus class="sg-touch-close inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={onClose}>
             <Icon name="close" class="h-4 w-4" />
           </TactileButton>

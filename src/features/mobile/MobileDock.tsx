@@ -5,6 +5,7 @@ import { vibrateTap } from '../../ui/tactile';
 import type { MobileOverviewMode } from './mobileShell';
 
 export interface MobileDockLabels {
+  home: string;
   nodes: string;
   overview: string;
   managed: string;
@@ -27,6 +28,7 @@ export interface MobileDockProps {
 }
 
 const DEFAULT_LABELS: MobileDockLabels = {
+  home: '主页',
   nodes: '节点',
   overview: '概览',
   managed: '配置',
@@ -124,7 +126,7 @@ export function MobileDock({
         <DockButton
           id="dock-tab-nodes"
           icon={overviewMode === 'inline' ? 'home' : 'servers'}
-          label={labels.nodes}
+          label={overviewMode === 'inline' ? labels.home : labels.nodes}
           tab="nodes"
           active={activeTab === 'nodes'}
           onClick={() => selectTab('nodes')}

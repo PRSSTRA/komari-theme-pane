@@ -1,9 +1,12 @@
+import { attachSheetSwipeDismiss, type SheetSwipeDismissController } from './useSheetSwipeDismiss';
+
 export interface DialogLifecycleOptions {
   readonly dialog: HTMLDialogElement;
   readonly panel: HTMLElement;
   readonly stage?: HTMLElement | null;
   readonly onRequestClose?: () => void;
   readonly initialFocus?: (sheetMode: boolean) => HTMLElement | null;
+  readonly scrollElement?: () => HTMLElement | null;
   readonly onExitComplete?: (sessionId: number) => void;
 }
 
@@ -94,20 +97,12 @@ function fallbackFocus(dialog: HTMLDialogElement): HTMLElement | null {
   return null;
 }
 
-function animationEnd(animation: Animation): number {
-  const endTime = animation.effect?.getComputedTiming().endTime;
-  return typeof endTime === 'number' && Number.isFinite(endTime) ? Math.max(0, endTime) : 0;
-}
-
 function closingAnimations(dialog: HTMLDialogElement, panel: HTMLElement): Animation[] {
-  const animations = new Set<Animation>();
-  if (typeof dialog.getAnimations === 'function') {
-    for (const animation of dialog.getAnimations({ subtree: true })) animations.add(animation);
-  }
-  if (panel !== dialog && typeof panel.getAnimations === 'function') {
-    for (const animation of panel.getAnimations({ subtree: true })) animations.add(animation);
-  }
-  return [...animations];
+  return (dialog.getAnimations?.({ subtree: true }) ?? []).filter(({ effect }) => {
+    const target = (effect as KeyframeEffect | null)?.target;
+    return target === panel || target === dialog
+      || (target && 'element' in target && target.element === dialog);
+  });
 }
 
 export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLifecycleController {
@@ -122,6 +117,8 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
   let disposed = false;
   let pressedOutside = false;
   let closeRequestedSession: number | null = null;
+  let swipe: SheetSwipeDismissController | undefined;
+  const releaseSwipe = (): void => { swipe?.dispose(); swipe = undefined; };
   const pendingClose: PendingClose[] = [];
 
   const clearOpening = (): void => {
@@ -190,6 +187,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
   const completeClose = (entry: PendingClose): void => {
     if (entry.sessionId !== currentSession || dialog.open) return;
     closingSession = null;
+    releaseSwipe();
     dialog.returnValue = '';
     clearSheetState();
     restoreFocus(entry.sessionId);
@@ -220,16 +218,19 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     clearOpening();
     clearCloseTimer();
     dialog.dataset.open = 'false';
-    if (view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    panel.inert = true;
+    pressedOutside = false;
+    swipe?.stopInput();
+    removeViewportListeners();
+    const isMobile = activeStage()?.dataset.mobileApp === 'true';
+    const drawer = dialog.id === 'managed-drawer';
+    const animations = closingAnimations(dialog, panel);
+    const reduced = view.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced && animations.length === 0) {
       finishClose(sessionId);
       return;
     }
-    const animations = closingAnimations(dialog, panel);
-    const longestAnimation = animations.reduce(
-      (longest, animation) => Math.max(longest, animationEnd(animation)),
-      0,
-    );
-    const fallback = Math.min(5_000, Math.max(520, Math.ceil(longestAnimation) + 80));
+    const fallback = drawer ? 480 : isMobile ? (animations.length ? 480 : 420) : 170;
     closeTimer = view.setTimeout(() => finishClose(sessionId), fallback);
     if (animations.length > 0) {
       void Promise.allSettled(animations.map((animation) => animation.finished))
@@ -244,11 +245,15 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     closeRequestedSession = null;
     clearOpening();
     clearCloseTimer();
+    pressedOutside = false;
+    releaseSwipe();
+    panel.inert = false;
     const active = dialog.ownerDocument.activeElement;
     invoker = nextInvoker !== undefined
       ? nextInvoker
       : active instanceof HTMLElement && !dialog.contains(active) ? active : null;
-    dialog.dataset.open = 'false';
+    const reentering = dialog.open;
+    dialog.dataset.open = String(reentering);
     const iosSheet = sheetMode();
     if (!dialog.open) {
       try {
@@ -266,16 +271,27 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
       syncViewport();
       addViewportListeners();
     }
-    const sessionId = currentSession;
-    const first = view.requestAnimationFrame(() => {
-      const second = view.requestAnimationFrame(() => {
-        openingFrames = [];
-        if (disposed || sessionId !== currentSession || closingSession !== null || !dialog.open) return;
-        dialog.dataset.open = 'true';
-        const target = options.initialFocus?.(iosSheet) ?? null;
-        if (focusable(target)) target.focus({ preventScroll: true });
+    if (activeStage()?.dataset.mobileApp === 'true' && panel !== dialog) {
+      swipe = attachSheetSwipeDismiss({
+        panel, modal: dialog, getScrollElement: options.scrollElement,
+        enabled: () => dialog.dataset.open === 'true' && activeStage()?.dataset.mobileApp === 'true',
+        onDismiss: requestCloseOnce,
       });
-      openingFrames.push(second);
+    }
+    const sessionId = currentSession;
+    const commitEntrance = (): void => {
+      openingFrames = [];
+      if (disposed || sessionId !== currentSession || closingSession !== null || !dialog.open) return;
+      dialog.dataset.open = 'true';
+      const target = options.initialFocus?.(activeStage()?.dataset.mobileApp === 'true') ?? null;
+      if (focusable(target)) target.focus({ preventScroll: true });
+    };
+    if (reentering) {
+      commitEntrance();
+      return sessionId;
+    }
+    const first = view.requestAnimationFrame(() => {
+      openingFrames = [view.requestAnimationFrame(commitEntrance)];
     });
     openingFrames.push(first);
     return sessionId;
@@ -310,6 +326,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     currentSession += 1;
     clearOpening();
     clearCloseTimer();
+    releaseSwipe();
     dialog.removeEventListener('cancel', requestClose);
     dialog.removeEventListener('close', nativeClose);
     dialog.removeEventListener('pointerdown', pointerDown);

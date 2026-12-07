@@ -431,21 +431,23 @@ describe('hero wordmark animation lifecycle', () => {
           ? Array.from(this.parentElement.children).filter((element) => element.classList.contains('sg-shuffle-cell'))
           : [];
         const index = siblings.indexOf(this);
-        const measuringSource = this.parentElement?.getAttribute('aria-label') !== 'Pane';
-        return rect((measuringSource ? 20 : 120) + index * (measuringSource ? 20 : 30), 0, 10, 40);
+        return rect(120 + index * 30, 0, 10, 40);
       }
+      if (this.style.visibility === 'hidden') return rect(0, 0, 10, 40);
       return rect(0, 0, 0, 0);
     });
     const { container } = render(<HeroWordmark title="Pane" offlineCount={2} />);
     const wordmark = container.querySelector<HTMLElement>('#hero-wordmark');
 
     expect(wordmark?.getAttribute('aria-label')).toBe('2个节点离线');
-    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(container.querySelectorAll('feGaussianBlur')).toHaveLength(10);
+    expect(container.querySelector('filter:last-child feGaussianBlur')?.getAttribute('stdDeviation')).toBe('0 5.20');
     const targetCells = wordmark?.querySelectorAll<HTMLElement>('.sg-shuffle-cell');
     const exits = wordmark?.querySelectorAll<HTMLElement>('.sg-shuffle-exit-cell');
-    expect(targetCells?.[0]?.style.translate).toBe('-80.00px 0px');
-    expect(Array.from(exits ?? [], (cell) => cell.textContent)).toEqual(['2', '线']);
+    expect(parseFloat(targetCells?.[0]?.style.translate ?? '')).toBeCloseTo(7.36);
+    expect(Array.from(exits ?? [], (cell) => cell.querySelector('.sg-shuffle-glyph.invisible')?.textContent)).toEqual(['2', '线']);
     expect(wordmark?.querySelector('.sg-shuffle-echo .sg-hero-wordmark-alert')).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(2_000); });
 
     act(() => { frames[0]?.(performance.now() + 5_000); });
     expect(wordmark?.getAttribute('aria-label')).toBe('Pane');

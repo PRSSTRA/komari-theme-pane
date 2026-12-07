@@ -25,6 +25,7 @@ import { Icon } from '../../ui/icons';
 import { GlassSwitch } from '../../ui/primitives';
 import { TactileButton } from '../../ui/tactile';
 import { PinnedNodesList } from './PinnedNodesList';
+import { HERO_REPLAY_EVENT } from '../header/HeroWordmark';
 import { createDialogLifecycle, type DialogLifecycleController } from '../mobile/dialogLifecycle';
 
 export interface ThemeDrawerProps {
@@ -151,6 +152,7 @@ export function ThemeDrawer({
     const lifecycle = createDialogLifecycle({
       dialog,
       panel,
+      scrollElement: () => panel.querySelector<HTMLElement>('.sg-scroll-thin'),
       onRequestClose: () => onOpenChangeRef.current(false),
       initialFocus: () => document.getElementById('btn-drawer-close'),
     });
@@ -224,8 +226,8 @@ export function ThemeDrawer({
   };
 
   return (
-    <dialog ref={dialogRef} id="managed-drawer" data-open={String(open)} aria-labelledby="drawer-title" class="sg-native-dialog">
-      <aside ref={panelRef} id="managed-drawer-panel" data-slot="drawer-content" class="bg-popover flex w-full max-w-sm flex-col overflow-hidden">
+    <dialog ref={dialogRef} id="managed-drawer" data-open="false" aria-labelledby="drawer-title" class="sg-native-dialog">
+      <aside ref={panelRef} id="managed-drawer-panel" inert={!open} data-slot="drawer-content" class="bg-popover flex w-full max-w-sm flex-col overflow-hidden">
         <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle" /></div>
         <div class="sg-sheet-drag-head flex items-center justify-between gap-3 px-5 py-4">
           <h1 id="drawer-title" class="flex items-center gap-2 text-sm font-semibold tracking-tight">
@@ -240,6 +242,10 @@ export function ThemeDrawer({
           {loggedIn && <section class="border space-y-3 rounded-md p-3.5" aria-labelledby="managed-content-title">
             <h2 id="managed-content-title" class="flex items-center gap-1.5 text-xs font-semibold tracking-tight"><Icon name="type" class="h-3.5 w-3.5 text-muted-foreground" />{bilingual(lang, '站点内容', 'Site content')}</h2>
             <label class="space-y-1.5 block" for="input-hero-title"><span class="block text-[11px] text-muted-foreground">{bilingual(lang, '顶部自定义标语', 'Hero wordmark')}</span><input id="input-hero-title" type="text" maxLength={32} value={managed.heroTitle} class="rounded-lg border h-8 w-full px-2.5 text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onInput={(event) => setManaged((current) => ({ ...current, heroTitle: event.currentTarget.value }))} /></label>
+            <TactileButton id="btn-replay-hero" data-slot="button" data-variant="outline"
+              class="rounded-lg border border-transparent inline-flex h-8 items-center px-2.5 text-[11px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)"
+              title={bilingual(lang, '重播顶部标语动画', 'Replay wordmark animation')}
+              onClick={() => window.dispatchEvent(new Event(HERO_REPLAY_EVENT))}>{bilingual(lang, '重播入场', 'Replay entrance')}</TactileButton>
             <label class="space-y-1.5 block" for="input-site-notice"><span class="block text-[11px] text-muted-foreground">{bilingual(lang, '公告', 'Announcement')}</span><textarea id="input-site-notice" value={managed.siteNotice} rows={3} class="rounded-lg border w-full resize-y px-2.5 py-2 text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onInput={(event) => setManaged((current) => ({ ...current, siteNotice: event.currentTarget.value }))} /></label>
             <SwitchRow id="sw-mobile-wordmark" checked={managed.mobileWordmark} label={bilingual(lang, '移动端默认显示标语', 'Show wordmark on mobile by default')} onChange={(checked) => setManaged((current) => ({ ...current, mobileWordmark: checked }))} />
           </section>}
@@ -272,7 +278,7 @@ export function ThemeDrawer({
               {LOADING_EFFECTS.map((effect) => {
                 const selected = loggedIn ? managed.loadingEffect === effect : previewEffect === effect;
                 return <button key={effect} type="button" data-loading-effect={effect} data-selected={String(selected)} aria-pressed={selected} class="rounded-sm border relative h-14 overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => loggedIn ? selectManagedEffect(effect) : selectPreviewEffect(effect)}>
-                  <canvas aria-hidden="true" class="absolute inset-0 h-full w-full" />
+                  <canvas aria-hidden="true" class="sg-loader-option-canvas absolute inset-0 h-full w-full" />
                   <span class="relative z-10 px-2 text-[10.5px] font-medium">{lang === 'zh-CN' ? EFFECT_META[effect].zh : EFFECT_META[effect].en}</span>
                 </button>;
               })}

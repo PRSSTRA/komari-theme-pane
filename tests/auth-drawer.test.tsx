@@ -290,26 +290,31 @@ describe('AuthModal', () => {
     });
   }
 
-  it('waits for a 400ms exit animation instead of truncating it at 170ms', async () => {
+  it('keeps the mobile form intact until its 400ms exit animation finishes', async () => {
     vi.useFakeTimers();
-    const view = render(<AuthModal open lang="en" onOpenChange={vi.fn()} />);
+    const stage = document.createElement('div');
+    stage.id = 'sg-stage';
+    stage.dataset.mobileApp = 'true';
+    document.body.append(stage);
+    const props = { lang: 'en' as const, onOpenChange: vi.fn() };
+    const view = render(<AuthModal open {...props} />, { container: stage });
     const dialog = view.container.querySelector<HTMLDialogElement>('#auth-modal') as HTMLDialogElement;
     const panel = view.container.querySelector<HTMLFormElement>('#auth-dialog') as HTMLFormElement;
     const outer = deferredValue<void>();
     const inner = deferredValue<void>();
     window.setTimeout(outer.resolve, 200);
     window.setTimeout(inner.resolve, 400);
-    vi.spyOn(dialog, 'getAnimations').mockReturnValue([{
-      effect: { getComputedTiming: () => ({ endTime: 200 }) },
-      finished: outer.promise,
-    } as unknown as Animation]);
-    vi.spyOn(panel, 'getAnimations').mockReturnValue([{
-      effect: { getComputedTiming: () => ({ endTime: 400 }) },
-      finished: inner.promise,
-    } as unknown as Animation]);
+    vi.spyOn(dialog, 'getAnimations').mockReturnValue([
+      { effect: { target: dialog }, finished: outer.promise } as unknown as Animation,
+      { effect: { target: panel }, finished: inner.promise } as unknown as Animation,
+    ]);
+    const username = screen.getByLabelText('Username') as HTMLInputElement;
+    fireEvent.input(username, { target: { value: 'held during exit' } });
     const close = vi.spyOn(dialog, 'close');
-    view.rerender(<AuthModal open={false} lang="en" onOpenChange={vi.fn()} />);
+    view.rerender(<AuthModal open={false} {...props} />);
     expect(dialog.dataset.open).toBe('false');
+    expect(panel.inert).toBe(true);
+    expect(username.value).toBe('held during exit');
     await vi.advanceTimersByTimeAsync(170);
     expect(close).not.toHaveBeenCalled();
     expect(dialog.open).toBe(true);
@@ -318,6 +323,8 @@ describe('AuthModal', () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(close).toHaveBeenCalledOnce();
     expect(dialog.open).toBe(false);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(username.value).toBe('');
   });
 
   it('focuses the close button in an iOS sheet but still focuses the 2FA field', async () => {

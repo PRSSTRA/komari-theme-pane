@@ -101,6 +101,9 @@ describe('App integration', () => {
     expect(view.container.querySelector('#hero-stage > #hero-wordmark-wrap + #notice-bar + #overview-hero')).not.toBeNull();
     expect(view.container.querySelector('#hero-wordmark-wrap')?.getAttribute('data-overlap')).toBe('false');
     expect(screen.getByText('Fleet ready')).not.toBeNull();
+    expect(view.container.querySelector('#detail-modal:not([open]) > #detail-dialog')?.childElementCount).toBe(0);
+    expect(view.container.querySelector('#managed-drawer:not([open]) > #managed-drawer-panel')).not.toBeNull();
+    expect(view.container.querySelector('#managed-drawer #drawer-density')).toBeNull();
 
     const authTrigger = screen.getByRole('button', { name: '登录 Komari' });
     fireEvent.click(authTrigger);
@@ -115,6 +118,7 @@ describe('App integration', () => {
       expect(view.container.querySelector<HTMLDialogElement>('#managed-drawer')?.open).toBe(true);
     });
     const drawer = view.container.querySelector<HTMLDialogElement>('#managed-drawer')!;
+    expect(view.container.querySelectorAll('#managed-drawer')).toHaveLength(1);
     expect(drawer.querySelector('#managed-drawer-panel')?.parentElement).toBe(drawer);
     expect(within(drawer).getByRole('switch', { name: '显示网络与流量' })).not.toBeNull();
     expect(within(drawer).getByRole('switch', { name: '显示实时事件' })).not.toBeNull();
@@ -128,6 +132,7 @@ describe('App integration', () => {
       expect(view.container.querySelector<HTMLDialogElement>('#detail-modal')?.open).toBe(true);
     });
     const detail = view.container.querySelector<HTMLDialogElement>('#detail-modal')!;
+    expect(view.container.querySelectorAll('#detail-modal')).toHaveLength(1);
     expect(detail.querySelector('#detail-dialog')?.parentElement).toBe(detail);
     fireEvent.click(within(detail).getByRole('button', { name: '关闭' }));
     await waitFor(() => expect(document.activeElement).toBe(detailTrigger));
@@ -280,7 +285,7 @@ describe('App integration', () => {
       loadDashboard: async () => ({ nodes: [], settings: {}, loggedIn: false, publicSettings: { private_site: true } }),
     })} />);
     await waitFor(() => expect(container.querySelector('#sg-stage')?.getAttribute('data-private-locked')).toBe('true'));
-    expect(container.querySelector('#detail-modal')).toBeNull();
+    expect(container.querySelector('#detail-modal:not([open]) > #detail-dialog')?.childElementCount).toBe(0);
     expect(fetcher).not.toHaveBeenCalled();
     window.history.replaceState({}, '', '/');
   });

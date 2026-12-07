@@ -29,9 +29,13 @@ export function mountLoadingEffectPreviews(container: HTMLElement): { redrawAll:
     const rect = item.button.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    item.canvas.width = Math.round(rect.width * dpr);
-    item.canvas.height = Math.round(rect.height * dpr);
-    item.layout ??= buildSlatLayout(rect.width, rect.height, { rippleOriginRatio: 0.5 });
+    const width = Math.round(rect.width * dpr), height = Math.round(rect.height * dpr);
+    if (!item.layout || item.canvas.width !== width || item.canvas.height !== height ||
+      Math.abs(item.layout.width - rect.width) > 0.5 || Math.abs(item.layout.height - rect.height) > 0.5) {
+      item.canvas.width = width;
+      item.canvas.height = height;
+      item.layout = buildSlatLayout(rect.width, rect.height, { rippleOriginRatio: 0.5 });
+    }
     const ctx = item.canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -53,7 +57,7 @@ export function mountLoadingEffectPreviews(container: HTMLElement): { redrawAll:
         else if (item.mode === 'coasting') item.velocity *= Math.exp(-deltaSeconds * 3.8);
         else { item.frameId = null; return; }
         item.seconds += deltaSeconds * item.velocity;
-        if (item.mode === 'coasting' && item.velocity <= 0.012) item.mode = 'idle';
+        if (item.mode === 'coasting' && item.velocity <= 0.012) { item.velocity = 0; item.mode = 'idle'; }
       } else if (item.mode === 'playing') {
         item.velocity = Math.min(1, item.velocity + deltaSeconds * 5.8);
         item.phase = (item.phase + (deltaMs * item.velocity) / meta.periodMs) % 1;
@@ -62,6 +66,8 @@ export function mountLoadingEffectPreviews(container: HTMLElement): { redrawAll:
         const progress = Math.min(1, item.returnElapsed / item.returnDuration);
         const eased = 1 - Math.pow(1 - progress, RETURN_EASE_POWER);
         item.phase = (item.returnStart + item.returnDistance * eased) % 1;
+        item.velocity = Math.min(1, (RETURN_EASE_POWER * item.returnDistance / item.returnDuration)
+          * (1 - progress) ** (RETURN_EASE_POWER - 1) * meta.periodMs);
         if (progress >= 1) {
           item.phase = meta.midPhase ?? 0; item.velocity = 0; item.mode = 'idle';
         }
@@ -73,20 +79,20 @@ export function mountLoadingEffectPreviews(container: HTMLElement): { redrawAll:
   };
   const update = (item: PreviewItem): void => {
     const meta = EFFECT_META[item.effect];
-    const atStart = item.velocity === 0 && (meta.isChart
-      ? item.seconds === (meta.midSec ?? 1.45) : item.phase === (meta.midPhase ?? 0));
     if (motion?.matches) {
       stop(item); item.mode = 'idle'; item.velocity = 0;
       item.phase = meta.midPhase ?? 0; item.seconds = meta.midSec ?? 1.45; draw(item);
     } else if (item.hovered || item.focused) {
       item.mode = 'playing'; loop(item);
-    } else if (item.mode === 'playing' && atStart) {
-      stop(item); item.mode = 'idle';
     } else if (item.mode === 'playing' && meta.isChart) {
       item.mode = item.velocity > 0.012 ? 'coasting' : 'idle';
     } else if (item.mode === 'playing') {
       const midpoint = meta.midPhase ?? 0;
       const remainder = (midpoint - item.phase + 1) % 1;
+      if (remainder < 0.004 && item.velocity < 0.15) {
+        item.phase = midpoint; item.velocity = 0; item.mode = 'idle';
+        stop(item); draw(item); return;
+      }
       item.returnStart = item.phase;
       item.returnDistance = remainder < 0.08 ? remainder + 1 : remainder;
       item.returnElapsed = 0;
@@ -109,7 +115,12 @@ export function mountLoadingEffectPreviews(container: HTMLElement): { redrawAll:
     items.push(item);
   }
   const redrawAll = (): void => items.forEach(draw);
-  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { items.forEach((item) => { item.layout = null; draw(item); }); }) : null;
+  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const item = items.find(({ button }) => entry.target === button);
+      if (item) { item.layout = null; draw(item); }
+    }
+  }) : null;
   items.forEach((item) => resize?.observe(item.button));
   const theme = typeof MutationObserver === 'function' ? new MutationObserver(redrawAll) : null;
   theme?.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });

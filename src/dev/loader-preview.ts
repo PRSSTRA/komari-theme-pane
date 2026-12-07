@@ -1,11 +1,13 @@
-import type { GlobalLoader } from '../canvas/loading-controller';
+import { LOADING_INDICATOR_DELAY_MS, type GlobalLoader } from '../canvas/loading-controller';
 import type {
   DevPreviewBridge,
+  DetailTab,
   HistoryHours,
   LoadingEffect,
   NormalizedNode,
   ResolvedTheme,
 } from '../core/types';
+import { parseInstancePath } from '../core/route';
 
 const PREVIEW_NODE_ID = 'preview-node-1';
 const EFFECTS = [
@@ -23,6 +25,7 @@ const GROUP_CLASS = 'inline-flex h-8 items-center gap-0.5 rounded-lg bg-muted p-
 type PreviewStage = 'connecting' | 'telemetry';
 type Speed = 'fast' | 'medium' | 'slow';
 type EventCleanup = { element: Element; type: string; listener: EventListener };
+export type PreviewHistorySource = (uuid: string, tab: DetailTab, hours: HistoryHours, signal?: AbortSignal) => Promise<unknown>;
 
 export interface LoaderPreviewOptions {
   bridge: DevPreviewBridge;
@@ -284,18 +287,15 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
     else delete glassButton.dataset.pressed;
     langButton.textContent = state.lang === 'zh-CN' ? '中' : 'EN';
   };
-  const showLoader = (resetTimer: boolean): void => globalLoader.show({
-    label: bridge.getStageLabel(currentStage),
-    effect: currentEffect,
-    resetTimer,
-    delayMs: 0,
+  const showLoader = (resetTimer: boolean, delayMs = 0): void => globalLoader.show({
+    label: bridge.getStageLabel(currentStage), effect: currentEffect, resetTimer, delayMs,
   });
   const runSpeed = async (speed: Speed): Promise<void> => {
     const ownSequence = ++sequence;
     bridge.setEmbeddedActive(false);
     void globalLoader.hide({ immediate: true });
     currentStage = 'connecting';
-    showLoader(true);
+    showLoader(true, LOADING_INDICATOR_DELAY_MS);
     sync();
     const timing = speed === 'fast' ? [40, 40] : speed === 'medium' ? [150, 150] : [700, 800];
     if (!await wait(timing[0] ?? 0) || ownSequence !== sequence) return;
@@ -307,11 +307,20 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
     sync();
   };
 
-  bridge.injectVirtualNodes([createPreviewNode()]);
-  bridge.setHistoryOverride(async (uuid, tab, hours) => {
+  const lifetime = new AbortController();
+  const history = (transition: boolean): PreviewHistorySource => async (uuid, tab, hours, request) => {
     if (uuid !== PREVIEW_NODE_ID) return null;
+    const signal = request ? AbortSignal.any([request, lifetime.signal]) : lifetime.signal;
+    signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => { clearTimeout(timer); reject(signal.reason); };
+      const timer = transition ? window.setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, tab === 'load' ? 650 : 1100) : undefined;
+      signal.addEventListener('abort', cancel, { once: true });
+    });
     return buildPreviewDetailHistory(hours)[tab];
-  });
+  };
+  bridge.injectVirtualNodes([createPreviewNode()]);
+  bridge.setHistoryOverride(history(true));
   showLoader(true);
 
   for (const element of effectButtons) listen(element, 'click', () => {
@@ -347,31 +356,25 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
     showLoader(true);
     sync();
   });
-  listen(detailButton, 'click', () => {
+  const showDetail = (transition: boolean): void => {
     sequence += 1;
     bridge.setEmbeddedActive(false);
     void globalLoader.hide({ immediate: true });
-    bridge.openDetailLoadingPreview();
+    bridge.setHistoryOverride(history(transition));
+    if (transition) bridge.openDetailTransitionPreview();
+    else bridge.openDetailLoadingPreview();
     sync();
-  });
-  listen(transitionButton, 'click', () => {
-    sequence += 1;
-    bridge.setEmbeddedActive(false);
-    void globalLoader.hide({ immediate: true });
-    bridge.openDetailTransitionPreview();
-    sync();
-  });
-  if (new URLSearchParams(search).get('demo') === 'detail') {
-    bridge.setEmbeddedActive(false);
-    void globalLoader.hide({ immediate: true });
-    bridge.openDetailTransitionPreview();
-  }
+  };
+  listen(detailButton, 'click', () => showDetail(false));
+  listen(transitionButton, 'click', () => showDetail(true));
+  if (new URLSearchParams(search).get('demo') === 'detail' || parseInstancePath(location.pathname) === PREVIEW_NODE_ID) showDetail(true);
   sync();
 
   const destroy = (): void => {
     if (destroyed) return;
     destroyed = true;
     sequence += 1;
+    lifetime.abort();
     for (const cleanup of listeners) cleanup.element.removeEventListener(cleanup.type, cleanup.listener);
     listeners.length = 0;
     for (const [timer, resolve] of waits) {

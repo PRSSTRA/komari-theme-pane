@@ -86,19 +86,23 @@ export function DetailHistoryLegend({ node, tab, series, focus, lang, onFocus }:
   );
 }
 
-export function DetailPingExpand({ count, expanded, lang, onClick }: {
+export function DetailPingExpand({ count, expanded, lang, onClick, chevron, reveal, inert }: {
   readonly count: number;
   readonly expanded: boolean;
   readonly lang: LangCode;
   readonly onClick: () => void;
+  readonly chevron?: number;
+  readonly reveal?: number;
+  readonly inert?: boolean;
 }) {
   const title = expanded ? bilingual(lang, '收起其余测速节点', 'Collapse routes')
     : bilingual(lang, `展开全部 ${count} 个测速节点`, `Expand all ${count} routes`);
   return (
-    <div id="detail-ping-expand-wrap" class="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center empty:hidden">
+    <div id="detail-ping-expand-wrap" inert={inert} class="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center empty:hidden"
+      style={{ opacity: reveal, transform: reveal === undefined ? undefined : `translateY(${(1 - reveal) * 3}px)` }}>
       {count > 2 && <button id="btn-detail-ping-expand" type="button" class="sg-ping-expand-btn pointer-events-auto" aria-expanded={expanded} aria-controls="detail-plot-area" data-tooltip={title} title={title} onClick={onClick}>
         <span id="detail-ping-expand-label">{expanded ? bilingual(lang, '收起', 'Collapse') : bilingual(lang, `展开全部 ${count} 条`, `Show all ${count}`)}</span>
-        <Icon name="chevron-down" />
+        <Icon name="chevron-down" style={chevron === undefined ? undefined : { transition: 'none', transform: `rotate(${chevron * 180}deg)` }} />
       </button>}
     </div>
   );

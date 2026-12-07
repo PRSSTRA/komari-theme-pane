@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GlobalLoader } from '../src/canvas/loading-controller';
 import type { DevPreviewBridge, LoadingEffect } from '../src/core/types';
-import { buildPreviewDetailHistory, createPreviewNode, mountLoaderPreview } from '../src/dev/loader-preview';
+import { buildPreviewDetailHistory, createPreviewNode, mountLoaderPreview, type PreviewHistorySource } from '../src/dev/loader-preview';
 import { MobileDock } from '../src/features/mobile/MobileDock';
 import { createDialogLifecycle } from '../src/features/mobile/dialogLifecycle';
 import { createMobileShell } from '../src/features/mobile/mobileShell';
@@ -98,7 +98,7 @@ describe('MobileDock', () => {
     view.rerender(<MobileDock tab="overview" overviewMode="inline" onTabChange={onTabChange} />);
     expect(stage.dataset.mobileOverview).toBe('inline');
     expect(stage.dataset.mobileTab).toBe('nodes');
-    expect(screen.getByRole('button', { name: '节点' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: '主页' }).getAttribute('aria-current')).toBe('page');
     expect(view.container.querySelector<HTMLButtonElement>('[data-dock-tab="overview"]')?.hidden).toBe(true);
 
     shell.setOverviewMode('tab');
@@ -247,7 +247,7 @@ describe('sheet swipe dismissal', () => {
     harness.controller.dispose();
   });
 
-  it('cancels a non-cancelable continuation and releases the inner scroll lock', () => {
+  it('keeps a non-cancelable continuation and releases the inner scroll lock on cancel', () => {
     const harness = sheetHarness();
     harness.content.style.overflowY = 'auto';
     Object.defineProperties(harness.content, {
@@ -255,13 +255,16 @@ describe('sheet swipe dismissal', () => {
       clientHeight: { configurable: true, value: 200 },
     });
     dispatchTouch(harness.content, 'touchstart', [touch(7, 0, 0, harness.content)]);
-    dispatchTouch(harness.content, 'touchmove', [touch(7, 0, 80, harness.content)]);
+    const handoff = dispatchTouch(harness.content, 'touchmove', [touch(7, 0, 80, harness.content)], undefined, false);
+    expect(handoff.defaultPrevented).toBe(false);
     expect(harness.content.style.overflowY).toBe('hidden');
     dispatchTouch(harness.content, 'touchmove', [touch(7, 0, 120, harness.content)], undefined, false);
+    expect(harness.panel.style.transform).toContain('40px');
+    dispatchTouch(harness.content, 'touchcancel', [], [touch(7, 0, 120, harness.content)]);
     expect(harness.controller.state()).toBe('idle');
     expect(harness.content.style.overflowY).toBe('auto');
     expect(harness.panel.style.transform).toBe('');
-    expect(harness.panel.style.transition).toBe('');
+    expect(harness.panel.style.transition).toContain('360ms');
     expect(harness.onDismiss).not.toHaveBeenCalled();
     harness.controller.dispose();
   });
@@ -298,7 +301,7 @@ describe('mobile shell lifecycle', () => {
     field.focus();
     shell.closeSheet(sheet);
     expect(document.activeElement).toBe(field);
-    vi.advanceTimersByTime(520);
+    vi.advanceTimersByTime(420);
     expect(document.activeElement).toBe(invoker);
 
     shell.setDockHidden(true);
@@ -332,7 +335,7 @@ describe('mobile shell lifecycle', () => {
     lifecycle.dismiss();
     expect(dialog.dataset.open).toBe('false');
     expect(dialog.open).toBe(true);
-    vi.advanceTimersByTime(520);
+    vi.advanceTimersByTime(170);
     expect(dialog.open).toBe(false);
     lifecycle.present(secondInvoker);
     field.focus();
@@ -404,7 +407,7 @@ describe('mobile shell lifecycle', () => {
       lifecycle.present(invoker);
       invoker.remove();
       lifecycle.dismiss();
-      vi.advanceTimersByTime(520);
+      vi.advanceTimersByTime(id === 'managed-drawer' ? 480 : 170);
       expect(document.activeElement).toBe(search);
       lifecycle.dispose();
       dialog.remove();
@@ -696,6 +699,34 @@ describe('isolated loader preview', () => {
     expect(bridge.setEmbeddedActive).toHaveBeenLastCalledWith(false);
     expect(releaseBridge).toHaveBeenCalledOnce();
     expect(document.querySelector('#sg-loader-preview-dock')).toBeNull();
+  });
+  it('settles virtual Load before Ping and aborts a closed detail and an unmounted preview', async () => {
+    vi.useFakeTimers();
+    const stage = document.body.appendChild(document.createElement('div'));
+    const { bridge } = previewBridge();
+    const preview = mountLoaderPreview({ bridge, globalLoader: previewLoader(), stage, search: '?loader=preview' })!;
+    fireEvent.click(stage.querySelector('[data-preview-detail-transition]')!);
+    const request = vi.mocked(bridge.setHistoryOverride).mock.lastCall?.[0] as PreviewHistorySource;
+    const resolved: string[] = [];
+    const load = request('preview-node-1', 'load', 6).then(() => resolved.push('load'));
+    const ping = request('preview-node-1', 'ping', 6).then(() => resolved.push('ping'));
+    await vi.advanceTimersByTimeAsync(649);
+    expect(resolved).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(resolved).toEqual(['load']);
+    await vi.advanceTimersByTimeAsync(449);
+    expect(resolved).toEqual(['load']);
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.all([load, ping]);
+    expect(resolved).toEqual(['load', 'ping']);
+    const dialog = new AbortController();
+    const closed = request('preview-node-1', 'load', 6, dialog.signal).catch((error: DOMException) => error.name);
+    dialog.abort();
+    expect(await closed).toBe('AbortError');
+    const destroyed = request('preview-node-1', 'ping', 6).catch((error: DOMException) => error.name);
+    preview.destroy();
+    expect(await destroyed).toBe('AbortError');
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('uses normalized MiB/s preview speeds and complete load and ping history shapes', () => {

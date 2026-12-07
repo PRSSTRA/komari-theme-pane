@@ -4,6 +4,7 @@ import type { LayoutOptions, SlatLayout } from './loading-effects';
 export { mountLoadingEffectPreviews } from './loading-previews';
 export const LOADING_INDICATOR_DELAY_MS = 120;
 export const GLOBAL_MIN_DWELL_MS = 420;
+const STAGE_LABEL_QUIET_MS = 160;
 type Timer = ReturnType<typeof setTimeout>;
 type RevealMode = 'standard' | 'fast';
 function formatElapsed(deciseconds: number): string {
@@ -23,6 +24,7 @@ function createCanvasAnimator(
   let layout: SlatLayout | null = null, frameId: number | null = null;
   let active = false, origin = performance.now();
   const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
+  let gradientSpan: { readonly startX: number; readonly endX: number } | null = null;
   const draw = (now = performance.now()): void => {
     const { width, height } = bounds.getBoundingClientRect();
     if (width < 10 || height < 10) return;
@@ -33,18 +35,20 @@ function createCanvasAnimator(
       canvas.width = pixelWidth;
       canvas.height = pixelHeight;
       layout = buildSlatLayout(width, height, layoutOptions);
+      gradientSpan = null;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const currentEffect = effect();
+    gradientSpan ??= vignette?.(width) ?? null;
     const meta = EFFECT_META[currentEffect];
     const elapsed = Math.max(0, now - origin);
     drawLoadingEffectFrame(ctx, layout, {
       effect: currentEffect, isDark: document.documentElement.classList.contains('dark'),
       phase: (elapsed % meta.periodMs) / meta.periodMs,
       simSec: motion?.matches ? (meta.midSec ?? 1.45) : elapsed / 1000,
-      staticReduced: motion?.matches ?? false, textVignette: vignette?.(width) ?? null,
+      staticReduced: motion?.matches ?? false, textVignette: gradientSpan,
     });
   };
   const tick = (now: number): void => {
@@ -63,10 +67,10 @@ function createCanvasAnimator(
     draw();
     if (!motion?.matches) frameId = requestAnimationFrame(tick);
   };
-  const redraw = (): void => { layout = null; draw(); };
+  const redraw = (): void => { gradientSpan = null; if (active) draw(); };
   const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(redraw) : null;
   resizeObserver?.observe(bounds);
-  const themeObserver = typeof MutationObserver === 'function' ? new MutationObserver(() => draw()) : null;
+  const themeObserver = typeof MutationObserver === 'function' ? new MutationObserver(() => { if (active) draw(); }) : null;
   themeObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   const syncMotion = (): void => { if (active) start(false); };
   motion?.addEventListener('change', syncMotion);
@@ -118,12 +122,31 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
   let dwellPromise: Promise<void> | null = null, dwellResolve: (() => void) | null = null;
   let elapsedTimer: ReturnType<typeof setInterval> | null = null;
   let curtainExit: Animation | null = null;
+  let lastLabelChangedAt = 0;
+  let swapTimer: Timer | undefined;
+  let swapFrame = 0;
   const vignette = (width: number): { startX: number; endX: number } => {
-    const startX = Math.max(0, labelElement.offsetLeft || Math.min(50, width * 0.22));
-    const span = Math.max(24, Math.min((labelElement.offsetWidth || 100) * 0.56, 60));
+    const startX = Math.max(0, labelElement.offsetLeft);
+    const text = labelElement.firstChild;
+    const k = labelElement.textContent.search(/komari/i);
+    if (k > 0 && text instanceof Text) {
+      const range = document.createRange();
+      range.setStart(text, k);
+      range.setEnd(text, k + 1);
+      const rect = range.getBoundingClientRect?.();
+      if (rect?.width) return { startX, endX: Math.max(startX + 20, Math.min(width, rect.left - card.getBoundingClientRect().left)) };
+    }
+    const span = Math.max(24, Math.min(labelElement.offsetWidth * 0.56, 60));
     return { startX, endX: Math.min(width, startX + span) };
   };
   const animator = createCanvasAnimator(canvas, card, () => currentEffect, {}, vignette);
+  const clearSwap = (): void => {
+    clearTimeout(swapTimer);
+    swapTimer = undefined;
+    if (swapFrame) cancelAnimationFrame(swapFrame);
+    swapFrame = 0;
+    labelElement.removeAttribute('data-swapping');
+  };
   const clearReveal = (): void => {
     if (revealTimer !== null) clearTimeout(revealTimer);
     revealTimer = null;
@@ -173,8 +196,9 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
     clearReveal();
     const wasCardVisible = cardVisible;
     cardVisible = true;
-    if (!wasCardVisible) shownAt = performance.now();
+    if (!wasCardVisible) shownAt = lastLabelChangedAt = performance.now();
     overlay.hidden = false;
+    clearSwap();
     labelElement.textContent = currentLabel;
     if (options.statusElement) options.statusElement.textContent = currentLabel;
     updateElapsed();
@@ -183,18 +207,36 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
     animator.start(resetAnimation);
   };
   const setLabel = (label: string): void => {
-    currentLabel = String(label);
-    labelElement.textContent = currentLabel;
-    if (options.statusElement && cardVisible) options.statusElement.textContent = currentLabel;
-    if (cardVisible) animator.redraw();
+    if (label === currentLabel) return;
+    currentLabel = label;
+    if (options.statusElement && cardVisible) options.statusElement.textContent = label;
+    const now = performance.now();
+    const quiet = !cardVisible || animator.reducedMotion() ||
+      now - shownAt < STAGE_LABEL_QUIET_MS || now - lastLabelChangedAt < STAGE_LABEL_QUIET_MS;
+    lastLabelChangedAt = now;
+    clearSwap();
+    if (quiet) {
+      labelElement.textContent = label;
+      animator.redraw();
+    } else {
+      labelElement.dataset.swapping = 'out';
+      swapTimer = setTimeout(() => {
+        swapTimer = undefined;
+        labelElement.textContent = currentLabel;
+        animator.redraw();
+        labelElement.dataset.swapping = 'in';
+        swapFrame = requestAnimationFrame(() => { swapFrame = 0; labelElement.removeAttribute('data-swapping'); });
+      }, 110);
+    }
   };
   const setEffect = (effect: LoadingEffect): void => {
+    if (currentEffect === effect && card.dataset.effect === effect) return;
     currentEffect = normalizeEffect(effect);
     card.dataset.effect = currentEffect;
     if (cardVisible) animator.start(true);
   };
   overlay.hidden = true;
-  setLabel(currentLabel);
+  labelElement.textContent = currentLabel;
   setEffect(currentEffect);
   return {
     show: (showOptions = {}) => {
@@ -242,6 +284,7 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
       visible = false;
       cardVisible = false;
       stopElapsed();
+      clearSwap();
       animator.stop();
       if (options.statusElement) options.statusElement.textContent = '';
       setStageActive(false, immediate ? undefined : mode);
@@ -276,6 +319,7 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
       clearReveal();
       clearDwell();
       cancelExit();
+      clearSwap();
       stopElapsed();
       animator.dispose();
       visible = false;

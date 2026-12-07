@@ -69,6 +69,7 @@ export function AuthModal({
       dialog,
       panel: form,
       onRequestClose: () => onOpenChangeRef.current(false),
+      onExitComplete: () => replaceState(createLoginState()),
       initialFocus: (sheetMode) => {
         if (stateRef.current.showTwoFactor) return document.getElementById('auth-otp');
         return document.getElementById(sheetMode ? 'btn-auth-close' : 'auth-user');
@@ -87,12 +88,14 @@ export function AuthModal({
     const lifecycle = lifecycleRef.current;
     if (!dialog || !lifecycle) return;
     if (open) {
+      if (dialog.open) replaceState(createLoginState());
+      const mobile = dialog.closest<HTMLElement>('#sg-stage')?.dataset.mobileApp === 'true';
+      formRef.current?.querySelector('#auth-user')?.toggleAttribute('autofocus', !mobile);
+      formRef.current?.querySelector('#btn-auth-close')?.toggleAttribute('autofocus', mobile);
       lifecycle.present(invokerRef.current);
     } else if (wasOpenRef.current) {
       lifecycle.dismiss();
-      dialog.returnValue = '';
       clearTactileError(fieldsRef.current ?? dialog);
-      replaceState(createLoginState());
     }
     wasOpenRef.current = open;
   }, [open]);
@@ -106,6 +109,7 @@ export function AuthModal({
 
   const submit: JSX.SubmitEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault();
+    if (!openRef.current) return;
     if (!secure) return;
     const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : null;
     const touched = tactileActivation(submitter);
@@ -121,7 +125,7 @@ export function AuthModal({
     const ticket = attempt.ticket;
     const dialogSessionId = lifecycleRef.current?.sessionId;
     const { status } = await authenticate(attempt.credentials);
-    const active = stateRef.current.presentationId === presentationId
+    const active = openRef.current && stateRef.current.presentationId === presentationId
       && stateRef.current.submissionId === ticket;
     if (status === 'success') {
       if (active) {
@@ -157,7 +161,7 @@ export function AuthModal({
     <dialog
       ref={dialogRef}
       id="auth-modal"
-      data-open={String(open)}
+      data-open="false"
       closedby="any"
       aria-labelledby="auth-title"
       class="sg-native-dialog"
@@ -166,6 +170,7 @@ export function AuthModal({
         ref={formRef}
         id="auth-dialog"
         method="dialog"
+        inert={!open}
         noValidate
         data-slot="dialog-content"
         class="km-login-dialog bg-popover w-full max-w-sm rounded-lg p-5"

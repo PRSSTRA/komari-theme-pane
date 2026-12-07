@@ -98,13 +98,6 @@ class TestResizeObserver implements ResizeObserver {
   constructor(_callback: ResizeObserverCallback) { TestResizeObserver.instances.push(this); }
 }
 
-class TestMutationObserver implements MutationObserver {
-  static instances: TestMutationObserver[] = [];
-  readonly disconnect = vi.fn();
-  readonly observe = vi.fn();
-  readonly takeRecords = vi.fn(() => []);
-  constructor(_callback: MutationCallback) { TestMutationObserver.instances.push(this); }
-}
 
 const raf = {
   nextId: 1,
@@ -231,14 +224,12 @@ const resolvedFetcher: DetailHistoryFetcher = async (_uuid, _hours, tab) =>
 
 beforeEach(() => {
   TestResizeObserver.instances = [];
-  TestMutationObserver.instances = [];
   raf.nextId = 1;
   raf.callbacks.clear();
   raf.cancelled.clear();
   media.add.mockClear();
   media.remove.mockClear();
   vi.stubGlobal('ResizeObserver', TestResizeObserver);
-  vi.stubGlobal('MutationObserver', TestMutationObserver);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     const id = raf.nextId++;
     raf.callbacks.set(id, callback);
@@ -560,7 +551,7 @@ describe('DetailModal', () => {
       lang: 'en',
     });
     expect(readout.time).toMatch(/^\d{2}:\d{2}:\d{2}–\d{2}:\d{2}:\d{2}$/);
-    expect(readout.items.every((item) => !item.includes(' @ '))).toBe(true);
+    expect(readout.items.every((item) => item.range === undefined)).toBe(true);
   });
 
   it('reads a same-minute Load interval in seconds and folds exact timestamps without adding units to missing data', () => {
@@ -570,10 +561,23 @@ describe('DetailModal', () => {
       usesCurrentRamCapacity: false, cpu: [25.25, null], ram: [null, 0], up: [], down: [],
     };
     const position = { column: 0, plotColumns: 3, historyStart: start, historyEnd: start + 60_000 };
-    expect(buildLoadReadout(sample, position)).toEqual({ time: '10:00:05–10:00:15', items: ['CPU 25.3%', 'RAM —'] });
-    expect(buildLoadReadout(sample, { ...position, column: 1 })).toEqual({ time: '10:00:35', items: ['CPU —', 'RAM 0.0%'] });
+    const cpu = buildLoadReadout(sample, position);
+    expect(cpu.time).toBe('10:00:15');
+    expect(cpu.items.map(({ label, value, range }) => [label, value, range])).toEqual([
+      ['CPU', '25.3%', '10:00:05–10:00:15'], ['RAM', '—', undefined],
+    ]);
+    const ram = buildLoadReadout(sample, { ...position, column: 1, plotColumns: 6 });
+    expect(ram.time).toBe('10:00:20');
+    expect(ram.items.map(({ label, value, range }) => [label, value, range])).toEqual([
+      ['CPU', '—', undefined], ['RAM', '0.0%', '10:00:35'],
+    ]);
+    const shared = buildLoadReadout({ ...sample, ram: [50, 0] }, position);
+    expect(shared.time).toBe('10:00:05–10:00:15');
+    expect(shared.items.map(({ range }) => range)).toEqual([undefined, undefined]);
     const sparse = { ...sample, buckets: { ...sample.buckets, columns: Int32Array.of(0, -1, 1) } };
-    expect(buildLoadReadout(sparse, { ...position, column: 1 })).toEqual({ time: '10:00:35', items: ['CPU —', 'RAM —'] });
+    const missing = buildLoadReadout(sparse, { ...position, column: 1 });
+    expect(missing.time).toBe('10:00:35');
+    expect(missing.items.map(({ value, range }) => [value, range])).toEqual([['—', undefined], ['—', undefined]]);
   });
 
   it('distinguishes a Ping timeout, partial loss, valid latency and a missing sample', () => {
@@ -585,12 +589,15 @@ describe('DetailModal', () => {
     ];
     const options = { series, trackBounds: series.map(() => ({ alpha: 1 })), column: 0,
       plotColumns: 1, focus: -1, historyStart: 0, historyEnd: 1000 } as const;
-    expect(buildPingReadout({ ...options, lang: 'en' }).items).toEqual([
-      'Timeout route Timeout 100%', 'Partial route 22ms (loss 12.5%)', 'OK route 6ms', 'Unknown route —',
+    const english = buildPingReadout({ ...options, lang: 'en' }).items;
+    expect(english.map(({ label, value, loss }) => [label, value, loss])).toEqual([
+      ['Timeout route', 'Timeout 100%', undefined], ['Partial route', '22ms', '(loss 12.5%)'],
+      ['OK route', '6ms', undefined], ['Unknown route', '—', undefined],
     ]);
-    expect(buildPingReadout({ ...options, lang: 'zh-CN' }).items.slice(0, 2)).toEqual([
-      'Timeout route 超时 100%', 'Partial route 22ms (丢包 12.5%)',
-    ]);
+    expect(english[0]?.swatch).toBe('var(--sg-danger)');
+    const chinese = buildPingReadout({ ...options, lang: 'zh-CN' }).items;
+    expect(chinese[0]?.value).toBe('超时 100%');
+    expect(chinese[1]?.loss).toBe('(丢包 12.5%)');
   });
 
   it('renders complete history and live-network axes without a sampling row', async () => {
@@ -653,6 +660,12 @@ describe('DetailModal', () => {
       .at(-1);
     expect(partial?.mode === 'ping' ? partial.expansionProgress : undefined).toBeGreaterThan(0);
     expect(partial?.mode === 'ping' ? partial.expansionProgress : undefined).toBeLessThan(1);
+    const plot = document.querySelector<HTMLElement>('#detail-plot-area')!;
+    const chevron = document.querySelector<SVGElement>('#btn-detail-ping-expand svg')!;
+    expect(parseFloat(plot.style.height)).toBeGreaterThan(212);
+    expect(parseFloat(plot.style.height)).toBeLessThan(359);
+    expect(parseFloat(chevron.style.transform.slice(7))).toBeGreaterThan(0);
+    expect(parseFloat(chevron.style.transform.slice(7))).toBeLessThan(180);
     const inFlightExpansion = [...raf.callbacks.keys()];
     expect(inFlightExpansion.length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: '24h' }));
@@ -684,13 +697,11 @@ describe('DetailModal', () => {
     expect(TestResizeObserver.instances).toEqual(observers);
   });
 
-  it('stops concrete RAF, observer, loader timer, media, and canvas-listener resources on close', async () => {
+  it('stops concrete RAF, observer, whisper, media, and canvas-listener resources on close', async () => {
     const addListener = vi.spyOn(HTMLCanvasElement.prototype, 'addEventListener');
     const removeListener = vi.spyOn(HTMLCanvasElement.prototype, 'removeEventListener');
     const dialogAddListener = vi.spyOn(HTMLDialogElement.prototype, 'addEventListener');
     const dialogRemoveListener = vi.spyOn(HTMLDialogElement.prototype, 'removeEventListener');
-    const timeout = vi.spyOn(globalThis, 'setTimeout');
-    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
     const pending = deferred<LoadHistory | PingHistory>();
     const fetchHistory = vi.fn<DetailHistoryFetcher>(() => pending.promise);
     const props = { node: node(), loggedIn: false, lang: 'en' as const, hasPing: true, onOpenChange: vi.fn(), fetchHistory };
@@ -706,12 +717,11 @@ describe('DetailModal', () => {
     expect(dialogCancelRegistration).toBeDefined();
     const ownedListeners = addListener.mock.calls.filter(([type]) => type === 'mousemove' || type === 'mouseleave');
     expect(ownedListeners.filter((call) => call[0] === 'mousemove')).toHaveLength(2);
-    expect(TestResizeObserver.instances.length).toBeGreaterThanOrEqual(3);
-    expect(TestMutationObserver.instances).toHaveLength(1);
+    expect(TestResizeObserver.instances).toHaveLength(2);
     expect(media.add).toHaveBeenCalledWith('change', expect.any(Function));
-    const loaderTimerIndex = timeout.mock.calls.findIndex((call) => call[1] === 120);
-    expect(loaderTimerIndex).toBeGreaterThanOrEqual(0);
-    const loaderTimer = timeout.mock.results[loaderTimerIndex]?.value;
+    const whisper = view.container.querySelector<HTMLElement>('.sg-detail-loading-whisper')!;
+    expect(whisper.style.getPropertyValue('--sg-loading-delay')).toBe('120ms');
+    expect(whisper.style.animationPlayState).toBe('running');
     const pendingRafs = [...raf.callbacks.keys()];
     expect(pendingRafs.length).toBeGreaterThanOrEqual(3);
     const signals = fetchHistory.mock.calls.map((call) => call[3]);
@@ -722,9 +732,8 @@ describe('DetailModal', () => {
     expect(pendingRafs.every((id) => raf.cancelled.has(id))).toBe(true);
     expect(pendingRafs.every((id) => !raf.callbacks.has(id))).toBe(true);
     for (const observer of TestResizeObserver.instances) expect(observer.disconnect).toHaveBeenCalled();
-    expect(TestMutationObserver.instances[0]?.disconnect).toHaveBeenCalled();
     expect(media.remove).toHaveBeenCalledWith('change', expect.any(Function));
-    expect(clearTimeoutSpy).toHaveBeenCalledWith(loaderTimer);
+    expect(whisper.style.animationPlayState).toBe('paused');
     for (const canvas of [historyCanvas, netCanvas]) {
       const added = addListener.mock.calls
         .map((call, index) => ({ call, target: addListener.mock.contexts[index] }))
@@ -869,7 +878,7 @@ describe('DetailModal', () => {
     vi.spyOn(dialog, 'close').mockImplementation(() => dialog.removeAttribute('open'));
 
     view.rerender(<DetailModal {...props} open={false} node={null} />);
-    act(() => { vi.advanceTimersByTime(520); });
+    act(() => { vi.advanceTimersByTime(170); });
     expect(panel.textContent).toContain('Tokyo Edge');
     view.rerender(<DetailModal {...props} open node={node({ uuid: 'node-b', name: 'Osaka Edge' })} />);
     view.rerender(<DetailModal {...props} open={false} node={null} />);
@@ -877,7 +886,7 @@ describe('DetailModal', () => {
 
     expect(dialog.open).toBe(true);
     expect(panel.textContent).toContain('Osaka Edge');
-    act(() => { vi.advanceTimersByTime(520); });
+    act(() => { vi.advanceTimersByTime(170); });
     expect(panel.textContent).toContain('Osaka Edge');
     act(() => { dialog.dispatchEvent(new Event('close')); });
     expect(panel.children).toHaveLength(0);
@@ -965,10 +974,13 @@ describe('DetailModal', () => {
     const button = screen.getByRole('button', { name: 'Copy link' });
     expect(button.textContent).toContain('Copy link');
     expect(button.hasAttribute('data-copied')).toBe(false);
-    expect(timeout.mock.calls.filter((call) => call[1] === 1600)).toHaveLength(0);
+    expect(timeout.mock.calls.filter((call) => call[1] === 1800)).toHaveLength(0);
   });
 
-  it('clears visible copy feedback and its timer as soon as the presentation closes', async () => {
+  it('freezes visible copy feedback during exit but cancels its timer', async () => {
+    vi.mocked(matchMedia).mockReturnValue({
+      ...matchMedia('(prefers-reduced-motion: reduce)'), matches: false,
+    });
     const timeout = vi.spyOn(globalThis, 'setTimeout');
     const clear = vi.spyOn(globalThis, 'clearTimeout');
     const copyLink = vi.fn(async () => true);
@@ -977,11 +989,12 @@ describe('DetailModal', () => {
     const button = screen.getByRole('button', { name: 'Copy link' });
     fireEvent.click(button);
     await waitFor(() => expect(button.hasAttribute('data-copied')).toBe(true));
-    const timerIndex = timeout.mock.calls.findIndex((call) => call[1] === 1600);
+    const timerIndex = timeout.mock.calls.findIndex((call) => call[1] === 1800);
     const feedbackTimer = timeout.mock.results[timerIndex]?.value;
     expect(timerIndex).toBeGreaterThanOrEqual(0);
     view.rerender(<DetailModal {...props} open={false} />);
-    expect(button.textContent).toContain('Copy link');
+    expect(button.isConnected).toBe(true);
+    expect(button.hasAttribute('data-copied')).toBe(true);
     await waitFor(() => expect(clear).toHaveBeenCalledWith(feedbackTimer));
     view.rerender(<DetailModal {...props} open />);
     expect(screen.getByRole('button', { name: 'Copy link' }).hasAttribute('data-copied')).toBe(false);

@@ -20,27 +20,20 @@ function initializeDocument(): void {
   root.style.colorScheme = dark ? 'dark' : 'light';
 }
 
-function mountDevPreview(runtime: AppRuntime): () => void {
-  let disposed = false;
-  let destroy: (() => void) | undefined;
+function mount(host: HTMLElement): void {
   if (import.meta.env.DEV && new URLSearchParams(location.search).get('loader') === 'preview') {
     void import('./dev/loader-preview').then(({ mountLoaderPreview }) => {
-      if (disposed) return;
-      const releaseBridge = registerDevPreviewBridge(runtime.bridge);
-      const controller = mountLoaderPreview({
-        bridge: runtime.bridge,
-        globalLoader: runtime.globalLoader,
-        stage: runtime.stage,
-        releaseBridge,
-      });
-      if (controller) destroy = controller.destroy;
-      else releaseBridge();
-    });
+      const onRuntimeReady = (runtime: AppRuntime) => {
+        const releaseBridge = registerDevPreviewBridge(runtime.bridge);
+        const controller = mountLoaderPreview({ ...runtime, releaseBridge });
+        if (controller) return controller.destroy;
+        releaseBridge();
+      };
+      render(h(AppErrorBoundary, null, h(App, { bootstrapApp: async () => false, onRuntimeReady })), host);
+    }).catch(showStartupFailure);
+  } else {
+    render(h(AppErrorBoundary, null, h(App, null)), host);
   }
-  return () => {
-    disposed = true;
-    destroy?.();
-  };
 }
 
 function showStartupFailure(error: unknown): void {
@@ -67,10 +60,7 @@ try {
   initializeDocument();
   const host = document.getElementById('app');
   if (!host) throw new Error('Missing #app mount point');
-  render(
-    h(AppErrorBoundary, null, h(App, { onRuntimeReady: mountDevPreview })),
-    host,
-  );
+  mount(host);
 } catch (error) {
   showStartupFailure(error);
 }

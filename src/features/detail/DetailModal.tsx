@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { loadNodeHistory, type LoadHistory, type PingHistory } from '../../core/history';
 import { pingCapabilitySession, pingNodeIds, rememberPingCapability } from '../../core/ping-capability';
 import { copyInstanceLink } from '../../core/route';
-import type { DetailTab, HistoryHours, LangCode, LiveNetworkFrame, LoadingEffect, NormalizedNode, ResolvedTheme } from '../../core/types';
+import type { DetailTab, HistoryHours, LangCode, LiveNetworkFrame, NormalizedNode, ResolvedTheme } from '../../core/types';
 import { createDialogLifecycle, type DialogLifecycleController } from '../mobile/dialogLifecycle';
 import { DetailHeader } from './DetailHeader';
 import { DetailHistoryCard, type DetailHistoryStatus } from './DetailHistoryCard';
@@ -28,7 +28,6 @@ export interface DetailModalProps {
   readonly hasPing?: boolean;
   readonly initialTab?: DetailTab;
   readonly initialHours?: HistoryHours;
-  readonly loadingEffect?: LoadingEffect;
   readonly featuredPingTasks?: ReadonlyMap<number, number>;
   readonly invoker?: HTMLElement | null;
   readonly onOpenChange: (open: boolean) => void;
@@ -63,7 +62,7 @@ async function fetchNodeHistory(
 
 export function DetailModal({
   open, node, loggedIn, lang = 'zh-CN', theme = 'dark', frames = [], pinned = false,
-  hasPing, initialTab = 'load', initialHours = 6, loadingEffect, featuredPingTasks, invoker,
+  hasPing, initialTab = 'load', initialHours = 6, featuredPingTasks, invoker,
   onOpenChange, onPinnedChange, onTabChange, onHoursChange,
   fetchHistory = fetchNodeHistory,
   copyLink = (nodeId, host, isCurrent) => copyInstanceLink(nodeId, { host, isCurrent }),
@@ -130,9 +129,10 @@ export function DetailModal({
     const lifecycle = createDialogLifecycle({
       dialog,
       panel,
+      scrollElement: () => panel.querySelector<HTMLElement>('.sg-detail-sheet-body'),
       onRequestClose: dismiss,
       onExitComplete: () => setDisplayedNode(null),
-      initialFocus: (sheetMode) => sheetMode ? panel.querySelector<HTMLElement>('button') : null,
+      initialFocus: (sheetMode) => sheetMode ? panel.querySelector<HTMLElement>('#btn-close-detail') : null,
     });
     lifecycleRef.current = lifecycle;
     return () => {
@@ -227,13 +227,13 @@ export function DetailModal({
   if (open && node) displayedPinned.current = pinned;
 
   return (
-    <dialog ref={dialogRef} id="detail-modal" data-open={String(open)} closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
+    <dialog ref={dialogRef} id="detail-modal" data-open="false" closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
       <div ref={panelRef} id="detail-dialog" inert={!open} data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-5">
         {renderedNode && <>
           <DetailHeader open={open} presentationId={presentationId} node={renderedNode} lang={lang} loggedIn={loggedIn} pinned={displayedPinned.current} onPinnedChange={changePinned} onClose={dismiss} copyLink={copyLink} />
           <div class="sg-detail-sheet-body sg-scroll-thin">
             <DetailKpis node={renderedNode} lang={lang} />
-            <DetailHistoryCard key={renderedNode.uuid} active={open} node={renderedNode} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} loadingEffect={loadingEffect} onTabChange={changeTab} onHoursChange={changeHours} />
+            <DetailHistoryCard key={renderedNode.uuid} active={open} node={renderedNode} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} onTabChange={changeTab} onHoursChange={changeHours} />
             <div class="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-[1.06fr_1.18fr]">
               <DetailLiveNetCard active={open} node={renderedNode} frames={frames} theme={theme} lang={lang} />
               <DetailSystemCard node={renderedNode} lang={lang} />

@@ -14,6 +14,7 @@ export interface SheetSwipeDismissOptions {
 export interface SheetSwipeDismissController {
   readonly state: () => GestureMode;
   readonly cancel: () => void;
+  readonly stopInput: () => void;
   readonly dispose: () => void;
 }
 
@@ -36,6 +37,7 @@ export function attachSheetSwipeDismiss(
   const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
   let mode: GestureMode = 'idle';
   let touchId: number | null = null;
+  let pointerId: number | null = null;
   let startX = 0;
   let startY = 0;
   let lastX = 0;
@@ -164,6 +166,7 @@ export function attachSheetSwipeDismiss(
   const cancelGesture = (): void => {
     mode = 'idle';
     touchId = null;
+    pointerId = null;
     currentY = 0;
     scrollAncestors = [];
     samples = [];
@@ -178,6 +181,7 @@ export function attachSheetSwipeDismiss(
     const dragging = mode === 'drag';
     mode = 'idle';
     touchId = null;
+    pointerId = null;
     unlockScroll();
     if (!dragging) {
       samples = [];
@@ -194,7 +198,7 @@ export function attachSheetSwipeDismiss(
       (velocity > 0.15 && currentY >= 36 && projectedY >= projectedThreshold)
     );
     clearBackdrop();
-    panel.style.transform = '';
+
     if (dismiss) {
       const remaining = Math.max(0, height - currentY);
       const speed = Math.max(0.65, velocity);
@@ -202,11 +206,13 @@ export function attachSheetSwipeDismiss(
         ? 1
         : Math.round(Math.max(180, Math.min(340, (remaining / speed) * 0.75)));
       panel.style.transition = `transform ${duration}ms cubic-bezier(0.32, 0.72, 0, 1)`;
+      panel.style.transform = '';
       scheduleSettle(duration);
       options.onDismiss();
     } else if (currentY > 0) {
       const duration = reducedMotion?.matches ? 1 : 360;
       panel.style.transition = `transform ${duration}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+      panel.style.transform = '';
       scheduleSettle(duration);
     } else {
       panel.style.transition = '';
@@ -227,6 +233,7 @@ export function attachSheetSwipeDismiss(
     const onHead = Boolean(target?.closest('.sg-sheet-drag-head')) && !interactiveHeadTarget(target);
     const scroll = scrollElement();
     touchId = touch.identifier;
+    pointerId = null;
     startX = lastX = touch.clientX;
     startY = lastY = touch.clientY;
     currentY = 0;
@@ -240,8 +247,9 @@ export function attachSheetSwipeDismiss(
 
   const onTouchMove = (event: TouchEvent): void => {
     if (touchId === null || mode === 'idle' || mode === 'ignore') return;
-    if (!isEnabled(options.enabled) || !event.cancelable || event.touches.length > 1) {
-      cancelGesture();
+    if (!isEnabled(options.enabled)) { cancelGesture(); return; }
+    if (event.touches.length > 1) {
+      finishGesture(true);
       return;
     }
     const touch = touchById(event.touches, touchId);
@@ -261,9 +269,8 @@ export function attachSheetSwipeDismiss(
       }
       if (Math.abs(dy) < 1.5) return;
       if (dy > 0 && dy >= Math.abs(dx) && (startedOnHead || (startedAtTop && ancestorsAtTop()))) {
-        event.preventDefault();
-        enterDrag(startY, time, scroll, !startedOnHead);
-        applyDrag(touch.clientY, time);
+        if (event.cancelable) event.preventDefault();
+        enterDrag(touch.clientY, time, scroll, !event.cancelable);
         return;
       }
       if (startedOnHead) {
@@ -274,42 +281,87 @@ export function attachSheetSwipeDismiss(
     }
     if (mode === 'scroll') {
       if (stepY > 0 && Math.abs(stepY) >= Math.abs(stepX) && ancestorsAtTop()) {
-        event.preventDefault();
-        enterDrag(touch.clientY, time, scroll, true);
+        if (event.cancelable) event.preventDefault();
+        enterDrag(touch.clientY, time, scroll, !event.cancelable);
       }
       return;
     }
     if (mode === 'drag') {
-      event.preventDefault();
+      if (event.cancelable) event.preventDefault();
       applyDrag(touch.clientY, time);
     }
   };
 
   const onTouchEnd = (event: TouchEvent): void => {
     if (touchId === null || !touchById(event.changedTouches, touchId)) return;
-    if (event.type === 'touchcancel' || !isEnabled(options.enabled)) {
-      cancelGesture();
-      return;
+    if (!isEnabled(options.enabled)) { cancelGesture(); return; }
+    finishGesture(event.type === 'touchcancel');
+  };
+
+  const onPointerDown = (event: PointerEvent): void => {
+    if (!isEnabled(options.enabled) || event.pointerType === 'touch' || event.button !== 0
+      || nativeInputTarget(event.target) || interactiveHeadTarget(event.target)) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const handle = Boolean(target?.closest('.sg-sheet-handle-bar'));
+    startedOnHead = handle || Boolean(target?.closest('.sg-sheet-drag-head'));
+    const scroll = scrollElement();
+    scrollAncestors = startedOnHead ? [] : collectScrollAncestors(target, scroll);
+    if (!ancestorsAtTop()) return;
+    pointerId = event.pointerId;
+    startX = event.clientX;
+    startY = event.clientY;
+    if (handle) enterDrag(startY, performance.now(), scroll, false);
+    else mode = 'pending';
+  };
+  const onPointerMove = (event: PointerEvent): void => {
+    if (pointerId !== event.pointerId || event.pointerType === 'touch') return;
+    if (!isEnabled(options.enabled)) { cancelGesture(); return; }
+    const dx = event.clientX - startX, dy = event.clientY - startY;
+    const now = performance.now();
+    if (mode === 'pending') {
+      if (dy > 6 && Math.abs(dy) > Math.abs(dx) * 1.2 && ancestorsAtTop()) {
+        enterDrag(event.clientY, now, scrollElement(), false);
+      } else if (Math.abs(dx) > 10 || dy < -6) {
+        pointerId = null;
+        mode = 'idle';
+        return;
+      } else return;
     }
-    finishGesture();
+    if (mode === 'drag') applyDrag(event.clientY, now);
+  };
+  const onPointerEnd = (event: PointerEvent): void => {
+    if (pointerId !== event.pointerId || event.pointerType === 'touch') return;
+    if (isEnabled(options.enabled)) finishGesture(event.type === 'pointercancel');
+    else cancelGesture();
   };
 
   panel.addEventListener('touchstart', onTouchStart, { passive: true });
   panel.addEventListener('touchmove', onTouchMove, { passive: false });
   panel.addEventListener('touchend', onTouchEnd, { passive: true });
   panel.addEventListener('touchcancel', onTouchEnd, { passive: true });
+  panel.addEventListener('pointerdown', onPointerDown);
+  panel.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerEnd);
+  window.addEventListener('pointercancel', onPointerEnd);
 
-  const dispose = (): void => {
-    if (disposed) return;
-    disposed = true;
-    cancelGesture();
+  const stopInput = (): void => {
     panel.removeEventListener('touchstart', onTouchStart);
     panel.removeEventListener('touchmove', onTouchMove);
     panel.removeEventListener('touchend', onTouchEnd);
     panel.removeEventListener('touchcancel', onTouchEnd);
+    panel.removeEventListener('pointerdown', onPointerDown);
+    panel.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', onPointerEnd);
+    window.removeEventListener('pointercancel', onPointerEnd);
+    if (mode !== 'idle') cancelGesture();
   };
 
-  return { state: () => mode, cancel: cancelGesture, dispose };
+  return { state: () => mode, cancel: cancelGesture, stopInput, dispose: () => {
+    if (disposed) return;
+    disposed = true;
+    stopInput();
+    cancelGesture();
+  } };
 }
 
 export function useSheetSwipeDismiss(options: SheetSwipeDismissOptions | null): void {

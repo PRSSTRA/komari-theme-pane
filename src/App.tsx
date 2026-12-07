@@ -10,6 +10,7 @@ import {
   activeModal,
   bootstrap,
   createDevPreviewBridge,
+  devPreviewBridge,
   detailHours,
   detailTab,
   detailRouteMissing,
@@ -25,6 +26,7 @@ import {
   loggedIn,
   mobileAppMode,
   nodes,
+  connection,
   openDetail,
   privateSite,
   resolvedTheme,
@@ -48,6 +50,7 @@ import { NodesSection } from './features/nodes/NodesSection';
 import { OverviewSection } from './features/overview/OverviewSection';
 import { bindTooltips } from './ui/floating';
 import { bindTactileControls } from './ui/tactile';
+import type { PreviewHistorySource } from './dev/loader-preview';
 
 const LazyDetailModal = lazy(() => import('./features/detail/DetailModal'));
 const LazyThemeDrawer = lazy(() => import('./features/drawer/ThemeDrawer'));
@@ -78,6 +81,7 @@ function loaderLabel(): string {
 
 export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
   const shellRef = useRef<MobileShellController | null>(null);
+  const finishRevealRef = useRef<(animate: boolean) => void>();
   const [globalLoader, setGlobalLoader] = useState<GlobalLoader | null>(null);
   const [startupError, setStartupError] = useState<Error | null>(null);
   const [authInvoker, setAuthInvoker] = useState<HTMLElement | null>(null);
@@ -86,6 +90,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
   const [mobileTab, setMobileTab] = useState<'nodes' | 'overview'>('nodes');
   const [overlapMode, setOverlapMode] = useState<MapOverlapMode>(initialOverlapMode);
   const [mobileWordmarkDefault, setMobileWordmarkDefault] = useState(false);
+  const [wordmarkReveal, setWordmarkReveal] = useState<{ leadMs: number }>();
   const settings = effectiveSettings.value;
   const modal = activeModal.value;
   const selectedNode = nodes.value.find((node) => node.uuid === selectedNodeId.value) ?? null;
@@ -116,10 +121,10 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     setDetailInvoker(invoker ?? null);
     openDetail(nodeId);
   }, []);
-  const openPreviewDetail = useCallback(() => {
+  const openPreviewDetail = import.meta.env.DEV ? () => {
     const previewNode = nodes.value.at(-1);
     if (previewNode) openNode(previewNode.uuid, null);
-  }, [openNode]);
+  } : undefined;
 
   useEffect(() => {
     let active = true;
@@ -139,6 +144,15 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     const dock = document.getElementById('mobile-dock');
     const tip = document.getElementById('sg-tooltip');
     if (!stage || !overlay || !tip) return;
+    let revealed = false;
+    const finishHomepageReveal = (animate: boolean): void => {
+      void loader.hide({ onReveal: (mode) => {
+        if (!animate || !mode && revealed) return;
+        revealed = true;
+        setWordmarkReveal({ leadMs: mode === 'fast' ? 60 : mode === 'standard' ? 130 : 0 });
+      } });
+    };
+    finishRevealRef.current = finishHomepageReveal;
     const loader = createGlobalLoader(overlay, {
       effect: siteSettings.value.loading_effect,
       label: loaderLabel(),
@@ -154,14 +168,15 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     });
     const releaseTooltips = bindTooltips(tip);
     const releaseTactile = bindTactileControls();
-    const bridge = createDevPreviewBridge({
-      finishHomepageReveal: () => { void loader.hide(); },
-      openDetailLoadingPreview: openPreviewDetail,
-      openDetailTransitionPreview: openPreviewDetail,
-    });
+    const releaseRuntime = import.meta.env.DEV && onRuntimeReady
+      ? onRuntimeReady({ stage, globalLoader: loader, bridge: createDevPreviewBridge({
+        finishHomepageReveal: () => finishHomepageReveal(true),
+        openDetailLoadingPreview: openPreviewDetail,
+        openDetailTransitionPreview: openPreviewDetail,
+      }) })
+      : undefined;
     shellRef.current = shell;
     setGlobalLoader(loader);
-    const releaseRuntime = onRuntimeReady?.({ bridge, globalLoader: loader, stage });
     return () => {
       releaseRuntime?.();
       releaseTactile();
@@ -171,18 +186,18 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       shellRef.current = null;
       setGlobalLoader(null);
     };
-  }, [onRuntimeReady, openPreviewDetail]);
+  }, [onRuntimeReady, openNode]);
 
   useEffect(() => {
-    if (!globalLoader) return;
+    if (!globalLoader || import.meta.env.DEV && devPreviewBridge.value) return;
     globalLoader.setEffect(siteSettings.value.loading_effect);
     if (loading.value) {
       if (globalLoader.isVisible()) globalLoader.setLabel(loaderLabel());
       else globalLoader.show({ label: loaderLabel(), resetTimer: true });
     } else {
-      void globalLoader.hide();
+      finishRevealRef.current?.(!privateLocked && (connection.value === 'live' || connection.value === 'paused'));
     }
-  }, [globalLoader, lang.value, loading.value, loadingStage.value, siteSettings.value.loading_effect]);
+  }, [globalLoader, lang.value, loading.value, loadingStage.value, connection.value, siteSettings.value.loading_effect]);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -230,11 +245,12 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       }
     });
   };
-  const overriddenHistory = historyOverride.value;
+  const overriddenHistory: PreviewHistorySource | null = import.meta.env.DEV ? historyOverride.value : null;
+  const previewActive = import.meta.env.DEV && devPreviewBridge.value !== null;
   const previewHistoryFetcher = useMemo(() => overriddenHistory
     ? async (uuid: string, hours: typeof detailHours.value, tab: typeof detailTab.value, signal: AbortSignal) => {
         signal.throwIfAborted();
-        const result = await overriddenHistory(uuid, tab, hours);
+        const result = await overriddenHistory(uuid, tab, hours, signal);
         signal.throwIfAborted();
         if (!result || typeof result !== 'object') throw new Error('Preview history is unavailable');
         return result as LoadHistory | PingHistory;
@@ -242,6 +258,14 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     : undefined, [overriddenHistory]);
 
   if (startupError) throw startupError;
+  const closedDrawer = <dialog id="managed-drawer" data-open="false" aria-labelledby="drawer-title" class="sg-native-dialog">
+    <aside id="managed-drawer-panel" data-slot="drawer-content" class="bg-popover flex w-full max-w-sm flex-col overflow-hidden">
+      <h1 id="drawer-title" class="sr-only">{bilingual(lang.value, '主题配置', 'Theme settings')}</h1>
+    </aside>
+  </dialog>;
+  const closedDetail = <dialog id="detail-modal" closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
+    <div id="detail-dialog" data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-5" />
+  </dialog>;
 
   return (
     <div
@@ -259,7 +283,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       <Navbar onOpenManaged={openDrawer} onOpenAuth={openAuth} />
       <main class="km-main flex w-full flex-1 flex-col gap-4 px-5 pb-5 pt-1 sm:px-7">
         <div id="hero-stage" class="relative isolate w-full">
-          <HeroWordmark overlap={mobileAppMode.value || hasOverview} />
+          <HeroWordmark overlap={mobileAppMode.value || hasOverview} deferEntrance reveal={wordmarkReveal} />
           <SiteNotice notice={notice} />
           <OverviewSection overlapMode={overlapMode} onOpenDetail={openNode} />
         </div>
@@ -289,12 +313,12 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
         overviewMode={overviewMode}
         hasHero={hasOverview}
         loggedIn={loggedIn.value}
-        labels={lang.value === 'en' ? { nodes: 'Nodes', overview: 'Overview', managed: 'Theme', auth: 'Sign in', admin: 'Admin' } : undefined}
+        labels={lang.value === 'en' ? { home: 'Home', nodes: 'Nodes', overview: 'Overview', managed: 'Theme', auth: 'Sign in', admin: 'Admin' } : undefined}
         onTabChange={selectMobileTab}
         onOpenManaged={openDrawer}
         onOpenAuth={openAuth}
       />
-      <Suspense fallback={<p class="sr-only" role="status">Loading panel…</p>}>
+      <Suspense fallback={closedDrawer}>
         {drawerMounted.current && (
           <LazyThemeDrawer
             open={drawerOpen}
@@ -317,7 +341,9 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
             onRestoreDefaults={restoreDisplayDefaults}
             onSettingsSaved={applyManagedSettings}
           />
-        )}
+        ) || closedDrawer}
+      </Suspense>
+      <Suspense fallback={closedDetail}>
         {detailMounted.current && (
           <LazyDetailModal
             open={detailOpen}
@@ -326,11 +352,10 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
             lang={lang.value}
             theme={resolvedTheme.value}
             frames={liveNetworkFrames.value}
-            hasPing={selectedNode !== null && pingNodeIds.value.has(selectedNode.uuid)}
+            hasPing={previewActive || selectedNode !== null && pingNodeIds.value.has(selectedNode.uuid)}
             pinned={Boolean(selectedNode && siteSettings.value.featured_nodes.includes(selectedNode.uuid))}
             initialTab={detailTab.value}
             initialHours={detailHours.value}
-            loadingEffect={siteSettings.value.loading_effect}
             featuredPingTasks={siteSettings.value.featured_ping_tasks}
             invoker={detailInvoker}
             onOpenChange={(open) => { if (!open) closeModal('detail'); }}
@@ -339,7 +364,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
             onHoursChange={(hours) => { detailHours.value = hours; }}
             fetchHistory={previewHistoryFetcher}
           />
-        )}
+        ) || closedDetail}
       </Suspense>
       <AuthModal
         open={modal === 'auth'}

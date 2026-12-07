@@ -281,7 +281,7 @@ export function drawLoadingEffectFrame(
   if (frame.textVignette) {
     const alpha = frame.isDark ? 0.86 : 0.9;
     const rampWidth = Math.max(0, vignetteEnd - vignetteStart);
-    fillEasedVignette(ctx, vignetteEnd, 0, vignetteStart, 0, grid.vignette, alpha, vignetteStart, 0, rampWidth, layout.height);
+    if (rampWidth > 0) fillEasedVignette(ctx, vignetteEnd, 0, vignetteStart, 0, grid.vignette, alpha, vignetteStart, 0, rampWidth, layout.height);
     if (vignetteEnd < layout.width) {
       ctx.fillStyle = `rgba(${grid.vignette}, ${alpha.toFixed(3)})`;
       ctx.fillRect(vignetteEnd, 0, layout.width - vignetteEnd, layout.height);
