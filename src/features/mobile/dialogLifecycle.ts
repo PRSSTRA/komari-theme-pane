@@ -4,6 +4,7 @@ export interface DialogLifecycleOptions {
   readonly stage?: HTMLElement | null;
   readonly onRequestClose?: () => void;
   readonly initialFocus?: (sheetMode: boolean) => HTMLElement | null;
+  readonly onExitComplete?: (sessionId: number) => void;
 }
 
 export interface DialogLifecycleController {
@@ -192,6 +193,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     dialog.returnValue = '';
     clearSheetState();
     restoreFocus(entry.sessionId);
+    options.onExitComplete?.(entry.sessionId);
     if (!entry.managed) requestCloseOnce();
   };
   const nativeClose = (): void => {

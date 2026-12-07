@@ -60,20 +60,19 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const metaRef = useRef<NetworkSlatsMeta | null>(null);
   const modelRef = useRef({ frames, theme, lang });
+  const latestRef = useRef(frames.at(-1)?.byNode.get(node.uuid));
   const scheduleRef = useRef<(() => void) | null>(null);
   const [hover, setHover] = useState<HoverReadout | null>(null);
   const [axis, setAxis] = useState<NetworkAxis | null>(null);
   modelRef.current = { frames, theme, lang };
-  const latest = frames.at(-1)?.byNode.get(node.uuid);
-  const upParts = formatRateParts(latest?.up ?? node.netOut);
-  const downParts = formatRateParts(latest?.down ?? node.netIn);
+  if (active) latestRef.current = frames.at(-1)?.byNode.get(node.uuid);
+  const upParts = formatRateParts(latestRef.current?.up ?? node.netOut);
+  const downParts = formatRateParts(latestRef.current?.down ?? node.netIn);
 
   useEffect(() => {
-    if (!active) {
-      setHover(null);
-      setAxis(null);
-      return;
-    }
+    if (!active) return;
+    setHover(null);
+    setAxis(null);
     const host = hostRef.current;
     const canvas = canvasRef.current;
     if (!host || !canvas) return;

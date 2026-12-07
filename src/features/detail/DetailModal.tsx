@@ -109,6 +109,7 @@ export function DetailModal({
   };
 
   useEffect(() => {
+    if (!open || !node) return;
     tabTouchedRef.current = false;
     fallbackNotifiedRef.current = false;
     pingCapabilityRef.current = hasPing === true;
@@ -119,25 +120,21 @@ export function DetailModal({
     setHours(initialHours);
     setHistory(undefined);
     setStatus('loading');
-  }, [node?.uuid, hasPing, initialHours, initialTab]);
+  }, [open, node?.uuid, hasPing, initialHours, initialTab]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     const panel = panelRef.current;
     if (!dialog || !panel) return;
-    const clearDisplayedNode = (): void => {
-      if (!openRef.current) setDisplayedNode(null);
-    };
     const lifecycle = createDialogLifecycle({
       dialog,
       panel,
       onRequestClose: dismiss,
+      onExitComplete: () => setDisplayedNode(null),
       initialFocus: (sheetMode) => sheetMode ? panel.querySelector<HTMLElement>('button') : null,
     });
-    dialog.addEventListener('close', clearDisplayedNode);
     lifecycleRef.current = lifecycle;
     return () => {
-      dialog.removeEventListener('close', clearDisplayedNode);
       lifecycleRef.current = null;
       lifecycle.dispose();
     };
@@ -147,10 +144,7 @@ export function DetailModal({
     const lifecycle = lifecycleRef.current;
     if (!lifecycle) return;
     if (open) setPresentationId(lifecycle.present(invoker));
-    else if (wasOpenRef.current) {
-      lifecycle.dismiss();
-      if (!dialogRef.current?.open && !openRef.current) setDisplayedNode(null);
-    }
+    else if (wasOpenRef.current) lifecycle.dismiss();
     wasOpenRef.current = open;
   }, [open]);
 
@@ -251,7 +245,7 @@ export function DetailModal({
     onHoursChange?.(next);
   };
 
-  const renderedNode = open && node ? node : displayedNode ?? node;
+  const renderedNode = open && node ? node : displayedNode;
 
   return (
     <dialog ref={dialogRef} id="detail-modal" data-open={String(open)} closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">

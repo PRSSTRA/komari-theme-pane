@@ -453,13 +453,7 @@ describe('mobile shell lifecycle', () => {
     expect(frame).toBeUndefined();
   });
 
-  it('hides at a short page bottom before a second wheel pull reveals the dock', () => {
-    const stage = document.createElement('div');
-    const dock = document.createElement('nav');
-    const surface = document.createElement('div');
-    surface.className = 'sg-mobile-dock-surface';
-    dock.append(surface);
-    document.body.append(stage, dock);
+  it('keeps a 10px short page dock visible on non-iOS and initially-collapsed iOS Safari', () => {
     const media = new EventTarget() as MediaQueryList;
     Object.defineProperties(media, {
       matches: { value: true },
@@ -474,8 +468,55 @@ describe('mobile shell lifecycle', () => {
       frame = callback;
       return 1;
     });
+    const stage = document.createElement('div');
+    const dock = document.createElement('nav');
+    document.body.append(stage, dock);
     const shell = createMobileShell({ stage, dock, mediaQuery: media });
     scrollY = 10;
+    window.dispatchEvent(new Event('scroll'));
+    frame?.(0);
+    expect(dock.dataset.dockHidden).toBe('false');
+    shell.dispose();
+
+    document.body.replaceChildren();
+    const viewport = new EventTarget() as VisualViewport;
+    Object.defineProperties(viewport, {
+      height: { value: 780 },
+      offsetTop: { value: 0 },
+    });
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('screen', { height: 844 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 780 });
+    scrollY = 10;
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 790 });
+    const iosStage = document.createElement('div');
+    const iosDock = document.createElement('nav');
+    document.body.append(iosStage, iosDock);
+    const iosShell = createMobileShell({ stage: iosStage, dock: iosDock, mediaQuery: media, isIOSSafari: true });
+    expect(iosDock.dataset.dockHidden).toBe('false');
+    iosShell.dispose();
+  });
+
+  it('hides at a 52px page bottom before a second wheel pull reveals the dock', () => {
+    const stage = document.createElement('div');
+    const dock = document.createElement('nav');
+    document.body.append(stage, dock);
+    const media = new EventTarget() as MediaQueryList;
+    Object.defineProperties(media, {
+      matches: { value: true },
+      media: { value: '(test)' },
+    });
+    let scrollY = 0;
+    let frame: FrameRequestCallback | undefined;
+    Object.defineProperty(window, 'scrollY', { configurable: true, get: () => scrollY });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 652 });
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frame = callback;
+      return 1;
+    });
+    const shell = createMobileShell({ stage, dock, mediaQuery: media });
+    scrollY = 52;
     window.dispatchEvent(new Event('scroll'));
     frame?.(0);
     expect(dock.dataset.dockHidden).toBe('true');

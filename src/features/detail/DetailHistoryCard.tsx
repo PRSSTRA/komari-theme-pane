@@ -172,17 +172,19 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   };
 
   useEffect(() => {
-    if (active) return;
-    transitionRef.current?.dispose();
-    transitionRef.current = null;
-    statusRef.current = status;
+    if (!active) {
+      transitionRef.current?.dispose();
+      transitionRef.current = null;
+      statusRef.current = status;
+      return;
+    }
     setExpanded(false);
     setFocus(-1);
     setHoverColumn(-1);
     setTip(null);
     setMotion({ reveal: 1, expansion: 0 });
     setAxis(null);
-  }, [active]);
+  }, [active, node.uuid]);
 
   useEffect(() => {
     if (!active) return;

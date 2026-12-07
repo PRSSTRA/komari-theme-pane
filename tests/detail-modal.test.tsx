@@ -265,6 +265,7 @@ afterEach(() => {
   cleanup();
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -632,7 +633,7 @@ describe('DetailModal', () => {
       && listener === dialogCancelRegistration.call[1])).toBe(true);
   });
 
-  it('retains the displayed node through exit while stopping active resources, then clears on close', async () => {
+  it('freezes loaded Ping legends and both chart axes through exit while stopping active resources', async () => {
     vi.mocked(matchMedia).mockImplementation(() => ({
       matches: false,
       media: '(prefers-reduced-motion: reduce)',
@@ -643,15 +644,19 @@ describe('DetailModal', () => {
       removeEventListener: media.remove,
       dispatchEvent: vi.fn(() => true),
     } as MediaQueryList));
-    const pending = deferred<LoadHistory | PingHistory>();
-    const fetchHistory = vi.fn<DetailHistoryFetcher>(() => pending.promise);
-    const props = { loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory };
+    const fetchHistory = vi.fn<DetailHistoryFetcher>(resolvedFetcher);
+    const props = { loggedIn: false, lang: 'en' as const, hasPing: true, initialTab: 'ping' as const, onOpenChange: vi.fn(), fetchHistory };
     const view = render(<DetailModal {...props} open node={node()} />);
-    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
+    await screen.findByRole('button', { name: /Route A/ });
+    flushAllRafs();
     const dialog = view.container.querySelector<HTMLDialogElement>('#detail-modal') as HTMLDialogElement;
     const panel = view.container.querySelector<HTMLDivElement>('#detail-dialog') as HTMLDivElement;
     vi.spyOn(dialog, 'getAnimations').mockReturnValue([]);
     vi.spyOn(panel, 'getAnimations').mockReturnValue([]);
+    const historyAxes = [...view.container.querySelectorAll<HTMLElement>('#detail-yticks span, #detail-xticks span')].map((tick) => tick.textContent);
+    const networkAxes = [...view.container.querySelectorAll<HTMLElement>('#detail-net-cell [data-axis]')].map((tick) => tick.textContent);
+    expect(historyAxes.length).toBeGreaterThan(0);
+    expect(networkAxes.every(Boolean)).toBe(true);
     const signals = fetchHistory.mock.calls.map((call) => call[3]);
     const pendingRafs = [...raf.callbacks.keys()];
     const observers = [...TestResizeObserver.instances];
@@ -659,17 +664,20 @@ describe('DetailModal', () => {
     view.rerender(<DetailModal {...props} open={false} node={null} />);
 
     expect(dialog.open).toBe(true);
-    expect(panel.textContent).toContain('Tokyo Edge');
+    expect(screen.getByRole('tab', { name: 'Ping Latency' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('button', { name: /Route A/ })).not.toBeNull();
+    expect([...view.container.querySelectorAll<HTMLElement>('#detail-yticks span, #detail-xticks span')].map((tick) => tick.textContent)).toEqual(historyAxes);
+    expect([...view.container.querySelectorAll<HTMLElement>('#detail-net-cell [data-axis]')].map((tick) => tick.textContent)).toEqual(networkAxes);
     expect(signals.every((signal) => signal.aborted)).toBe(true);
-    expect(pendingRafs.every((id) => raf.cancelled.has(id))).toBe(true);
+    expect(pendingRafs.every((id) => raf.cancelled.has(id) && !raf.callbacks.has(id))).toBe(true);
     for (const observer of observers) expect(observer.disconnect).toHaveBeenCalled();
 
     act(() => { dialog.close(); });
-    expect(panel.textContent).not.toContain('Tokyo Edge');
     expect(panel.children).toHaveLength(0);
   });
 
-  it('ignores a stale close event after reopening with a new node during exit', () => {
+  it('ignores session 1 close while session 2 is exiting and clears only on session 2 completion', () => {
+    vi.useFakeTimers();
     vi.mocked(matchMedia).mockImplementation(() => ({
       matches: false,
       media: '(prefers-reduced-motion: reduce)',
@@ -686,31 +694,45 @@ describe('DetailModal', () => {
     const panel = view.container.querySelector<HTMLDivElement>('#detail-dialog') as HTMLDivElement;
     vi.spyOn(dialog, 'getAnimations').mockReturnValue([]);
     vi.spyOn(panel, 'getAnimations').mockReturnValue([]);
+    vi.spyOn(dialog, 'close').mockImplementation(() => dialog.removeAttribute('open'));
 
     view.rerender(<DetailModal {...props} open={false} node={null} />);
+    act(() => { vi.advanceTimersByTime(520); });
     expect(panel.textContent).toContain('Tokyo Edge');
     view.rerender(<DetailModal {...props} open node={node({ uuid: 'node-b', name: 'Osaka Edge' })} />);
+    view.rerender(<DetailModal {...props} open={false} node={null} />);
     act(() => { dialog.dispatchEvent(new Event('close')); });
 
     expect(dialog.open).toBe(true);
     expect(panel.textContent).toContain('Osaka Edge');
-    expect(panel.textContent).not.toContain('Tokyo Edge');
+    act(() => { vi.advanceTimersByTime(520); });
+    expect(panel.textContent).toContain('Osaka Edge');
+    act(() => { dialog.dispatchEvent(new Event('close')); });
+    expect(panel.children).toHaveLength(0);
   });
 
-  it('resets isolated and expanded Ping interaction state on close while retaining the node prop', async () => {
-    const props = { node: node(), loggedIn: false, lang: 'en' as const, hasPing: true, initialTab: 'ping' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
-    const view = render(<DetailModal {...props} open />);
-    const route = await screen.findByRole('button', { name: /Route B/ });
-    fireEvent.click(route);
-    expect(route.dataset.focused).toBe('true');
-    view.rerender(<DetailModal {...props} open={false} />);
-    await waitFor(() => expect(route.dataset.focused).toBe('false'));
-    view.rerender(<DetailModal {...props} open />);
-    const expand = screen.getByRole('button', { name: /Show all/ });
+  it('keeps Ping interaction state frozen during exit and resets it on the next presentation', async () => {
+    vi.mocked(matchMedia).mockImplementation(() => ({
+      matches: false,
+      media: '(prefers-reduced-motion: reduce)',
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: media.add,
+      removeEventListener: media.remove,
+      dispatchEvent: vi.fn(() => true),
+    } as MediaQueryList));
+    const props = { loggedIn: false, lang: 'en' as const, hasPing: true, initialTab: 'ping' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
+    const view = render(<DetailModal {...props} open node={node()} />);
+    const expand = await screen.findByRole('button', { name: /Show all/ });
     fireEvent.click(expand);
     expect(expand.getAttribute('aria-expanded')).toBe('true');
-    view.rerender(<DetailModal {...props} open={false} />);
-    await waitFor(() => expect(expand.getAttribute('aria-expanded')).toBe('false'));
+    const dialog = view.container.querySelector<HTMLDialogElement>('#detail-modal') as HTMLDialogElement;
+    view.rerender(<DetailModal {...props} open={false} node={null} />);
+    expect(expand.getAttribute('aria-expanded')).toBe('true');
+    act(() => { dialog.close(); });
+    view.rerender(<DetailModal {...props} open node={node()} />);
+    expect((await screen.findByRole('button', { name: /Show all/ })).getAttribute('aria-expanded')).toBe('false');
   });
 
   it('never renders billing fields while logged out and reveals all four fields after login', async () => {

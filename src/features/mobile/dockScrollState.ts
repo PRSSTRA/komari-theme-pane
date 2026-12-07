@@ -50,7 +50,7 @@ function readScrollBounds(target: Window): ScrollBounds {
 }
 
 function isAtPageBottom(bounds: ScrollBounds): boolean {
-  return bounds.maxScrollY > 0 && bounds.y > 0 && bounds.y >= bounds.maxScrollY - 20;
+  return bounds.maxScrollY > 40 && bounds.y >= bounds.maxScrollY - 20;
 }
 
 function createIOSBarReader(target: Window): IOSBarReader {
@@ -118,8 +118,8 @@ export function createDockScrollState(options: DockScrollOptions): DockScrollCon
     const bounds = readScrollBounds(target);
     const { y, maxScrollY } = bounds;
     const atBottom = isAtPageBottom(bounds);
-    if (!atBottom) bottomPullRevealed = false;
-    const hidden = maxScrollY === 0
+    if (!atBottom && y < maxScrollY - 48) bottomPullRevealed = false;
+    const hidden = maxScrollY <= 40
       ? false
       : bar.collapsed
         ? !(atBottom && bottomPullRevealed)
@@ -137,9 +137,15 @@ export function createDockScrollState(options: DockScrollOptions): DockScrollCon
       const { rawY, y, maxScrollY } = bounds;
       const viewportHeight = target.innerHeight || 0;
       const delta = y - lastScrollY;
-      const atBottom = isAtPageBottom(bounds);
       lastScrollY = y;
-      if (!atBottom) bottomPullRevealed = false;
+      if (maxScrollY <= 40) {
+        bottomPullRevealed = false;
+        scrollAccum = 0;
+        setDockHidden(false);
+        return;
+      }
+      const atBottom = isAtPageBottom(bounds);
+      if (!atBottom && y < maxScrollY - 48) bottomPullRevealed = false;
       if (iOSSafari && iosBarReader?.read().collapsible) {
         scrollAccum = 0;
         if (atBottom && delta > 0 && !bottomPullRevealed && !dockHidden()) setDockHidden(true);
@@ -150,11 +156,6 @@ export function createDockScrollState(options: DockScrollOptions): DockScrollCon
         lastViewportHeight = viewportHeight;
         scrollAccum = 0;
         if (y <= 40) setDockHidden(false, { fast: true });
-        return;
-      }
-      if (maxScrollY === 0) {
-        scrollAccum = 0;
-        setDockHidden(false, { fast: true });
         return;
       }
       if (atBottom) {
@@ -235,7 +236,7 @@ export function createDockScrollState(options: DockScrollOptions): DockScrollCon
     const { y, maxScrollY } = readScrollBounds(target);
     lastScrollY = y;
     if (iOSSafari && syncIOSSafariBarDock()) return;
-    if (maxScrollY === 0 || y <= 40 || height < previousHeight) {
+    if (maxScrollY <= 40 || y <= 40 || height < previousHeight) {
       setDockHidden(false, { fast: true });
     } else {
       setDockHidden(true);
