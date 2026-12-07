@@ -283,7 +283,7 @@ describe('WorldMapPanel', () => {
     expect(input.hasAttribute('switch')).toBe(true);
   });
 
-  it('cancels stale hover work when pinning and retains the pointer corridor and focused tooltip', () => {
+  it('recomputes delayed hover hits and keeps pinned state distinct from hover state', () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
     });
@@ -296,12 +296,19 @@ describe('WorldMapPanel', () => {
     fireEvent(canvas, trustedPointer('pointerup', 415, 264));
     fireEvent(canvas, trustedPointer('click', 415, 264));
     act(() => { vi.advanceTimersByTime(100); });
-    expect(view.container.querySelector('#map-tooltip')?.getAttribute('role')).toBe('dialog');
+    let tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    expect(tooltip.dataset.pinned).toBe('true');
+    fireEvent.pointerLeave(canvas, { pointerType: 'mouse' });
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(view.container.querySelector('#map-tooltip')).toBe(tooltip);
 
     fireEvent(canvas, trustedPointer('click', 415, 264));
+    expect(view.container.querySelector('#map-tooltip')).toBeNull();
     fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
     act(() => { vi.advanceTimersByTime(90); });
-    const tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    expect(tooltip.dataset.pinned).toBe('false');
+
     vi.spyOn(tooltip, 'getBoundingClientRect').mockReturnValue(domRect(430, 204, 180, 120));
     fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 428, clientY: 264 });
     act(() => { vi.advanceTimersByTime(250); });
@@ -312,6 +319,86 @@ describe('WorldMapPanel', () => {
     fireEvent.pointerLeave(tooltip, { pointerType: 'mouse' });
     act(() => { vi.advanceTimersByTime(200); });
     expect(view.container.querySelector('#map-tooltip')).toBe(tooltip);
+  });
+
+  it('does not open delayed hover after the marker moves away', () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+    const view = render(panel([node('moving')], vi.fn(), 'cluster'));
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
+    view.rerender(panel([node('moving', { lng: 100 })], vi.fn(), 'cluster'));
+    act(() => { vi.advanceTimersByTime(90); });
+    expect(view.container.querySelector('#map-tooltip')).toBeNull();
+  });
+
+  it('closes a pinned cluster and focuses the canvas before opening another single node', () => {
+    const onSelectNode = vi.fn();
+    const view = render(panel([
+      node('a-1'),
+      node('a-2'),
+      node('b', { lng: 100 }),
+    ], onSelectNode, 'cluster'));
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
+
+    fireEvent.click(canvas, { clientX: 415, clientY: 264 });
+    expect(view.container.querySelector<HTMLElement>('#map-tooltip')?.dataset.pinned).toBe('true');
+    fireEvent.click(canvas, { clientX: 723, clientY: 264 });
+
+    expect(view.container.querySelector('#map-tooltip')).toBeNull();
+    expect(document.activeElement).toBe(canvas);
+    expect(onSelectNode).toHaveBeenCalledWith('b', canvas);
+    expect(canvas.isConnected).toBe(true);
+  });
+
+  it('tracks one split successor instead of adding a distant former member', () => {
+    const view = render(panel([node('a'), node('b'), node('c')], vi.fn(), 'cluster'));
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!);
+
+    view.rerender(panel([
+      node('b'),
+      node('c', { lng: 100 }),
+    ], vi.fn(), 'cluster'));
+
+    const tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    expect(tooltip.querySelectorAll('[data-pick-node]')).toHaveLength(1);
+    expect(tooltip.querySelector('[data-pick-node="b"]')).not.toBeNull();
+    expect(tooltip.querySelector('[data-pick-node="c"]')).toBeNull();
+  });
+
+  it('rolls the tracked cluster snapshot across consecutive member replacements', () => {
+    const view = render(panel([node('a'), node('b')], vi.fn(), 'cluster'));
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!);
+
+    view.rerender(panel([node('b'), node('c')], vi.fn(), 'cluster'));
+    expect(view.container.querySelectorAll('[data-pick-node]')).toHaveLength(2);
+    view.rerender(panel([node('c'), node('d')], vi.fn(), 'cluster'));
+
+    expect(view.container.querySelector('[data-pick-node="c"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-pick-node="d"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-pick-node="b"]')).toBeNull();
+  });
+
+  it('keeps a hovered multi-node cluster interactive after it shrinks to one node', () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+    const onSelectNode = vi.fn();
+    const view = render(panel([node('a'), node('b')], onSelectNode, 'cluster'));
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
+    act(() => { vi.advanceTimersByTime(90); });
+
+    view.rerender(panel([node('a')], onSelectNode, 'cluster'));
+    const tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    expect(tooltip.dataset.pinned).toBe('false');
+    expect(tooltip.getAttribute('role')).toBe('dialog');
+    fireEvent.click(tooltip.querySelector<HTMLButtonElement>('[data-pick-node="a"]')!);
+
+    expect(onSelectNode).toHaveBeenCalledWith('a', canvas);
+    expect(document.activeElement).toBe(canvas);
+    expect(view.container.querySelector('#map-tooltip')).toBeNull();
   });
 
   it('tracks keyboard selection and focused rows by UUID and restores inner-list position', () => {
@@ -333,7 +420,7 @@ describe('WorldMapPanel', () => {
       node('n3', { cpu: 40 }),
       node('n2', { cpu: 30 }),
       node('n1', { cpu: 20 }),
-      node('n0', { cpu: 10, lng: 80 }),
+      node('n0', { cpu: 10 }),
     ];
     view.rerender(panel(updated, vi.fn(), 'cluster'));
 
@@ -342,7 +429,7 @@ describe('WorldMapPanel', () => {
     expect(document.activeElement).toBe(focused);
     expect(list.scrollTop).toBe(40);
     expect(list.querySelectorAll('[data-pick-node]')).toHaveLength(7);
-    expect(view.container.querySelector('#map-keyboard-label')?.textContent).toContain('n0');
+    expect(view.container.querySelector('#map-keyboard-label')?.textContent).toContain('inserted');
   });
 
   it('renders complete online and offline snapshots and a globe for mixed-region clusters', () => {

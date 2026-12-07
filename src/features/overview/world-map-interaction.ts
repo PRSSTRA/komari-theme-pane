@@ -6,8 +6,15 @@ import type {
 } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 
+export interface TooltipClusterSelection {
+  readonly key: string;
+  readonly nodeIds: readonly string[];
+}
+
 export interface TooltipSelection {
   readonly nodeIds: readonly string[];
+  readonly clusters: readonly TooltipClusterSelection[];
+  readonly interactive: boolean;
   readonly pinned: boolean;
   readonly touchMode: boolean;
   readonly keyboard: boolean;
@@ -38,6 +45,10 @@ interface WorldMapInteractionOptions {
   readonly onSelectNode: (uuid: string, invoker: HTMLElement) => void;
   readonly setSelection: (selection: TooltipSelection | null) => void;
   readonly setKeyboardNodeId: (uuid: string) => void;
+}
+
+function clusterSelection(cluster: MapCluster): TooltipClusterSelection {
+  return { key: cluster.key, nodeIds: cluster.nodes.map((node) => node.uuid) };
 }
 
 function pointInTriangle(
@@ -88,8 +99,11 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
 
   const activateCluster = (cluster: MapCluster, keyboard: boolean): void => {
     clearHoverTimer();
+    const selected = clusterSelection(cluster);
     setSelection({
-      nodeIds: cluster.nodes.map((node) => node.uuid),
+      nodeIds: selected.nodeIds,
+      clusters: [selected],
+      interactive: true,
       pinned: true,
       touchMode: false,
       keyboard,
@@ -115,19 +129,26 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
   const showHover = (cluster: MapCluster, pointer: PointerPoint): void => {
     clearHoverTimer();
     hoverAnchorRef.current = pointer;
+    const selected = clusterSelection(cluster);
     setSelection({
-      nodeIds: cluster.nodes.map((node) => node.uuid),
+      nodeIds: selected.nodeIds,
+      clusters: [selected],
+      interactive: cluster.nodes.length > 1,
       pinned: false,
       touchMode: false,
       keyboard: false,
     });
   };
 
-  const scheduleHoverStart = (cluster: MapCluster, pointer: PointerPoint): void => {
+  const scheduleHoverStart = (): void => {
     clearHoverTimer();
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = null;
-      if (!selectionRef.current?.pinned) showHover(cluster, pointer);
+      if (selectionRef.current?.pinned || hoverRetained()) return;
+      const pointer = pointerRef.current;
+      const cluster = pointer ? pointerCluster(pointer) : null;
+      if (cluster && pointer) showHover(cluster, pointer);
+      else if (selectionRef.current) setSelection(null);
     }, 90);
   };
 
@@ -172,13 +193,20 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
       && inPointerCorridor(pointer, anchor, tooltip.getBoundingClientRect())) {
       scheduleHoverEnd(300, cluster);
     } else if (cluster) {
-      scheduleHoverStart(cluster, pointer);
+      scheduleHoverStart();
     } else if (current && tooltipInteractiveRef.current) {
       scheduleHoverEnd(180);
     } else {
       clearHoverTimer();
       setSelection(null);
     }
+  };
+
+  const openDetail = (uuid: string, invoker: HTMLElement): void => {
+    clearHoverTimer();
+    setSelection(null);
+    invoker.focus({ preventScroll: true });
+    onSelectNode(uuid, invoker);
   };
 
   const onCanvasClick = (event: TargetedMouseEvent<HTMLCanvasElement>): void => {
@@ -213,15 +241,22 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
     event.stopPropagation();
     if (tactileTap) vibrateTap(10);
     if (!touchMode && matches[0]!.nodes.length === 1) {
-      onSelectNode(matches[0]!.nodes[0]!.uuid, event.currentTarget);
+      openDetail(matches[0]!.nodes[0]!.uuid, event.currentTarget);
       return;
     }
-    const nodeIds = [...new Set(matches.flatMap((cluster) =>
-      cluster.nodes.map((node) => node.uuid)))];
+    const selectedClusters = matches.map(clusterSelection);
+    const nodeIds = [...new Set(selectedClusters.flatMap((cluster) => cluster.nodeIds))];
     const previous = selectionRef.current;
     const same = previous?.pinned && nodeIds.length === previous.nodeIds.length
       && nodeIds.every((uuid) => previous.nodeIds.includes(uuid));
-    setSelection(same ? null : { nodeIds, pinned: true, touchMode, keyboard: false });
+    setSelection(same ? null : {
+      nodeIds,
+      clusters: selectedClusters,
+      interactive: true,
+      pinned: true,
+      touchMode,
+      keyboard: false,
+    });
   };
 
   const onKeyboard = (event: TargetedKeyboardEvent<HTMLButtonElement>): void => {
@@ -296,12 +331,8 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
       scheduleHoverEnd(140);
     },
     selectTooltipNode: (uuid: string) => {
-      clearHoverTimer();
       const invoker = selectionRef.current?.keyboard ? keyboardRef.current : canvasRef.current;
-      if (!invoker) return;
-      invoker.focus({ preventScroll: true });
-      setSelection(null);
-      onSelectNode(uuid, invoker);
+      if (invoker) openDetail(uuid, invoker);
     },
   };
 }

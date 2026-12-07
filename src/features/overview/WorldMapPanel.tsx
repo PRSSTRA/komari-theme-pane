@@ -30,6 +30,32 @@ const NATIVE_SWITCH_PROPS: JSX.InputHTMLAttributes<HTMLInputElement> & { switch:
   switch: true,
 };
 
+function trackedClusters(
+  selection: TooltipSelection,
+  clusters: readonly MapCluster[],
+  focusedNodeId: string | null,
+): MapCluster[] {
+  const used = new Set<string>();
+  const current: MapCluster[] = [];
+  for (const previous of selection.clusters) {
+    let match = clusters.find((cluster) => cluster.key === previous.key && !used.has(cluster.key));
+    if (!match) {
+      const nodeIds = focusedNodeId && previous.nodeIds.includes(focusedNodeId)
+        ? [focusedNodeId, ...previous.nodeIds.filter((uuid) => uuid !== focusedNodeId)]
+        : previous.nodeIds;
+      for (const uuid of nodeIds) {
+        match = clusters.find((cluster) => !used.has(cluster.key)
+          && cluster.nodes.some((node) => node.uuid === uuid));
+        if (match) break;
+      }
+    }
+    if (!match) continue;
+    used.add(match.key);
+    current.push(match);
+  }
+  return current;
+}
+
 
 export function WorldMapPanel({
   nodes, filteredNodeIds, overlapMode, theme, lang, showClock, showSolarTerminator,
@@ -54,25 +80,24 @@ export function WorldMapPanel({
   const clusters = useMemo(
     () => buildMapClusters(nodes, activeNodeIds, overlapMode), [activeNodeIds, nodes, overlapMode],
   );
-  const keyboardIndex = keyboardNodeId === null ? -1 : clusters.findIndex((cluster) =>
-    cluster.nodes.some((node) => node.uuid === keyboardNodeId));
-  const currentIndex = keyboardIndex < 0 ? 0 : keyboardIndex;
-  const keyboardCluster = clusters[currentIndex] ?? null;
-  const selectedClusters = useMemo(() => {
-    if (!selection) return [];
-    const current: MapCluster[] = [];
-    for (const uuid of selection.nodeIds) {
-      const cluster = clusters.find((candidate) =>
-        candidate.nodes.some((node) => node.uuid === uuid));
-      if (cluster && !current.includes(cluster)) current.push(cluster);
-    }
-    return current;
-  }, [clusters, selection]);
+  const focusedElement = typeof document === 'undefined' ? null : document.activeElement;
+  const focusedNodeId = focusedElement instanceof HTMLElement
+    ? focusedElement.dataset.pickNode ?? null : null;
+  const selectedClusters = useMemo(
+    () => selection ? trackedClusters(selection, clusters, focusedNodeId) : [],
+    [clusters, focusedNodeId, selection],
+  );
   const selectedKeys = useMemo(
     () => selection ? new Set(selectedClusters.map((cluster) => cluster.key)) : EMPTY_KEYS,
     [selectedClusters, selection],
   );
   const selectedNodes = selectedClusters.flatMap((cluster) => cluster.nodes);
+  const keyboardIndex = selection?.keyboard && selectedClusters[0]
+    ? clusters.indexOf(selectedClusters[0])
+    : keyboardNodeId === null ? -1 : clusters.findIndex((cluster) =>
+        cluster.nodes.some((node) => node.uuid === keyboardNodeId));
+  const currentIndex = keyboardIndex < 0 ? 0 : keyboardIndex;
+  const keyboardCluster = clusters[currentIndex] ?? null;
   const minuteBucket = showSolarTerminator ? Math.floor(nowMs / 60_000) : 0;
 
 
@@ -108,6 +133,26 @@ export function WorldMapPanel({
     document.addEventListener('pointerdown', closeOutside, true);
     return () => document.removeEventListener('pointerdown', closeOutside, true);
   }, [selection?.pinned]);
+
+  useLayoutEffect(() => {
+    if (!selection || selectedClusters.length === 0) return;
+    const nextClusters = selectedClusters.map((cluster) => ({
+      key: cluster.key,
+      nodeIds: cluster.nodes.map((node) => node.uuid),
+    }));
+    const nodeIds = nextClusters.flatMap((cluster) => cluster.nodeIds);
+    const interactive = selection.interactive || selection.pinned || selection.keyboard
+      || nodeIds.length > 1;
+    const clustersUnchanged = nextClusters.length === selection.clusters.length
+      && nextClusters.every((cluster, index) => cluster.key === selection.clusters[index]?.key
+        && cluster.nodeIds.length === selection.clusters[index]?.nodeIds.length
+        && cluster.nodeIds.every((uuid, nodeIndex) =>
+          uuid === selection.clusters[index]?.nodeIds[nodeIndex]));
+    const nodesUnchanged = nodeIds.length === selection.nodeIds.length
+      && nodeIds.every((uuid, index) => uuid === selection.nodeIds[index]);
+    if (clustersUnchanged && nodesUnchanged && interactive === selection.interactive) return;
+    setSelection({ ...selection, nodeIds, clusters: nextClusters, interactive });
+  }, [selectedClusters, selection]);
 
   useEffect(() => {
     if (selection && selectedClusters.length === 0) setSelection(null);
@@ -183,7 +228,8 @@ export function WorldMapPanel({
     }
   }, [positionVersion, selectedClusters, selection]);
 
-  const tooltipInteractive = selection?.pinned || selectedNodes.length > 1;
+  const tooltipInteractive = Boolean(selection
+    && (selection.interactive || selection.pinned || selection.keyboard));
   const interaction = useWorldMapInteraction({
     hitsRef,
     canvasRef,
@@ -272,6 +318,7 @@ export function WorldMapPanel({
       </button>
       {selection && selectedNodes.length > 0 && <div id="map-tooltip" ref={tooltipRef}
         role={tooltipInteractive ? 'dialog' : 'tooltip'}
+        data-pinned={String(selection.pinned)}
         aria-label={bilingual(lang, '节点详情', 'Node details')}
         class={`bg-popover sg-scroll-thin absolute z-20 w-56 max-w-[calc(100%-16px)] max-h-[calc(100%-16px)] overflow-y-auto rounded-lg px-2.5 py-2 text-[11px] ${tooltipInteractive ? 'pointer-events-auto' : 'pointer-events-none'}`}
         onScroll={(event) => { tooltipScrollRef.current = event.currentTarget.scrollTop; }}
