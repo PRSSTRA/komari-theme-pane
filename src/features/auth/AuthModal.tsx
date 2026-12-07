@@ -15,6 +15,7 @@ import {
   type LoginField,
   type LoginMachineState,
 } from './loginMachine';
+import { createDialogLifecycle, type DialogLifecycleController } from '../mobile/dialogLifecycle';
 
 export interface AuthModalProps {
   readonly open: boolean;
@@ -38,13 +39,15 @@ export function AuthModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const fieldsRef = useRef<HTMLDivElement>(null);
-  const invokerRef = useRef<HTMLElement | null>(null);
+  const lifecycleRef = useRef<DialogLifecycleController | null>(null);
   const wasOpenRef = useRef(false);
+  const openRef = useRef(open);
   const onOpenChangeRef = useRef(onOpenChange);
   const stateRef = useRef<LoginMachineState>(createLoginState());
   const [state, setState] = useState(stateRef.current);
 
   onOpenChangeRef.current = onOpenChange;
+  openRef.current = open;
   const replaceState = (next: LoginMachineState): void => {
     stateRef.current = next;
     setState(next);
@@ -53,78 +56,42 @@ export function AuthModal({
     replaceState(editLoginField(stateRef.current, field, value));
   };
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      if (!wasOpenRef.current) {
-        invokerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      }
-      if (!dialog.open) {
-        try {
-          if (typeof dialog.showModal === 'function') dialog.showModal();
-          else dialog.setAttribute('open', '');
-        } catch {
-          dialog.setAttribute('open', '');
-        }
-      }
-      requestAnimationFrame(() => {
-        const target = stateRef.current.showTwoFactor
-          ? document.getElementById('auth-otp')
-          : document.getElementById('auth-user');
-        if (target instanceof HTMLInputElement) target.focus();
-      });
-    } else if (wasOpenRef.current) {
-      if (dialog.open) {
-        if (typeof dialog.close === 'function') dialog.close();
-        else dialog.removeAttribute('open');
-      }
-      dialog.returnValue = '';
-      clearTactileError(fieldsRef.current ?? dialog);
-      replaceState(createLoginState());
-      invokerRef.current?.focus();
-      invokerRef.current = null;
-    }
-    wasOpenRef.current = open;
-  }, [open]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     const form = formRef.current;
     if (!dialog || !form) return;
-    let pressedOutside = false;
-    const outside = (event: PointerEvent): boolean => {
-      if (form.contains(event.target instanceof Node ? event.target : null)) return false;
-      const rect = form.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) return true;
-      return event.clientX < rect.left || event.clientX > rect.right
-        || event.clientY < rect.top || event.clientY > rect.bottom;
-    };
-    const cancel = (event: Event): void => {
-      event.preventDefault();
-      onOpenChangeRef.current(false);
-    };
-    const close = (): void => {
-      dialog.returnValue = '';
-      onOpenChangeRef.current(false);
-    };
-    const pointerDown = (event: PointerEvent): void => { pressedOutside = outside(event); };
-    const pointerUp = (event: PointerEvent): void => {
-      if (pressedOutside && outside(event)) onOpenChangeRef.current(false);
-      pressedOutside = false;
-    };
-    dialog.addEventListener('cancel', cancel);
-    dialog.addEventListener('close', close);
-    dialog.addEventListener('pointerdown', pointerDown);
-    dialog.addEventListener('pointerup', pointerUp);
+    const lifecycle = createDialogLifecycle({
+      dialog,
+      panel: form,
+      onRequestClose: () => onOpenChangeRef.current(false),
+      initialFocus: (sheetMode) => {
+        if (stateRef.current.showTwoFactor) return document.getElementById('auth-otp');
+        return document.getElementById(sheetMode ? 'btn-auth-close' : 'auth-user');
+      },
+    });
+    lifecycleRef.current = lifecycle;
     return () => {
-      dialog.removeEventListener('cancel', cancel);
-      dialog.removeEventListener('close', close);
-      dialog.removeEventListener('pointerdown', pointerDown);
-      dialog.removeEventListener('pointerup', pointerUp);
+      lifecycleRef.current = null;
+      lifecycle.dispose();
       clearTactileError(fieldsRef.current ?? dialog);
     };
   }, []);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const lifecycle = lifecycleRef.current;
+    if (!dialog || !lifecycle) return;
+    if (open) {
+      lifecycle.present();
+    } else if (wasOpenRef.current) {
+      lifecycle.dismiss();
+      dialog.returnValue = '';
+      clearTactileError(fieldsRef.current ?? dialog);
+      replaceState(createLoginState());
+    }
+    wasOpenRef.current = open;
+  }, [open]);
 
   useEffect(() => {
     const field = state.focusIntent;
@@ -136,19 +103,42 @@ export function AuthModal({
   const submit: JSX.SubmitEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault();
     if (!secure) return;
-    const attempt = beginLoginSubmission(stateRef.current);
-    replaceState(attempt.state);
-    if (!attempt.accepted || attempt.ticket === null || !attempt.credentials) return;
     const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : null;
     const touched = tactileActivation(submitter);
+    const attempt = beginLoginSubmission(stateRef.current);
+    replaceState(attempt.state);
+    if (!attempt.accepted || attempt.ticket === null || !attempt.credentials) {
+      if (attempt.state.attempted) {
+        showTactileError(fieldsRef.current ?? formRef.current ?? document.body, touched);
+      }
+      return;
+    }
+    const presentationId = attempt.state.presentationId;
+    const ticket = attempt.ticket;
+    const dialogSessionId = lifecycleRef.current?.sessionId;
     const { status } = await authenticate(attempt.credentials);
-    const settled = resolveLoginSubmission(stateRef.current, attempt.ticket, status);
-    replaceState(settled);
+    const active = stateRef.current.presentationId === presentationId
+      && stateRef.current.submissionId === ticket;
     if (status === 'success') {
-      if (touched) vibrateTap();
+      if (active) {
+        replaceState(resolveLoginSubmission(stateRef.current, ticket, status));
+        if (touched) vibrateTap();
+      }
       await onAuthenticated?.();
-      onOpenChangeRef.current(false);
-    } else if (settled.result === status && status !== '2fa_required') {
+      if (
+        active
+        && openRef.current
+        && stateRef.current.presentationId === presentationId
+        && lifecycleRef.current?.sessionId === dialogSessionId
+      ) {
+        onOpenChangeRef.current(false);
+      }
+      return;
+    }
+    if (!active) return;
+    const settled = resolveLoginSubmission(stateRef.current, ticket, status);
+    replaceState(settled);
+    if (settled.result === status && status !== '2fa_required') {
       showTactileError(fieldsRef.current ?? formRef.current ?? document.body, touched);
     }
   };
@@ -172,6 +162,7 @@ export function AuthModal({
         ref={formRef}
         id="auth-dialog"
         method="dialog"
+        noValidate
         data-slot="dialog-content"
         class="km-login-dialog bg-popover w-full max-w-sm rounded-lg p-5"
         onSubmit={submit}
@@ -181,7 +172,7 @@ export function AuthModal({
           <h1 id="auth-title" class="text-sm font-semibold tracking-tight">
             {bilingual(lang, '登录 Komari', 'Sign in to Komari')}
           </h1>
-          <TactileButton type="button" class="sg-touch-close rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
+          <TactileButton id="btn-auth-close" type="button" class="sg-touch-close rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
             <Icon name="close" class="h-4 w-4" />
           </TactileButton>
         </div>
@@ -190,7 +181,7 @@ export function AuthModal({
           <AuthField id="auth-pass" name="password" type="password" label={bilingual(lang, '密码', 'Password')} value={state.values.password} error={fieldErrorText(lang, state.fieldErrors.password)} describedBy={descriptionId(state, 'password')} disabled={!secure} autoComplete="current-password" enterKeyHint={state.showTwoFactor ? 'next' : 'done'} onInput={(value) => edit('password', value)} />
           <div id="auth-otp-field" hidden={!state.showTwoFactor} class="space-y-1.5">
             <label for="auth-otp" class="block text-[11px] font-medium text-muted-foreground">{bilingual(lang, '两步验证码', 'Two-factor code')}</label>
-            <input id="auth-otp" name="twoFactorCode" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required={state.showTwoFactor} disabled={!secure || !state.showTwoFactor} aria-invalid={Boolean(state.fieldErrors.twoFactorCode)} aria-describedby={descriptionId(state, 'twoFactorCode')} value={state.values.twoFactorCode} class={INPUT_CLASS} onInput={(event) => edit('twoFactorCode', event.currentTarget.value)} />
+            <input id="auth-otp" name="twoFactorCode" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} data-slot="input" aria-required="true" disabled={!secure || !state.showTwoFactor} aria-invalid={Boolean(state.fieldErrors.twoFactorCode)} aria-describedby={descriptionId(state, 'twoFactorCode')} value={state.values.twoFactorCode} class={INPUT_CLASS} onInput={(event) => edit('twoFactorCode', event.currentTarget.value)} />
             <p id="auth-otp-error" class="empty:hidden text-xs text-(--sg-danger)">{fieldErrorText(lang, state.fieldErrors.twoFactorCode)}</p>
           </div>
           <p id="auth-error" role="alert" class="empty:sr-only text-xs text-(--sg-danger)">{formError}</p>
@@ -199,7 +190,7 @@ export function AuthModal({
           </p>
         </div>
         <div class="mt-5 flex items-center justify-end gap-2">
-          <TactileButton type="button" class="rounded-lg border border-transparent inline-flex h-8 items-center justify-center px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onOpenChangeRef.current(false)}>{bilingual(lang, '取消', 'Cancel')}</TactileButton>
+          <TactileButton id="btn-auth-cancel" type="button" class="rounded-lg border border-transparent inline-flex h-8 items-center justify-center px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onOpenChangeRef.current(false)}>{bilingual(lang, '取消', 'Cancel')}</TactileButton>
           <TactileButton id="btn-auth-submit" type="submit" tactile="error" disabled={!secure || state.submitting} class="rounded-lg border border-transparent bg-primary text-primary-foreground inline-flex h-8 items-center justify-center gap-1.5 px-3.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
             <Icon name="log-in" class="h-3.5 w-3.5" />
             {bilingual(lang, '登录', 'Sign in')}
@@ -228,7 +219,7 @@ function AuthField(props: AuthFieldProps) {
   const errorId = `${props.id}-error`;
   return <div class="space-y-1.5">
     <label for={props.id} class="block text-[11px] font-medium text-muted-foreground">{props.label}</label>
-    <input id={props.id} name={props.name} type={props.type} required disabled={props.disabled} autoComplete={props.autoComplete} enterKeyHint={props.enterKeyHint} autoCorrect="off" autoCapitalize="none" spellcheck={false} aria-invalid={Boolean(props.describedBy)} aria-describedby={props.describedBy} value={props.value} class={INPUT_CLASS} onInput={(event) => props.onInput(event.currentTarget.value)} />
+    <input id={props.id} name={props.name} type={props.type} data-slot="input" aria-required="true" disabled={props.disabled} autoComplete={props.autoComplete} enterKeyHint={props.enterKeyHint} autoCorrect="off" autoCapitalize="none" spellcheck={false} aria-invalid={Boolean(props.describedBy)} aria-describedby={props.describedBy} value={props.value} class={INPUT_CLASS} onInput={(event) => props.onInput(event.currentTarget.value)} />
     <p id={errorId} class="empty:hidden text-xs text-(--sg-danger)">{props.error}</p>
   </div>;
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { loadNodeHistory, type LoadHistory, type PingHistory } from '../../core/history';
 import { copyInstanceLink } from '../../core/route';
 import type { DetailTab, HistoryHours, LangCode, LiveNetworkFrame, LoadingEffect, NormalizedNode, ResolvedTheme } from '../../core/types';
+import { createDialogLifecycle, type DialogLifecycleController } from '../mobile/dialogLifecycle';
 import { DetailHeader } from './DetailHeader';
 import { DetailHistoryCard, type DetailHistoryStatus } from './DetailHistoryCard';
 import { DetailLiveNetCard } from './DetailLiveNetCard';
@@ -57,7 +58,7 @@ export function DetailModal({
 }: DetailModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const invokerRef = useRef<HTMLElement | null>(null);
+  const lifecycleRef = useRef<DialogLifecycleController | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const sequenceRef = useRef(0);
   const wasOpenRef = useRef(false);
@@ -91,60 +92,28 @@ export function DetailModal({
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      if (!wasOpenRef.current) invokerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      if (!dialog.open) {
-        try {
-          if (typeof dialog.showModal === 'function') dialog.showModal();
-          else dialog.setAttribute('open', '');
-        } catch { dialog.setAttribute('open', ''); }
-      }
-    } else if (wasOpenRef.current) {
-      requestRef.current?.abort();
-      if (dialog.open) {
-        if (typeof dialog.close === 'function') dialog.close();
-        else dialog.removeAttribute('open');
-      }
-      dialog.returnValue = '';
-      invokerRef.current?.focus({ preventScroll: true });
-      invokerRef.current = null;
-    }
-    wasOpenRef.current = open;
-  }, [open]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
     const panel = panelRef.current;
     if (!dialog || !panel) return;
-    let pressedOutside = false;
-    const outside = (event: PointerEvent): boolean => {
-      if (panel.contains(event.target instanceof Node ? event.target : null)) return false;
-      const rect = panel.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) return true;
-      return event.clientX < rect.left || event.clientX > rect.right
-        || event.clientY < rect.top || event.clientY > rect.bottom;
-    };
-    const cancel = (event: Event): void => { event.preventDefault(); dismiss(); };
-    const close = (): void => { dialog.returnValue = ''; dismiss(); };
-    const pointerDown = (event: PointerEvent): void => { pressedOutside = outside(event); };
-    const pointerUp = (event: PointerEvent): void => {
-      if (pressedOutside && outside(event)) dismiss();
-      pressedOutside = false;
-    };
-    dialog.addEventListener('cancel', cancel);
-    dialog.addEventListener('close', close);
-    if (!('closedBy' in HTMLDialogElement.prototype)) {
-      dialog.addEventListener('pointerdown', pointerDown);
-      dialog.addEventListener('pointerup', pointerUp);
-    }
+    const lifecycle = createDialogLifecycle({
+      dialog,
+      panel,
+      onRequestClose: dismiss,
+      initialFocus: (sheetMode) => sheetMode ? panel.querySelector<HTMLElement>('button') : null,
+    });
+    lifecycleRef.current = lifecycle;
     return () => {
-      dialog.removeEventListener('cancel', cancel);
-      dialog.removeEventListener('close', close);
-      dialog.removeEventListener('pointerdown', pointerDown);
-      dialog.removeEventListener('pointerup', pointerUp);
+      lifecycleRef.current = null;
+      lifecycle.dispose();
     };
   }, []);
+
+  useEffect(() => {
+    const lifecycle = lifecycleRef.current;
+    if (!lifecycle) return;
+    if (open) lifecycle.present();
+    else if (wasOpenRef.current) lifecycle.dismiss();
+    wasOpenRef.current = open;
+  }, [open]);
 
   useEffect(() => {
     requestRef.current?.abort();
@@ -179,7 +148,6 @@ export function DetailModal({
   useEffect(() => () => {
     sequenceRef.current += 1;
     requestRef.current?.abort();
-    if (wasOpenRef.current) invokerRef.current?.focus({ preventScroll: true });
   }, []);
 
   const changeTab = (next: DetailTab): void => {

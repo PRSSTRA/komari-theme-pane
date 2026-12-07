@@ -68,6 +68,7 @@ export function buildPreviewDetailHistory(hours: HistoryHours): { load: unknown;
     id: definition.id,
     name: definition.name,
     latest: { time: endTime, value: definition.base, loss: 0 },
+    recordTimesOnly: false,
     avgLoss: definition.loss,
     maxLatency: definition.base + definition.amplitude + 18,
   }));
@@ -83,6 +84,10 @@ export function buildPreviewDetailHistory(hours: HistoryHours): { load: unknown;
           Number((22 + Math.sin(index * 0.28 + hours) * 9 + Math.cos(index * 0.11) * 4).toFixed(1))),
         ram: Array.from({ length: count }, (_, index) =>
           Number((44 + Math.sin(index * 0.08 + hours * 0.5) * 3.2).toFixed(1))),
+        up: Array.from({ length: count }, (_, index) =>
+          Number((1.1 + Math.sin(index * 0.13) * 0.24).toFixed(2))),
+        down: Array.from({ length: count }, (_, index) =>
+          Number((2.4 + Math.cos(index * 0.1) * 0.36).toFixed(2))),
       }),
     },
     ping: {
@@ -145,8 +150,8 @@ export function createPreviewNode(): NormalizedNode {
     swapTotal: 2,
     swapUsedGB: 0.2,
     swapTotalGB: 2,
-    netIn: 2.4 * 1024 ** 2,
-    netOut: 1.1 * 1024 ** 2,
+    netIn: 2.4,
+    netOut: 1.1,
     trafficUsedTB: 0.46,
     trafficLimitTB: 2,
     totalUpGB: 420,

@@ -79,10 +79,10 @@ export function PinnedNodesList({
               <span class="truncate text-xs text-foreground">{node.name}</span>
             </span>
             {checked && <span class="flex shrink-0 items-center">
-              <TactileButton type="button" disabled={position === 0} aria-label={bilingual(lang, `上移 ${node.name}`, `Move ${node.name} up`)} title={bilingual(lang, '上移', 'Move up')} data-tooltip={bilingual(lang, '上移', 'Move up')} class="rounded-sm inline-flex h-6 w-6 items-center justify-center text-muted-foreground disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => move(node.uuid, -1)}>
+              <TactileButton type="button" disabled={position === 0} aria-label={bilingual(lang, `上移 ${node.name}`, `Move ${node.name} up`)} data-tooltip={bilingual(lang, '上移', 'Move up')} class="rounded-sm inline-flex h-6 w-6 items-center justify-center text-muted-foreground disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => move(node.uuid, -1)}>
                 <Icon name="chevron-down" class="h-3 w-3 rotate-180" />
               </TactileButton>
-              <TactileButton type="button" disabled={position === pinned.length - 1} aria-label={bilingual(lang, `下移 ${node.name}`, `Move ${node.name} down`)} title={bilingual(lang, '下移', 'Move down')} data-tooltip={bilingual(lang, '下移', 'Move down')} class="rounded-sm inline-flex h-6 w-6 items-center justify-center text-muted-foreground disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => move(node.uuid, 1)}>
+              <TactileButton type="button" disabled={position === pinned.length - 1} aria-label={bilingual(lang, `下移 ${node.name}`, `Move ${node.name} down`)} data-tooltip={bilingual(lang, '下移', 'Move down')} class="rounded-sm inline-flex h-6 w-6 items-center justify-center text-muted-foreground disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => move(node.uuid, 1)}>
                 <Icon name="chevron-down" class="h-3 w-3" />
               </TactileButton>
             </span>}

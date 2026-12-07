@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_PREFERENCES, PREFERENCES_KEY } from '../src/core/preferences';
+import { CACHED_LOADING_EFFECT_KEY, DEFAULT_PREFERENCES, PREFERENCES_KEY } from '../src/core/preferences';
 import type {
   LoginResultStatus,
   NormalizedNode,
@@ -92,6 +92,12 @@ const drawerProps = {
   onOpenChange: vi.fn(),
 };
 
+function deferredValue<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 beforeEach(() => {
   storage = new MemoryStorage();
   vi.stubGlobal('localStorage', storage);
@@ -103,6 +109,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   document.body.replaceChildren();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -149,9 +156,10 @@ describe('login state machine', () => {
     expect(relatedEdit.formError).toBeNull();
     expect(relatedEdit.fieldErrors).toEqual({});
 
+    const requested = beginLoginSubmission(validLoginState());
     const factorRequest = resolveLoginSubmission(
-      beginLoginSubmission(validLoginState()).state,
-      validLoginState().revision,
+      requested.state,
+      requested.ticket as number,
       '2fa_required',
     );
     const withCode = editLoginField(factorRequest, 'twoFactorCode', '000000');
@@ -167,12 +175,12 @@ describe('login state machine', () => {
 });
 
 describe('AuthModal', () => {
-  it('preserves the two-layer dialog contract', () => {
+  it('preserves the two-layer dialog contract', async () => {
     const { container } = render(<AuthModal open lang="en" onOpenChange={vi.fn()} />);
     const outer = container.querySelector<HTMLDialogElement>('#auth-modal');
     const inner = outer?.querySelector<HTMLFormElement>('#auth-dialog');
     expect(outer?.getAttribute('closedby')).toBe('any');
-    expect(outer?.dataset.open).toBe('true');
+    await waitFor(() => expect(outer?.dataset.open).toBe('true'));
     expect(outer?.classList.contains('sg-native-dialog')).toBe(true);
     expect(inner?.method).toBe('dialog');
     expect(inner?.dataset.slot).toBe('dialog-content');
@@ -211,14 +219,83 @@ describe('AuthModal', () => {
     rerender(<AuthModal open lang="en" onOpenChange={vi.fn()} />);
     expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('');
   });
+
+  it('routes a real empty submit through field validation and keeps the legacy input hooks', () => {
+    const { container } = render(<AuthModal open lang="en" onOpenChange={vi.fn()} />);
+    const form = container.querySelector<HTMLFormElement>('#auth-dialog') as HTMLFormElement;
+    fireEvent.submit(form);
+    expect(form.noValidate).toBe(true);
+    expect(screen.getByText('Enter your username.')).not.toBeNull();
+    expect(screen.getByText('Enter your password.')).not.toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText('Username'));
+    expect(container.querySelectorAll('input[data-slot="input"]')).toHaveLength(3);
+    expect(container.querySelector('input[required]')).toBeNull();
+    expect(container.querySelector('#btn-auth-cancel')).not.toBeNull();
+    expect(container.querySelector('#btn-auth-submit')?.getAttribute('data-tactile')).toBe('error');
+  });
+
+  for (const status of ['invalid_credentials', '2fa_required', 'success'] as const) {
+    it(`drops a stale ${status} response after close and reopen`, async () => {
+      const pending = deferredValue<{ status: typeof status }>();
+      const authenticate = vi.fn(() => pending.promise);
+      const onOpenChange = vi.fn();
+      const onAuthenticated = vi.fn();
+      const view = render(<AuthModal open lang="en" onOpenChange={onOpenChange} onAuthenticated={onAuthenticated} authenticate={authenticate} />);
+      fireEvent.input(screen.getByLabelText('Username'), { target: { value: 'admin' } });
+      fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } });
+      fireEvent.submit(view.container.querySelector<HTMLFormElement>('#auth-dialog') as HTMLFormElement);
+      view.rerender(<AuthModal open={false} lang="en" onOpenChange={onOpenChange} onAuthenticated={onAuthenticated} authenticate={authenticate} />);
+      view.rerender(<AuthModal open lang="en" onOpenChange={onOpenChange} onAuthenticated={onAuthenticated} authenticate={authenticate} />);
+      await act(async () => { pending.resolve({ status }); });
+      expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('');
+      expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
+      expect((screen.getByLabelText('Two-factor code') as HTMLInputElement).disabled).toBe(true);
+      expect(screen.getByRole('alert').textContent).toBe('');
+      expect(onOpenChange).not.toHaveBeenCalledWith(false);
+      expect(onAuthenticated).toHaveBeenCalledTimes(status === 'success' ? 1 : 0);
+    });
+  }
+
+  it('keeps the dialog open through its exit transition', () => {
+    vi.useFakeTimers();
+    const view = render(<AuthModal open lang="en" onOpenChange={vi.fn()} />);
+    const dialog = view.container.querySelector<HTMLDialogElement>('#auth-modal') as HTMLDialogElement;
+    view.rerender(<AuthModal open={false} lang="en" onOpenChange={vi.fn()} />);
+    expect(dialog.dataset.open).toBe('false');
+    expect(dialog.open).toBe(true);
+    vi.advanceTimersByTime(170);
+    expect(dialog.open).toBe(false);
+  });
+
+  it('focuses the close button in an iOS sheet but still focuses the 2FA field', async () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(performance.now());
+      return 1;
+    });
+    const stage = document.createElement('div');
+    const main = document.createElement('main');
+    const mount = document.createElement('div');
+    stage.id = 'sg-stage';
+    stage.dataset.mobileApp = 'true';
+    stage.dataset.iosSafari = 'true';
+    stage.append(main, mount);
+    document.body.append(stage);
+    const authenticate = vi.fn(async () => ({ status: '2fa_required' as const }));
+    render(<AuthModal open lang="en" onOpenChange={vi.fn()} authenticate={authenticate} />, { container: mount });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.input(screen.getByLabelText('Username'), { target: { value: 'admin' } });
+    fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } });
+    fireEvent.submit(mount.querySelector<HTMLFormElement>('#auth-dialog') as HTMLFormElement);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Two-factor code')));
+  });
 });
 
 describe('ThemeDrawer', () => {
-  it('preserves the two-layer drawer contract and hides managed controls while logged out', () => {
+  it('preserves the two-layer drawer contract and hides managed controls while logged out', async () => {
     const { container } = render(<ThemeDrawer {...drawerProps} />);
     const outer = container.querySelector<HTMLDialogElement>('#managed-drawer');
     const panel = outer?.querySelector<HTMLElement>('#managed-drawer-panel');
-    expect(outer?.dataset.open).toBe('true');
+    await waitFor(() => expect(outer?.dataset.open).toBe('true'));
     expect(outer?.classList.contains('sg-native-dialog')).toBe(true);
     expect(panel?.tagName).toBe('ASIDE');
     expect(panel?.dataset.slot).toBe('drawer-content');
@@ -268,5 +345,43 @@ describe('ThemeDrawer', () => {
     rerender(<ThemeDrawer {...drawerProps} open />);
     unmount();
     expect(preview.destroy).toHaveBeenCalledTimes(2);
+
+  });
+  it('preserves an unsaved managed draft while local preferences update', () => {
+    const view = render(<ThemeDrawer {...drawerProps} loggedIn />);
+    const hero = screen.getByLabelText('顶部自定义标语') as HTMLInputElement;
+    fireEvent.input(hero, { target: { value: 'Unsaved Fleet' } });
+    view.rerender(<ThemeDrawer {...drawerProps} loggedIn displayPreferences={{ ...DEFAULT_PREFERENCES, view: 'table' }} />);
+    expect((screen.getByLabelText('顶部自定义标语') as HTMLInputElement).value).toBe('Unsaved Fleet');
+    expect((screen.getByLabelText('节点视图') as HTMLSelectElement).value).toBe('table');
+  });
+
+  it('keeps visitor effect previews local and applies the managed effect only after save', async () => {
+    const guest = render(<ThemeDrawer {...drawerProps} />);
+    fireEvent.click(guest.container.querySelector<HTMLButtonElement>('[data-loading-effect="radar"]') as HTMLButtonElement);
+    expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBeNull();
+    guest.unmount();
+
+    const saveSettings = vi.fn(async (_changes: RawThemeSettings) => undefined);
+    const onLoadingEffectChange = vi.fn();
+    const admin = render(<ThemeDrawer {...drawerProps} loggedIn saveSettings={saveSettings} onLoadingEffectChange={onLoadingEffectChange} />);
+    fireEvent.click(admin.container.querySelector<HTMLButtonElement>('[data-loading-effect="radar"]') as HTMLButtonElement);
+    expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBeNull();
+    fireEvent.click(screen.getByText('保存主题配置'));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
+    expect(saveSettings.mock.calls[0]?.[0].loading_effect).toBe('radar');
+    expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBe('radar');
+    expect(onLoadingEffectChange).toHaveBeenCalledWith('radar');
+  });
+
+  it('persists the map overlap strategy and exposes only the glass tooltip on pin ordering', () => {
+    render(<ThemeDrawer {...drawerProps} loggedIn />);
+    fireEvent.click(screen.getByRole('button', { name: '微散开' }));
+    expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? '{}').mapOverlapMode).toBe('spread');
+    expect(screen.getByRole('button', { name: '微散开' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('switch', { name: 'Tokyo' }));
+    const moveUp = screen.getByRole('button', { name: '上移 Tokyo' });
+    expect(moveUp.getAttribute('data-tooltip')).toBe('上移');
+    expect(moveUp.hasAttribute('title')).toBe(false);
   });
 });

@@ -1,5 +1,8 @@
 import type { LoginResultStatus } from '../../core/types';
 
+
+let nextPresentationId = 0;
+let nextSubmissionId = 0;
 export type LoginField = 'username' | 'password' | 'twoFactorCode';
 export type LoginErrorCode =
   | 'username_required'
@@ -14,6 +17,7 @@ export interface LoginCredentials {
 }
 
 export interface LoginMachineState {
+  readonly presentationId: number;
   readonly values: Readonly<Record<LoginField, string>>;
   readonly fieldErrors: Readonly<Partial<Record<LoginField, LoginErrorCode>>>;
   readonly formError: LoginErrorCode | null;
@@ -22,6 +26,7 @@ export interface LoginMachineState {
   readonly submitting: boolean;
   readonly attempted: boolean;
   readonly revision: number;
+  readonly submissionId: number | null;
   readonly submissionRevision: number | null;
   readonly focusIntent: LoginField | null;
   readonly result: LoginResultStatus | null;
@@ -41,7 +46,9 @@ const EMPTY_VALUES: Readonly<Record<LoginField, string>> = {
 };
 
 export function createLoginState(): LoginMachineState {
+  const presentationId = ++nextPresentationId;
   return {
+    presentationId,
     values: EMPTY_VALUES,
     fieldErrors: {},
     formError: null,
@@ -50,6 +57,7 @@ export function createLoginState(): LoginMachineState {
     submitting: false,
     attempted: false,
     revision: 0,
+    submissionId: null,
     submissionRevision: null,
     focusIntent: null,
     result: null,
@@ -107,7 +115,7 @@ export function beginLoginSubmission(state: LoginMachineState): LoginSubmission 
       credentials: null,
     };
   }
-  const ticket = state.revision;
+  const ticket = ++nextSubmissionId;
   const twoFactorCode = state.values.twoFactorCode.trim();
   return {
     state: {
@@ -117,7 +125,8 @@ export function beginLoginSubmission(state: LoginMachineState): LoginSubmission 
       associatedFields: [],
       submitting: true,
       attempted: true,
-      submissionRevision: ticket,
+      submissionId: ticket,
+      submissionRevision: state.revision,
       focusIntent: null,
       result: null,
     },
@@ -136,9 +145,15 @@ export function resolveLoginSubmission(
   ticket: number,
   result: LoginResultStatus,
 ): LoginMachineState {
-  if (!state.submitting || state.submissionRevision !== ticket) return state;
-  const settled = { ...state, submitting: false, submissionRevision: null, result };
-  if (state.revision !== ticket) return { ...settled, result: null };
+  if (!state.submitting || state.submissionId !== ticket) return state;
+  const settled = {
+    ...state,
+    submitting: false,
+    submissionId: null,
+    submissionRevision: null,
+    result,
+  };
+  if (state.revision !== state.submissionRevision) return { ...settled, result: null };
   switch (result) {
     case 'success':
       return { ...settled, fieldErrors: {}, formError: null, associatedFields: [], focusIntent: null };

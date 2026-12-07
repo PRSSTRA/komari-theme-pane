@@ -2,8 +2,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GlobalLoader } from '../src/canvas/loading-controller';
 import type { DevPreviewBridge, LoadingEffect } from '../src/core/types';
-import { mountLoaderPreview } from '../src/dev/loader-preview';
+import { buildPreviewDetailHistory, createPreviewNode, mountLoaderPreview } from '../src/dev/loader-preview';
 import { MobileDock } from '../src/features/mobile/MobileDock';
+import { createDialogLifecycle } from '../src/features/mobile/dialogLifecycle';
 import { createMobileShell } from '../src/features/mobile/mobileShell';
 import { attachSheetSwipeDismiss } from '../src/features/mobile/useSheetSwipeDismiss';
 
@@ -11,6 +12,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
@@ -23,8 +25,9 @@ function dispatchTouch(
   type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel',
   active: readonly Touch[],
   changed: readonly Touch[] = active,
+  cancelable = true,
 ): TouchEvent {
-  const event = new Event(type, { bubbles: true, cancelable: true }) as TouchEvent;
+  const event = new Event(type, { bubbles: true, cancelable }) as TouchEvent;
   Object.defineProperties(event, {
     touches: { value: active as unknown as TouchList },
     changedTouches: { value: changed as unknown as TouchList },
@@ -33,7 +36,10 @@ function dispatchTouch(
   return event;
 }
 
-function sheetHarness(onDismiss = vi.fn()) {
+function sheetHarness(
+  onDismiss = vi.fn(),
+  enabled?: boolean | (() => boolean),
+) {
   const modal = document.createElement('div');
   const panel = document.createElement('div');
   const handle = document.createElement('div');
@@ -48,6 +54,7 @@ function sheetHarness(onDismiss = vi.fn()) {
     modal,
     getScrollElement: () => content,
     onDismiss,
+    enabled,
   });
   return { modal, panel, handle, content, onDismiss, controller };
 }
@@ -93,6 +100,18 @@ describe('MobileDock', () => {
     expect(stage.dataset.mobileTab).toBe('nodes');
     expect(view.container.querySelector<HTMLButtonElement>('[data-dock-tab="overview"]')?.hidden).toBe(true);
     shell.dispose();
+  });
+
+  it('scrolls the active home tab to the top and respects reduced motion', () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    const media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
+    const view = render(<MobileDock tab="nodes" overviewMode="inline" onTabChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '节点' }));
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'smooth' });
+    media.mockReturnValue({ matches: true } as MediaQueryList);
+    fireEvent.click(screen.getByRole('button', { name: '节点' }));
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'auto' });
+    view.unmount();
   });
 });
 
@@ -169,10 +188,45 @@ describe('sheet swipe dismissal', () => {
     expect(harness.panel.style.transform).toContain('60px');
     harness.controller.dispose();
   });
+
+  it('cancels a drag when disabled before release and clears every gesture style', () => {
+    let enabled = true;
+    const harness = sheetHarness(vi.fn(), () => enabled);
+    dispatchTouch(harness.handle, 'touchstart', [touch(6, 0, 0, harness.handle)]);
+    dispatchTouch(harness.handle, 'touchmove', [touch(6, 0, 220, harness.handle)]);
+    enabled = false;
+    dispatchTouch(harness.handle, 'touchend', [], [touch(6, 0, 220, harness.handle)]);
+    expect(harness.onDismiss).not.toHaveBeenCalled();
+    expect(harness.controller.state()).toBe('idle');
+    expect(harness.panel.style.transform).toBe('');
+    expect(harness.panel.style.transition).toBe('');
+    expect(harness.modal.hasAttribute('data-dragging')).toBe(false);
+    harness.controller.dispose();
+  });
+
+  it('cancels a non-cancelable continuation and releases the inner scroll lock', () => {
+    const harness = sheetHarness();
+    harness.content.style.overflowY = 'auto';
+    Object.defineProperties(harness.content, {
+      scrollHeight: { configurable: true, value: 600 },
+      clientHeight: { configurable: true, value: 200 },
+    });
+    dispatchTouch(harness.content, 'touchstart', [touch(7, 0, 0, harness.content)]);
+    dispatchTouch(harness.content, 'touchmove', [touch(7, 0, 80, harness.content)]);
+    expect(harness.content.style.overflowY).toBe('hidden');
+    dispatchTouch(harness.content, 'touchmove', [touch(7, 0, 120, harness.content)], undefined, false);
+    expect(harness.controller.state()).toBe('idle');
+    expect(harness.content.style.overflowY).toBe('auto');
+    expect(harness.panel.style.transform).toBe('');
+    expect(harness.panel.style.transition).toBe('');
+    expect(harness.onDismiss).not.toHaveBeenCalled();
+    harness.controller.dispose();
+  });
 });
 
 describe('mobile shell lifecycle', () => {
   it('tracks viewport changes, restores sheet focus, and detaches all listeners', () => {
+    vi.useFakeTimers();
     const stage = document.createElement('div');
     const dock = document.createElement('nav');
     const surface = document.createElement('div');
@@ -200,6 +254,8 @@ describe('mobile shell lifecycle', () => {
     shell.openSheet(sheet, invoker);
     field.focus();
     shell.closeSheet(sheet);
+    expect(document.activeElement).toBe(field);
+    vi.advanceTimersByTime(170);
     expect(document.activeElement).toBe(invoker);
 
     shell.setDockHidden(true);
@@ -209,6 +265,126 @@ describe('mobile shell lifecycle', () => {
     matches = false;
     media.dispatchEvent(new Event('change'));
     expect(stage.hasAttribute('data-mobile-app')).toBe(false);
+  });
+
+  it('keeps a reopened presentation safe from the previous native close event', () => {
+    vi.useFakeTimers();
+    const dialog = document.createElement('dialog');
+    const panel = document.createElement('div');
+    const field = document.createElement('input');
+    const firstInvoker = document.createElement('button');
+    const secondInvoker = document.createElement('button');
+    panel.append(field);
+    dialog.append(panel);
+    document.body.append(firstInvoker, secondInvoker, dialog);
+    const onRequestClose = vi.fn();
+    vi.spyOn(dialog, 'close').mockImplementation(() => dialog.removeAttribute('open'));
+    const lifecycle = createDialogLifecycle({
+      dialog,
+      panel,
+      onRequestClose,
+      initialFocus: () => field,
+    });
+    lifecycle.present(firstInvoker);
+    lifecycle.dismiss();
+    expect(dialog.dataset.open).toBe('false');
+    expect(dialog.open).toBe(true);
+    vi.advanceTimersByTime(170);
+    expect(dialog.open).toBe(false);
+    lifecycle.present(secondInvoker);
+    field.focus();
+    dialog.dispatchEvent(new Event('close'));
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(field);
+    expect(onRequestClose).not.toHaveBeenCalled();
+    lifecycle.dispose();
+  });
+
+  it('uses the iOS show path, viewport variables and reversible background inerting', () => {
+    vi.useFakeTimers();
+    const viewport = new EventTarget() as VisualViewport;
+    Object.defineProperties(viewport, {
+      height: { configurable: true, value: 500 },
+      pageTop: { configurable: true, value: 120 },
+      offsetTop: { configurable: true, value: 20 },
+    });
+    vi.stubGlobal('visualViewport', viewport);
+    const stage = document.createElement('div');
+    const main = document.createElement('main');
+    const dialog = document.createElement('dialog');
+    const panel = document.createElement('div');
+    const invoker = document.createElement('button');
+    const unrelated = document.createElement('dialog');
+    stage.id = 'sg-stage';
+    dialog.append(panel);
+    stage.append(main, dialog, unrelated);
+    document.body.append(invoker, stage);
+    const media = new EventTarget() as MediaQueryList;
+    Object.defineProperties(media, {
+      matches: { value: true },
+      media: { value: '(test)' },
+    });
+    const show = vi.spyOn(dialog, 'show');
+    const showModal = vi.spyOn(dialog, 'showModal');
+    const shell = createMobileShell({ stage, mediaQuery: media, isIOSSafari: true });
+    invoker.focus();
+    shell.openSheet(dialog, invoker);
+    expect(show).toHaveBeenCalledOnce();
+    expect(showModal).not.toHaveBeenCalled();
+    expect(main.inert).toBe(true);
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.style.getPropertyValue('--sg-ios-sheet-vh')).toBe('500px');
+    expect(dialog.style.getPropertyValue('--sg-ios-sheet-top')).toBe('120px');
+    shell.closeSheet(dialog);
+    vi.runAllTimers();
+    expect(main.inert).toBe(false);
+    expect(dialog.hasAttribute('aria-modal')).toBe(false);
+    expect(document.activeElement).toBe(invoker);
+    unrelated.setAttribute('open', '');
+    shell.dispose();
+    expect(unrelated.open).toBe(true);
+  });
+
+  it('hides on downward scroll, reveals upward and at the top, then detaches the listener', () => {
+    const stage = document.createElement('div');
+    const dock = document.createElement('nav');
+    const surface = document.createElement('div');
+    surface.className = 'sg-mobile-dock-surface';
+    dock.append(surface);
+    document.body.append(stage, dock);
+    const media = new EventTarget() as MediaQueryList;
+    Object.defineProperties(media, {
+      matches: { value: true },
+      media: { value: '(test)' },
+    });
+    let scrollY = 0;
+    let frame: FrameRequestCallback | undefined;
+    Object.defineProperty(window, 'scrollY', { configurable: true, get: () => scrollY });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 1_600 });
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frame = callback;
+      return 1;
+    });
+    const shell = createMobileShell({ stage, dock, mediaQuery: media });
+    scrollY = 100;
+    window.dispatchEvent(new Event('scroll'));
+    frame?.(0);
+    expect(dock.dataset.dockHidden).toBe('true');
+    scrollY = 60;
+    window.dispatchEvent(new Event('scroll'));
+    frame?.(0);
+    expect(dock.dataset.dockHidden).toBe('false');
+    shell.setDockHidden(true);
+    scrollY = 0;
+    window.dispatchEvent(new Event('scroll'));
+    frame?.(0);
+    expect(dock.dataset.dockHidden).toBe('false');
+    shell.dispose();
+    frame = undefined;
+    scrollY = 100;
+    window.dispatchEvent(new Event('scroll'));
+    expect(frame).toBeUndefined();
   });
 });
 
@@ -292,5 +468,23 @@ describe('isolated loader preview', () => {
     expect(bridge.setEmbeddedActive).toHaveBeenLastCalledWith(false);
     expect(releaseBridge).toHaveBeenCalledOnce();
     expect(document.querySelector('#sg-loader-preview-dock')).toBeNull();
+  });
+
+  it('uses normalized MiB/s preview speeds and complete load and ping history shapes', () => {
+    const previewNode = createPreviewNode();
+    expect(previewNode.netIn).toBe(2.4);
+    expect(previewNode.netOut).toBe(1.1);
+    const history = buildPreviewDetailHistory(6) as {
+      load: { sample: (count: number) => { up: number[]; down: number[] } };
+      ping: {
+        series: Array<{ recordTimesOnly: boolean }>;
+        sample: (count: number) => { series: Array<{ recordTimesOnly: boolean }> };
+      };
+    };
+    const load = history.load.sample(8);
+    expect(load.up).toHaveLength(8);
+    expect(load.down).toHaveLength(8);
+    expect(history.ping.series.every((series) => series.recordTimesOnly === false)).toBe(true);
+    expect(history.ping.sample(8).series.every((series) => series.recordTimesOnly === false)).toBe(true);
   });
 });

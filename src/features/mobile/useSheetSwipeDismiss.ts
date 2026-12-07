@@ -161,6 +161,18 @@ export function attachSheetSwipeDismiss(
     panel.style.transform = `translate3d(0, ${currentY}px, 0)`;
     setBackdropProgress(currentY);
   };
+  const cancelGesture = (): void => {
+    mode = 'idle';
+    touchId = null;
+    currentY = 0;
+    scrollAncestors = [];
+    samples = [];
+    clearSettle();
+    unlockScroll();
+    clearBackdrop();
+    panel.style.transition = '';
+    panel.style.transform = '';
+  };
 
   const finishGesture = (cancelled = false): void => {
     const dragging = mode === 'drag';
@@ -205,7 +217,7 @@ export function attachSheetSwipeDismiss(
 
   const onTouchStart = (event: TouchEvent): void => {
     if (!isEnabled(options.enabled) || event.touches.length !== 1 || nativeInputTarget(event.target)) {
-      if (mode === 'drag') finishGesture(true);
+      cancelGesture();
       return;
     }
     const touch = event.touches[0];
@@ -227,9 +239,9 @@ export function attachSheetSwipeDismiss(
   };
 
   const onTouchMove = (event: TouchEvent): void => {
-    if (touchId === null || !isEnabled(options.enabled) || mode === 'idle' || mode === 'ignore') return;
-    if (event.touches.length > 1) {
-      finishGesture(true);
+    if (touchId === null || mode === 'idle' || mode === 'ignore') return;
+    if (!isEnabled(options.enabled) || !event.cancelable || event.touches.length > 1) {
+      cancelGesture();
       return;
     }
     const touch = touchById(event.touches, touchId);
@@ -249,8 +261,8 @@ export function attachSheetSwipeDismiss(
       }
       if (Math.abs(dy) < 1.5) return;
       if (dy > 0 && dy >= Math.abs(dx) && (startedOnHead || (startedAtTop && ancestorsAtTop()))) {
-        if (event.cancelable) event.preventDefault();
-        enterDrag(startY, time, scroll, !event.cancelable);
+        event.preventDefault();
+        enterDrag(startY, time, scroll, !startedOnHead);
         applyDrag(touch.clientY, time);
         return;
       }
@@ -262,20 +274,24 @@ export function attachSheetSwipeDismiss(
     }
     if (mode === 'scroll') {
       if (stepY > 0 && Math.abs(stepY) >= Math.abs(stepX) && ancestorsAtTop()) {
-        if (event.cancelable) event.preventDefault();
-        enterDrag(touch.clientY, time, scroll, !event.cancelable);
+        event.preventDefault();
+        enterDrag(touch.clientY, time, scroll, true);
       }
       return;
     }
     if (mode === 'drag') {
-      if (event.cancelable) event.preventDefault();
+      event.preventDefault();
       applyDrag(touch.clientY, time);
     }
   };
 
   const onTouchEnd = (event: TouchEvent): void => {
     if (touchId === null || !touchById(event.changedTouches, touchId)) return;
-    finishGesture(event.type === 'touchcancel');
+    if (event.type === 'touchcancel' || !isEnabled(options.enabled)) {
+      cancelGesture();
+      return;
+    }
+    finishGesture();
   };
 
   panel.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -286,22 +302,14 @@ export function attachSheetSwipeDismiss(
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
-    if (mode === 'drag') finishGesture(true);
+    cancelGesture();
     panel.removeEventListener('touchstart', onTouchStart);
     panel.removeEventListener('touchmove', onTouchMove);
     panel.removeEventListener('touchend', onTouchEnd);
     panel.removeEventListener('touchcancel', onTouchEnd);
-    clearSettle();
-    unlockScroll();
-    clearBackdrop();
-    panel.style.transition = '';
-    panel.style.transform = '';
-    mode = 'idle';
-    touchId = null;
-    samples = [];
   };
 
-  return { state: () => mode, cancel: () => finishGesture(true), dispose };
+  return { state: () => mode, cancel: cancelGesture, dispose };
 }
 
 export function useSheetSwipeDismiss(options: SheetSwipeDismissOptions | null): void {

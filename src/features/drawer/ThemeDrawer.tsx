@@ -7,13 +7,16 @@ import { saveThemeSettings } from '../../core/komari';
 import {
   cacheLoadingEffect,
   mergeDisplayPreferences,
+  readPreferences,
   restoreSiteDisplayDefaults,
+  writePreferences,
   type DisplayPreferenceOverrides,
 } from '../../core/preferences';
 import type {
   DisplayPreferences,
   LangCode,
   LoadingEffect,
+  MapOverlapMode,
   NormalizedNode,
   RawThemeSettings,
   SiteManagedSettings,
@@ -22,6 +25,7 @@ import { Icon } from '../../ui/icons';
 import { GlassSwitch } from '../../ui/primitives';
 import { TactileButton } from '../../ui/tactile';
 import { PinnedNodesList } from './PinnedNodesList';
+import { createDialogLifecycle, type DialogLifecycleController } from '../mobile/dialogLifecycle';
 
 export interface ThemeDrawerProps {
   readonly open: boolean;
@@ -33,9 +37,11 @@ export interface ThemeDrawerProps {
   readonly lang?: LangCode;
   readonly mobileAppMode?: boolean;
   readonly mobileWordmarkDefault?: boolean;
+  readonly mapOverlapMode?: MapOverlapMode;
   readonly onOpenChange: (open: boolean) => void;
   readonly onDisplayChange?: (changes: DisplayPreferenceOverrides) => void;
   readonly onLoadingEffectChange?: (effect: LoadingEffect) => void;
+  readonly onMapOverlapModeChange?: (mode: MapOverlapMode) => void;
   readonly onRestoreDefaults?: () => void;
   readonly saveSettings?: typeof saveThemeSettings;
   readonly onSettingsSaved?: (changes: RawThemeSettings) => void;
@@ -86,9 +92,11 @@ export function ThemeDrawer({
   lang = 'zh-CN',
   mobileAppMode = false,
   mobileWordmarkDefault = false,
+  mapOverlapMode,
   onOpenChange,
   onDisplayChange,
   onLoadingEffectChange,
+  onMapOverlapModeChange,
   onRestoreDefaults,
   saveSettings = saveThemeSettings,
   onSettingsSaved,
@@ -96,79 +104,54 @@ export function ThemeDrawer({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
-  const invokerRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef(false);
+  const lifecycleRef = useRef<DialogLifecycleController | null>(null);
+  const initializedOpenRef = useRef(false);
   const onOpenChangeRef = useRef(onOpenChange);
   const [display, setDisplay] = useState(displayPreferences);
   const [managed, setManaged] = useState<ManagedDraft>(() => draftFrom(settings, mobileWordmarkDefault));
+  const [overlapMode, setOverlapMode] = useState<MapOverlapMode>(() => storedOverlapMode(mapOverlapMode));
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
   onOpenChangeRef.current = onOpenChange;
 
   useEffect(() => {
-    if (!open) return;
-    setDisplay(displayPreferences);
-    setManaged(draftFrom(settings, mobileWordmarkDefault));
-    setStatus('');
-  }, [open, displayPreferences, settings, mobileWordmarkDefault]);
+    if (open && !initializedOpenRef.current) {
+      setDisplay(displayPreferences);
+      setManaged(draftFrom(settings, mobileWordmarkDefault));
+      setOverlapMode(storedOverlapMode(mapOverlapMode));
+      setStatus('');
+    }
+    initializedOpenRef.current = open;
+  }, [open]);
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      if (!wasOpenRef.current) {
-        invokerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      }
-      if (!dialog.open) {
-        try {
-          if (typeof dialog.showModal === 'function') dialog.showModal();
-          else dialog.setAttribute('open', '');
-        } catch {
-          dialog.setAttribute('open', '');
-        }
-      }
-    } else if (wasOpenRef.current) {
-      if (dialog.open) {
-        if (typeof dialog.close === 'function') dialog.close();
-        else dialog.removeAttribute('open');
-      }
-      dialog.returnValue = '';
-      invokerRef.current?.focus();
-      invokerRef.current = null;
-    }
-    wasOpenRef.current = open;
-  }, [open]);
+    if (open) setDisplay(displayPreferences);
+  }, [open, displayPreferences]);
+
 
   useEffect(() => {
     const dialog = dialogRef.current;
     const panel = panelRef.current;
     if (!dialog || !panel) return;
-    let pressedOutside = false;
-    const outside = (event: PointerEvent): boolean => {
-      if (panel.contains(event.target instanceof Node ? event.target : null)) return false;
-      const rect = panel.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) return true;
-      return event.clientX < rect.left || event.clientX > rect.right
-        || event.clientY < rect.top || event.clientY > rect.bottom;
-    };
-    const cancel = (event: Event): void => { event.preventDefault(); onOpenChangeRef.current(false); };
-    const close = (): void => { dialog.returnValue = ''; onOpenChangeRef.current(false); };
-    const pointerDown = (event: PointerEvent): void => { pressedOutside = outside(event); };
-    const pointerUp = (event: PointerEvent): void => {
-      if (pressedOutside && outside(event)) onOpenChangeRef.current(false);
-      pressedOutside = false;
-    };
-    dialog.addEventListener('cancel', cancel);
-    dialog.addEventListener('close', close);
-    dialog.addEventListener('pointerdown', pointerDown);
-    dialog.addEventListener('pointerup', pointerUp);
+    const lifecycle = createDialogLifecycle({
+      dialog,
+      panel,
+      onRequestClose: () => onOpenChangeRef.current(false),
+      initialFocus: () => document.getElementById('btn-drawer-close'),
+    });
+    lifecycleRef.current = lifecycle;
     return () => {
-      dialog.removeEventListener('cancel', cancel);
-      dialog.removeEventListener('close', close);
-      dialog.removeEventListener('pointerdown', pointerDown);
-      dialog.removeEventListener('pointerup', pointerUp);
+      lifecycleRef.current = null;
+      lifecycle.dispose();
     };
   }, []);
+
+  useEffect(() => {
+    const lifecycle = lifecycleRef.current;
+    if (!lifecycle) return;
+    if (open) lifecycle.present();
+    else lifecycle.dismiss();
+  }, [open]);
 
   useEffect(() => {
     if (!open || !previewRef.current) return;
@@ -183,8 +166,11 @@ export function ThemeDrawer({
   };
   const selectEffect = (effect: LoadingEffect): void => {
     setManaged((current) => ({ ...current, loadingEffect: effect }));
-    cacheLoadingEffect(effect);
-    onLoadingEffectChange?.(effect);
+  };
+  const selectOverlapMode = (mode: MapOverlapMode): void => {
+    setOverlapMode(mode);
+    writePreferences({ mapOverlapMode: mode });
+    onMapOverlapModeChange?.(mode);
   };
   const restoreDefaults = (): void => {
     const restored = mergeDisplayPreferences(siteDefaults, {}, mobileAppMode, mobileWordmarkDefault);
@@ -206,6 +192,8 @@ export function ThemeDrawer({
     };
     try {
       await saveSettings(changes);
+      cacheLoadingEffect(managed.loadingEffect);
+      onLoadingEffectChange?.(managed.loadingEffect);
       onSettingsSaved?.(changes);
       setStatus(bilingual(lang, '主题配置已保存。', 'Theme settings saved.'));
     } catch {
@@ -224,7 +212,7 @@ export function ThemeDrawer({
             <Icon name="sliders" class="h-3.5 w-3.5 shrink-0" />
             {bilingual(lang, '主题配置', 'Theme settings')}
           </h1>
-          <TactileButton type="button" class="sg-touch-close rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
+          <TactileButton id="btn-drawer-close" type="button" class="sg-touch-close rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
             <Icon name="close" class="h-4 w-4" />
           </TactileButton>
         </div>
@@ -246,6 +234,16 @@ export function ThemeDrawer({
             </div>
             <label class="flex items-center justify-between gap-3" for="drawer-refresh"><span id="drawer-refresh-label">{bilingual(lang, '刷新间隔（秒）', 'Refresh interval (s)')}</span><input id="drawer-refresh" type="number" min={0} max={60} value={display.refresh_interval} class="rounded-lg border h-8 w-20 px-2 text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onChange={(event) => { const value = Number(event.currentTarget.value); if (Number.isInteger(value) && (value === 0 || value >= 1 && value <= 60)) updateDisplay({ refresh_interval: value }); }} /></label>
             {BOOLEAN_PREFERENCES.map((item) => <SwitchRow key={item.key} id={`drawer-${item.key}`} checked={display[item.key]} label={bilingual(lang, item.zh, item.en)} onChange={(checked) => updateDisplay({ [item.key]: checked })} />)}
+            <div class="space-y-1.5">
+              <span id="drawer-map-overlap-label" class="block text-[11px]">{bilingual(lang, '同区策略', 'Overlap strategy')}</span>
+              <div role="group" aria-labelledby="drawer-map-overlap-label" class="grid grid-cols-2 gap-2">
+                {(['cluster', 'spread'] as const).map((mode) => (
+                  <button key={mode} type="button" data-overlap={mode} aria-pressed={overlapMode === mode} class="rounded-lg border h-8 px-2 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => selectOverlapMode(mode)}>
+                    {mode === 'cluster' ? bilingual(lang, '聚合', 'Cluster') : bilingual(lang, '微散开', 'Spread')}
+                  </button>
+                ))}
+              </div>
+            </div>
           </section>
 
           <section class="border space-y-2.5 rounded-md p-3.5" aria-labelledby="loading-effect-title">
@@ -278,6 +276,11 @@ function SelectField({ id, label, value, options, onChange }: { readonly id: str
 
 function draftFrom(settings: SiteManagedSettings, mobileWordmark: boolean): ManagedDraft {
   return { heroTitle: settings.hero_title, featuredNodes: settings.featured_nodes, siteNotice: settings.site_notice, loadingEffect: settings.loading_effect, mobileWordmark };
+}
+
+function storedOverlapMode(value?: MapOverlapMode): MapOverlapMode {
+  if (value) return value;
+  return readPreferences().mapOverlapMode === 'spread' ? 'spread' : 'cluster';
 }
 
 export default ThemeDrawer;
