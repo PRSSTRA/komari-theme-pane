@@ -1,0 +1,239 @@
+import { clamp, sgSmoothstep } from './easing';
+import { sampleWorldLand } from '../data/world-mask';
+
+export const PATTERN_WAVES = {
+  spacing: 5,
+  markSize: 0.95,
+  depth: 0.95,
+  shine: 0.75,
+  scale: 3,
+  fadeSize: 0.45,
+} as const;
+
+export interface SolarSubpoint {
+  readonly declRad: number;
+  readonly subsolarLngRad: number;
+}
+
+export interface PatternWavesField {
+  readonly key: string;
+  readonly width: number;
+  readonly height: number;
+  readonly mapX: number;
+  readonly mapY: number;
+  readonly mapW: number;
+  readonly mapH: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly originX: number;
+  readonly originY: number;
+  readonly pitch: number;
+  readonly land: Float32Array;
+  readonly dayFactor: Float32Array;
+  readonly sunDome: Float32Array;
+  readonly termGlow: Float32Array;
+  readonly emphasis: Float32Array;
+  readonly fade: Float32Array;
+  readonly lift: Float32Array;
+}
+
+type Gradient = readonly [number, number, number];
+
+let cachedField: PatternWavesField | null = null;
+
+function scramble3(ix: number, iy: number, iz: number): Gradient {
+  let x = (Math.imul((ix + 4096) | 0, 1_664_525) + 1_013_904_223) >>> 0;
+  let y = (Math.imul((iy + 4096) | 0, 1_664_525) + 1_013_904_223) >>> 0;
+  let z = (Math.imul((iz + 4096) | 0, 1_664_525) + 1_013_904_223) >>> 0;
+  x = (x + Math.imul(y, z)) >>> 0;
+  y = (y + Math.imul(z, x)) >>> 0;
+  z = (z + Math.imul(x, y)) >>> 0;
+  x = (x ^ (x >>> 16)) >>> 0;
+  y = (y ^ (y >>> 16)) >>> 0;
+  z = (z ^ (z >>> 16)) >>> 0;
+  x = (x + Math.imul(y, z)) >>> 0;
+  y = (y + Math.imul(z, x)) >>> 0;
+  z = (z + Math.imul(x, y)) >>> 0;
+  return [
+    (x & 65_535) / 32_767.5 - 1,
+    (y & 65_535) / 32_767.5 - 1,
+    (z & 65_535) / 32_767.5 - 1,
+  ];
+}
+
+function dotLattice(
+  ix: number,
+  iy: number,
+  iz: number,
+  fx: number,
+  fy: number,
+  fz: number,
+): number {
+  const gradient = scramble3(ix, iy, iz);
+  return gradient[0] * fx + gradient[1] * fy + gradient[2] * fz;
+}
+
+export function pwGradientNoise(px: number, py: number, pz: number): number {
+  const ix = Math.floor(px);
+  const iy = Math.floor(py);
+  const iz = Math.floor(pz);
+  const fx = px - ix;
+  const fy = py - iy;
+  const fz = pz - iz;
+  const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+  const uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+  const uz = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
+  const n000 = dotLattice(ix, iy, iz, fx, fy, fz);
+  const n100 = dotLattice(ix + 1, iy, iz, fx - 1, fy, fz);
+  const n010 = dotLattice(ix, iy + 1, iz, fx, fy - 1, fz);
+  const n110 = dotLattice(ix + 1, iy + 1, iz, fx - 1, fy - 1, fz);
+  const n001 = dotLattice(ix, iy, iz + 1, fx, fy, fz - 1);
+  const n101 = dotLattice(ix + 1, iy, iz + 1, fx - 1, fy, fz - 1);
+  const n011 = dotLattice(ix, iy + 1, iz + 1, fx, fy - 1, fz - 1);
+  const n111 = dotLattice(ix + 1, iy + 1, iz + 1, fx - 1, fy - 1, fz - 1);
+  const nx00 = n000 + (n100 - n000) * ux;
+  const nx10 = n010 + (n110 - n010) * ux;
+  const nx01 = n001 + (n101 - n001) * ux;
+  const nx11 = n011 + (n111 - n011) * ux;
+  const nxy0 = nx00 + (nx10 - nx00) * uy;
+  const nxy1 = nx01 + (nx11 - nx01) * uy;
+  return nxy0 + (nxy1 - nxy0) * uz;
+}
+
+export function getSolarSubpoint(nowMs: number): SolarSubpoint {
+  const date = new Date(nowMs);
+  const yearStart = Date.UTC(date.getUTCFullYear(), 0, 0);
+  const dayOfYear = (nowMs - yearStart) / 86_400_000;
+  const declRad = (-23.44 * Math.PI / 180)
+    * Math.cos(2 * Math.PI * (dayOfYear + 10) / 365);
+  const utcHours = date.getUTCHours() + date.getUTCMinutes() / 60
+    + date.getUTCSeconds() / 3600;
+  const longitude = ((12 - utcHours) * 15 + 540) % 360 - 180;
+  return { declRad, subsolarLngRad: longitude * Math.PI / 180 };
+}
+
+export function clearPatternWavesFieldCache(): void {
+  cachedField = null;
+}
+
+export function ensurePatternWavesField(
+  width: number,
+  height: number,
+  isLight: boolean,
+  showTerminator: boolean,
+  nowMs = Date.now(),
+): PatternWavesField {
+  const minuteBucket = showTerminator ? Math.floor(nowMs / 60_000) : 0;
+  const key = `${Math.round(width)}x${Math.round(height)}:${isLight ? 'L' : 'D'}:${showTerminator ? 'T' : 'F'}:${minuteBucket}`;
+  if (cachedField?.key === key) return cachedField;
+
+  const mapAspect = 1024 / 473;
+  const viewAspect = width / Math.max(1, height);
+  const mapH = viewAspect > mapAspect ? height : width / mapAspect;
+  const mapW = viewAspect > mapAspect ? height * mapAspect : width;
+  const mapX = (width - mapW) * 0.5;
+  const mapY = (height - mapH) * 0.5;
+  const pitch = PATTERN_WAVES.spacing;
+  const cols = Math.ceil(width / pitch) + 1;
+  const rows = Math.ceil(height / pitch) + 1;
+  const originX = Math.floor((width - cols * pitch) * 0.5);
+  const originY = Math.floor((height - rows * pitch) * 0.5);
+  const count = cols * rows;
+  const land = new Float32Array(count);
+  const sinAltitude = new Float32Array(count);
+  const dayFactor = new Float32Array(count);
+  const sunDome = new Float32Array(count);
+  const termGlow = new Float32Array(count);
+  const emphasis = new Float32Array(count);
+  const fade = new Float32Array(count);
+  const lift = new Float32Array(count);
+  const { declRad, subsolarLngRad } = getSolarSubpoint(nowMs);
+  const sinDecl = Math.sin(declRad);
+  const cosDecl = Math.cos(declRad);
+  const noiseUnit = 520 * PATTERN_WAVES.scale;
+
+  for (let row = 0; row < rows; row += 1) {
+    const y = originY + (row + 0.5) * pitch;
+    const yGl = height - y;
+    const v = (y - mapY) / mapH;
+    const latitude = clamp((26.807 - v * 48) / 0.3259, -85, 85);
+    const latitudeRad = latitude * Math.PI / 180;
+    const sinLat = Math.sin(latitudeRad);
+    const cosLat = Math.cos(latitudeRad);
+    const longitudeFactor = 1 - 0.11 * Math.pow(latitude / 90, 2);
+    for (let column = 0; column < cols; column += 1) {
+      const x = originX + (column + 0.5) * pitch;
+      const u = (x - mapX) / mapW;
+      const index = row * cols + column;
+      const noise = pwGradientNoise(
+        ((x - 0.5 * width) / noiseUnit) * 2.4,
+        ((yGl - 0.5 * height) / noiseUnit) * 2.4,
+        0,
+      );
+      land[index] = sampleWorldLand(u, v);
+      fade[index] = sgSmoothstep(0, PATTERN_WAVES.fadeSize, yGl / height);
+      if (showTerminator) {
+        const longitude = (u * 104 - 42.323) / (0.3108 * longitudeFactor) * Math.PI / 180;
+        const raw = sinLat * sinDecl + cosLat * cosDecl * Math.cos(longitude - subsolarLngRad);
+        sinAltitude[index] = raw + noise * 0.008;
+      } else {
+        dayFactor[index] = 0.5 + noise * 0.18;
+        lift[index] = clamp(noise * 0.08 * PATTERN_WAVES.depth, -0.14, 0.14);
+      }
+    }
+  }
+
+  if (showTerminator) computeTerminator(
+    cols, rows, isLight, sinAltitude, dayFactor, sunDome, termGlow, emphasis, lift,
+  );
+  cachedField = {
+    key, width, height, mapX, mapY, mapW, mapH, cols, rows, originX, originY, pitch,
+    land, dayFactor, sunDome, termGlow, emphasis, fade, lift,
+  };
+  return cachedField;
+}
+
+function computeTerminator(
+  cols: number,
+  rows: number,
+  isLight: boolean,
+  sinAltitude: Float32Array,
+  dayFactor: Float32Array,
+  sunDome: Float32Array,
+  termGlow: Float32Array,
+  emphasis: Float32Array,
+  lift: Float32Array,
+): void {
+  const shineScale = clamp(PATTERN_WAVES.shine / 0.75, 0.2, 2);
+  const coreWidth = isLight ? 0.95 : 1;
+  const haloWidth = isLight ? 2.1 : 2.5;
+  const haloStrength = isLight ? 0.22 : 0.24;
+  for (let row = 0; row < rows; row += 1) {
+    const up = Math.max(0, row - 1);
+    const down = Math.min(rows - 1, row + 1);
+    for (let column = 0; column < cols; column += 1) {
+      const left = Math.max(0, column - 1);
+      const right = Math.min(cols - 1, column + 1);
+      const index = row * cols + column;
+      const altitude = sinAltitude[index]!;
+      const dx = (sinAltitude[row * cols + right]! - sinAltitude[row * cols + left]!)
+        * (column > 0 && column < cols - 1 ? 0.5 : 1);
+      const dy = (sinAltitude[down * cols + column]! - sinAltitude[up * cols + column]!)
+        * (row > 0 && row < rows - 1 ? 0.5 : 1);
+      const distance = altitude / Math.max(Math.hypot(dx, dy), 0.0045);
+      const core = Math.exp(-Math.pow(distance / coreWidth, 2));
+      const glow = clamp(
+        (core + Math.exp(-Math.pow(distance / haloWidth, 2)) * haloStrength) * shineScale,
+      );
+      dayFactor[index] = sgSmoothstep(-2.4, 3.4, distance);
+      sunDome[index] = Math.pow(clamp(altitude), 0.85);
+      termGlow[index] = glow;
+      emphasis[index] = clamp(core * (isLight ? 1.25 : 1.15) * shineScale);
+      lift[index] = clamp(
+        (glow * 0.24 + (dayFactor[index]! - 0.5) * 0.14) * PATTERN_WAVES.depth,
+        -0.38,
+        0.38,
+      );
+    }
+  }
+}
