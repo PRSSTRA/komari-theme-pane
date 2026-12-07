@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'preact/compat';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createGlobalLoader, type GlobalLoader } from './canvas/loading-controller';
 import type { LoadHistory, PingHistory } from './core/history';
+import { bilingual } from './core/i18n';
 import { saveThemeSettings } from './core/komari';
 import { readPreferences, writePreferences } from './core/preferences';
 import {
@@ -10,6 +11,7 @@ import {
   createDevPreviewBridge,
   detailHours,
   detailTab,
+  detailRouteMissing,
   displayOverrides,
   dispose,
   group,
@@ -268,7 +270,10 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
             </div>
             <ToolbarControls />
           </div>
-          <NodesSection onOpenDetail={openNode} onLogin={openAuth} />
+          <p id="detail-route-status" role="status" class="px-4 pb-3 text-xs text-muted-foreground empty:sr-only">
+            {detailRouteMissing.value ? bilingual(lang.value, '找不到该节点。', 'Node not found.') : ''}
+          </p>
+          <NodesSection onOpenDetail={openNode} />
         </section>
       </main>
       <footer class="km-footer mt-auto px-5 py-5 sm:px-7">

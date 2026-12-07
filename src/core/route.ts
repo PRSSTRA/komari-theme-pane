@@ -8,7 +8,7 @@ export interface InstanceRouter {
 }
 
 export interface InstanceRouterOptions {
-  onChange: (nodeId: string | null) => void;
+  onChange: (nodeId: string | null | undefined) => void;
   basePath?: string;
   target?: Window;
 }
@@ -26,15 +26,19 @@ function basePrefix(basePath: string): string {
   return trimmed === '' ? '' : trimmed;
 }
 
-export function parseInstancePath(pathname: string, basePath = '/'): string | null {
+function resolveInstancePath(pathname: string, basePath: string): string | null | undefined {
   const prefix = basePrefix(basePath).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const match = new RegExp(`^${prefix}/instance/([^/]+)/?$`).exec(pathname);
   if (!match?.[1]) return null;
   try {
     return decodeURIComponent(match[1]);
   } catch {
-    return null;
+    return undefined; // Detail path with invalid encoding, rather than the home route.
   }
+}
+
+export function parseInstancePath(pathname: string, basePath = '/'): string | null {
+  return resolveInstancePath(pathname, basePath) ?? null;
 }
 
 export function buildInstancePath(
@@ -57,9 +61,9 @@ export function createInstanceRouter(options: InstanceRouterOptions): InstanceRo
   const basePath = options.basePath ?? '/';
   const current = (): string | null => parseInstancePath(target.location.pathname, basePath);
   const sync = (): string | null => {
-    const nodeId = current();
+    const nodeId = resolveInstancePath(target.location.pathname, basePath);
     options.onChange(nodeId);
-    return nodeId;
+    return nodeId ?? null;
   };
   const replace = (nodeId: string | null): void => {
     target.history.replaceState(

@@ -1,13 +1,12 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
-import { appearance, lang, loggedIn, resolvedTheme, setAppearance, setLanguage, setLoggedIn, toggleModal } from '../../core/store';
+import { appearance, lang, loggedIn, resolvedTheme, setAppearance, setLanguage, toggleModal } from '../../core/store';
 import { Icon } from '../../ui/icons';
 import { TactileButton } from '../../ui/tactile';
 import { ProbeStatusPopover } from './ProbeStatusPopover';
 
 export interface NavbarProps {
   probe?: ComponentChildren;
-  onLogout?: () => void | Promise<void>;
   onOpenManaged?: (invoker: HTMLButtonElement) => void;
   onOpenAuth?: (invoker: HTMLButtonElement) => void;
 }
@@ -73,7 +72,7 @@ function useNavbarFitter() {
   return { headerRef, controlsRef };
 }
 
-export function Navbar({ probe, onLogout, onOpenManaged, onOpenAuth }: NavbarProps) {
+export function Navbar({ probe, onOpenManaged, onOpenAuth }: NavbarProps) {
   const { headerRef, controlsRef } = useNavbarFitter();
   const isZh = lang.value === 'zh-CN';
   const toggleTheme = () => setAppearance(resolvedTheme.value === 'dark' ? 'light' : 'dark');
@@ -83,10 +82,6 @@ export function Navbar({ probe, onLogout, onOpenManaged, onOpenAuth }: NavbarPro
   const managedLabel = isZh ? '主题配置' : 'Theme settings';
   const authLabel = isZh ? '登录 Komari' : 'Sign in to Komari';
   const adminLabel = isZh ? 'Komari 管理后台' : 'Komari Admin';
-  const logout = () => {
-    if (onLogout) void onLogout();
-    else setLoggedIn(false);
-  };
 
   return (
     <header ref={headerRef} data-nav-compact="0" class="km-navbar relative z-30 flex w-full flex-nowrap items-center justify-between gap-2 px-5 pt-4 sm:px-7">
@@ -182,17 +177,6 @@ export function Navbar({ probe, onLogout, onOpenManaged, onOpenAuth }: NavbarPro
           <Icon name="settings" class="h-3.5 w-3.5 shrink-0" />
           <span id="btn-admin-label" class="sg-nav-label">{isZh ? '管理后台' : 'Admin'}</span>
         </a>
-        {loggedIn.value && <TactileButton
-          id="btn-logout"
-          data-slot="button"
-          data-variant="outline"
-          data-tooltip={isZh ? '退出登录' : 'Sign out'}
-          aria-label={isZh ? '退出登录' : 'Sign out'}
-          class={`${labeledNavButton} inline-flex`}
-          onClick={logout}
-        >
-          {isZh ? '退出' : 'Sign out'}
-        </TactileButton>}
       </div>
     </header>
   );

@@ -20,6 +20,7 @@ export const appearance = signal<AppearanceMode>('dark'), lang = signal<LangCode
 export const group = signal('ALL'), search = signal(''), onlyOnline = signal(false);
 export const sortBy = signal<SortKey>('weight'), activePopover = signal<ActivePopover>(null);
 export const activeModal = signal<ActiveModal>(null), selectedNodeId = signal<string | null>(null);
+export const detailRouteMissing = signal(false);
 export const eventFilter = signal<EventFilter>('all'), detailTab = signal<DetailTab>('load');
 export const detailHours = signal<HistoryHours>(6), loggedIn = signal(false), privateSite = signal(false);
 export const connection = signal<ConnectionStatus>('connecting'), loading = signal(true);
@@ -136,16 +137,16 @@ function applySurface(target: Window): void {
   stage?.setAttribute('data-private-locked', String(privateSite.value));
   telemetryWatcher?.setIntervalMs(settings.refresh_interval * 1_000);
 }
-function syncRoute(nodeId: string | null): void {
-  if (nodeId === null) {
-    if (activeModal.value === 'detail') activeModal.value = null;
-    selectedNodeId.value = null;
-  } else if (!nodesReady || privateSite.value) return;
-  else if (nodes.value.some((node) => node.uuid === nodeId)) {
+function syncRoute(nodeId: string | null | undefined): void {
+  detailRouteMissing.value = false;
+  if (nodeId !== null && (!nodesReady || privateSite.value)) return;
+  if (typeof nodeId === 'string' && nodes.value.some((node) => node.uuid === nodeId)) {
     activePopover.value = null; selectedNodeId.value = nodeId; activeModal.value = 'detail';
-  } else {
-    activeModal.value = null; selectedNodeId.value = null; router?.replace(null);
+    return;
   }
+  if (activeModal.value === 'detail') activeModal.value = null;
+  selectedNodeId.value = null;
+  if (nodeId !== null) { router?.replace(null); detailRouteMissing.value = true; }
 }
 function installRuntime(target: Window | null, basePath: string): void {
   runtimeTarget = target;
@@ -221,9 +222,8 @@ export async function bootstrap(options: StoreBootstrapOptions = {}): Promise<bo
       loadingStage.value = 'telemetry';
     });
     cacheLoadingEffect(siteSettings.value.loading_effect, runtimeStorage);
-    nodesReady = true;
-    if (privateSite.value) { clearPrivateData(); loading.value = false; }
-    else { publishNodes(); router?.sync(); startTelemetry(); }
+    if (privateSite.value) clearPrivateData();
+    else { nodesReady = true; publishNodes(); router?.sync(); startTelemetry(); }
     return dashboard.loggedIn;
   } catch (error) {
     controller.abort();
@@ -288,7 +288,7 @@ export function toggleModal(value: Exclude<ActiveModal, null>): void {
 }
 export function openDetail(nodeId: string): boolean {
   if (!nodes.value.some((node) => node.uuid === nodeId)) return false;
-  activePopover.value = null; selectedNodeId.value = nodeId; activeModal.value = 'detail';
+  detailRouteMissing.value = false; activePopover.value = null; selectedNodeId.value = nodeId; activeModal.value = 'detail';
   router?.open(nodeId);
   return true;
 }
@@ -362,7 +362,7 @@ export function registerDevPreviewBridge(bridge: DevPreviewBridge): () => void {
 export function dispose(): void {
   loadVersion++; bootstrapController?.abort();
   bootstrapController = null; bootstrapOptions = null; stopTelemetry();
-  router?.dispose(); router = null;
+  router?.dispose(); router = null; detailRouteMissing.value = false;
   if (mediaQuery && mediaListener) mediaQuery.removeEventListener('change', mediaListener);
   if (runtimeTarget && storageListener) runtimeTarget.removeEventListener('storage', storageListener);
   surfaceEffectDispose?.();

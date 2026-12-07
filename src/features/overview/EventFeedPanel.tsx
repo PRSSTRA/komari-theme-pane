@@ -65,19 +65,12 @@ function severityColor(severity: TelemetryEventItem['severity']): string {
   return 'var(--sg-success)';
 }
 
-function connectionMessage(connection: ConnectionStatus, lang: LangCode): string {
-  switch (connection) {
-    case 'connecting':
-      return bilingual(lang, '正在连接实时遥测…', 'Connecting to live telemetry…');
-    case 'stale':
-      return bilingual(lang, '遥测数据已过期，正在重连', 'Telemetry is stale · Reconnecting');
-    case 'disconnected':
-      return bilingual(lang, '实时遥测连接已断开', 'Live telemetry disconnected');
-    case 'paused':
-      return bilingual(lang, '实时刷新已暂停', 'Live refresh paused');
-    case 'live':
-      return '';
-  }
+export function dashboardConnectionMessage(connection: ConnectionStatus, lang: LangCode, privateSite: boolean, hasNodes: boolean): string {
+  if (privateSite) return bilingual(lang, '登录后查看节点', 'Sign in to view nodes');
+  if (connection === 'paused') return bilingual(lang, '实时刷新已暂停', 'Live refresh paused');
+  if (connection === 'connecting') return bilingual(lang, '正在连接 Komari…', 'Connecting to Komari…');
+  if (hasNodes) return bilingual(lang, '连接中断 · 显示上次数据', 'Connection lost · Showing last data');
+  return bilingual(lang, '未连接到 Komari', 'Not connected to Komari');
 }
 
 export function EventFeedPanel({
@@ -93,12 +86,12 @@ export function EventFeedPanel({
   class: className = 'glass-panel relative flex min-h-0 flex-col overflow-hidden rounded-lg',
   innerClass = 'flex min-h-0 flex-1 flex-col',
 }: EventFeedPanelProps) {
-  const eligible = loggedIn === true ? events : events.filter((item) => item.type !== 'expiring');
+  const eligible = privateSite ? [] : loggedIn === true ? events : events.filter((item) => item.type !== 'expiring');
   const visible = filter === 'alert' ? eligible.filter((item) => item.isAlert) : eligible;
   const alertCount = eligible.filter((item) => item.isAlert).length;
   const showConnection = !privateSite && (connection === 'disconnected' || connection === 'stale'
     || (nodes.length > 0 && connection === 'connecting'));
-  const status = connectionMessage(connection, lang);
+  const status = dashboardConnectionMessage(connection, lang, privateSite, nodes.length > 0);
   const regionByNode = new Map(nodes.map((node) => [node.uuid, node.region]));
 
   return <div id="event-feed-panel" data-slot="panel" class={className}>
@@ -153,7 +146,7 @@ export function EventFeedPanel({
             background: connection === 'live' ? 'var(--sg-success)' : connection === 'paused'
               ? 'var(--sg-subtle-fg)' : 'var(--sg-warn)',
           }}/>
-          <span>{connection === 'live'
+          <span>{!privateSite && connection === 'live'
             ? t(lang, filter === 'alert' ? 'eventsEmptyAlerts' : 'eventsHealthy')
             : status}</span>
         </div>}

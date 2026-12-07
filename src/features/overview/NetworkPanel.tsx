@@ -15,7 +15,6 @@ export interface NetworkPanelProps {
   readonly frames: readonly LiveNetworkFrame[];
   readonly theme: ResolvedTheme;
   readonly lang: LangCode;
-  readonly showTotalTraffic: boolean;
   readonly class?: string;
 }
 
@@ -60,7 +59,6 @@ export function NetworkPanel({
   frames,
   theme,
   lang,
-  showTotalTraffic,
   class: className = 'glass-panel relative flex min-h-0 flex-col overflow-hidden rounded-lg',
 }: NetworkPanelProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -184,13 +182,13 @@ export function NetworkPanel({
             </svg>
             <span id="net-title-label" class="sg-panel-text">{t(lang, 'networkTitle')}</span>
           </h2>
-          {showTotalTraffic && <span class="sg-panel-meta sg-panel-text block mono-num whitespace-nowrap text-[10px] sm:text-[10.5px]"
+          <span class="sg-panel-meta sg-panel-text block mono-num whitespace-nowrap text-[10px] sm:text-[10.5px]"
             style={{ color: 'var(--sg-subtle-fg)' }}>
             <span id="net-total-label">{t(lang, 'totalTraffic')}</span>{' '}
             <strong id="net-total-val" class="font-medium" style={{ color: 'var(--foreground)' }}>
               {nodes.length > 0 ? formatTrafficGB(totalTraffic) : '—'}
             </strong>
-          </span>}
+          </span>
         </div>
         <RateRow direction="up" lang={lang} value={upParts.value} unit={upParts.unit}/>
       </div>

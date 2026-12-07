@@ -149,7 +149,7 @@ export function OverviewSection({
         showClock={settings.show_map_clock} showSolarTerminator={settings.show_solar_terminator}
         mobileAppMode={mobileAppMode.value} onSelectNode={openNode}/>} 
       {showSummary && <NetworkPanel nodes={currentNodes} frames={liveNetworkFrames.value}
-        theme={resolvedTheme.value} lang={currentLang} showTotalTraffic={settings.show_total_traffic}
+        theme={resolvedTheme.value} lang={currentLang}
         class={networkClass(visibleCount, showMap, roomy)}/>} 
       {showEvents && <EventFeedPanel nodes={currentNodes} events={events.value}
         filter={eventFilter.value} loggedIn={isLoggedIn} privateSite={privateSite.value}

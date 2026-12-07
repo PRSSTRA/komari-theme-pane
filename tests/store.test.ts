@@ -9,6 +9,7 @@ import {
   appearance,
   bootstrap,
   createDevPreviewBridge,
+  detailRouteMissing,
   devPreviewBridge,
   dispose,
   displayOverrides,
@@ -176,7 +177,7 @@ describe('instance routes', () => {
   });
 
   it('synchronizes push, replace, popstate, and removes its listener', () => {
-    const seen: Array<string | null> = [];
+    const seen: Array<string | null | undefined> = [];
     const router = createInstanceRouter({ target: window, onChange: (value) => seen.push(value) });
     router.open('node-1');
     expect(window.location.pathname).toBe('/instance/node-1');
@@ -377,6 +378,53 @@ describe('signals store', () => {
     window.history.replaceState({}, '', '/');
     window.dispatchEvent(new window.PopStateEvent('popstate'));
     expect(activeModal.value).toBeNull();
+  });
+
+  it.each(['missing', '%E0%A4%A'])('announces a missing deep link only after the authorized list resolves: %s', async (id) => {
+    const path = `/instance/${id}`;
+    window.history.replaceState({}, '', path);
+    let finishLoading!: () => void;
+    const pending = new Promise<void>((resolve) => { finishLoading = resolve; });
+    const boot = bootstrap({
+      target: window, watchTelemetry: watcherHarness().watch,
+      loadDashboard: async () => { await pending; return dashboard()(); },
+    });
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    expect(detailRouteMissing.value).toBe(false);
+    expect(window.location.pathname).toBe(path);
+    finishLoading();
+    await boot;
+    expect(window.location.pathname).toBe('/');
+    expect(detailRouteMissing.value).toBe(true);
+    expect(selectedNodeId.value).toBeNull();
+
+    window.history.replaceState({}, '', '/instance/node-1');
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    expect(selectedNodeId.value).toBe('node-1');
+    expect(detailRouteMissing.value).toBe(false);
+    window.history.replaceState({}, '', '/');
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    expect(activeModal.value).toBeNull();
+    expect(detailRouteMissing.value).toBe(false);
+  });
+
+  it('does not announce missing when node bootstrapping fails or the site is still private', async () => {
+    const path = '/instance/missing';
+    window.history.replaceState({}, '', path);
+    await expect(bootstrap({ target: window, loadDashboard: async () => { throw new Error('offline'); } }))
+      .rejects.toThrow('offline');
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    expect(detailRouteMissing.value).toBe(false);
+    expect(window.location.pathname).toBe(path);
+    const loadDashboard = vi.fn()
+      .mockImplementationOnce(dashboard({}, false, true, []))
+      .mockImplementationOnce(dashboard({}, true, true, []));
+    await bootstrap({ target: window, watchTelemetry: watcherHarness().watch, loadDashboard });
+    expect(detailRouteMissing.value).toBe(false);
+    expect(window.location.pathname).toBe(path);
+    setLoggedIn(true);
+    await vi.waitFor(() => expect(detailRouteMissing.value).toBe(true));
+    expect(window.location.pathname).toBe('/');
   });
 
   it('preserves an internal detail push across node switches so closing can go back', async () => {

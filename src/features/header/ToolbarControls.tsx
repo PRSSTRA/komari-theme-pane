@@ -26,11 +26,6 @@ import {
 } from './popoverPortal';
 
 type BooleanPreference =
-  | 'show_summary_bar'
-  | 'show_event_feed'
-  | 'show_world_map'
-  | 'show_map_clock'
-  | 'show_solar_terminator'
   | 'show_offline_first'
   | 'show_total_traffic'
   | 'show_tags'
@@ -58,11 +53,6 @@ const toggleOptions: readonly ToggleOption[] = [
   { key: 'show_traffic_bar', zh: '月流量配额进度条', en: 'Monthly Quota Bar', tableEn: 'Monthly Quota', icon: 'toggle' },
   { key: 'show_tags', zh: '节点标签', en: 'Node Tags', icon: 'tag' },
   { key: 'show_load_temp', zh: 'Load 负载与温度', en: 'Load & Temp', icon: 'thermometer' },
-  { key: 'show_summary_bar', zh: '摘要栏', en: 'Summary Bar', icon: 'activity' },
-  { key: 'show_event_feed', zh: '事件流', en: 'Event Feed', icon: 'radio' },
-  { key: 'show_world_map', zh: '世界地图', en: 'World Map', icon: 'globe' },
-  { key: 'show_map_clock', zh: '地图时钟', en: 'Map Clock', icon: 'wifi' },
-  { key: 'show_solar_terminator', zh: '晨昏线', en: 'Solar Terminator', icon: 'sun' },
 ];
 
 const sortOptions: readonly { value: SortKey; zh: string; en: string; icon: IconName }[] = [
@@ -226,17 +216,6 @@ export function ToolbarControls() {
               onCheckedChange={(next) => setBooleanPreference(option.key, next, hasTags)} />
           </div>;
         })}
-        <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 hover:bg-[var(--hover-faint)]">
-          <span id="vo-label-compact" class="flex min-w-0 items-center gap-2">
-            <Icon name="layers" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span>{isZh ? '紧凑密度' : 'Compact Density'}</span>
-          </span>
-          <GlassSwitch
-            checked={settings.card_density === 'compact'}
-            aria-labelledby="vo-label-compact"
-            onCheckedChange={(checked) => setDisplayPreferences({ card_density: checked ? 'compact' : 'comfortable' })}
-          />
-        </div>
       </div>
     </div>
   );
@@ -286,22 +265,12 @@ export function ToolbarControls() {
         <input
           id="search-input"
           data-slot="input-group-control"
-          type="search"
+          type="text"
           value={search.value}
           placeholder={bilingual(lang.value, '搜索节点、地区、CPU、标签…', 'Search nodes, region, CPU, tags…')}
           class="w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
           onInput={(event) => { search.value = event.currentTarget.value; }}
         />
-        {search.value && (
-          <TactileButton
-            aria-label={isZh ? '清除搜索' : 'Clear search'}
-            data-tooltip={isZh ? '清除搜索' : 'Clear search'}
-            class="inline-grid h-6 w-6 shrink-0 place-items-center rounded-sm"
-            onClick={() => { search.value = ''; }}
-          >
-            <Icon name="close" class="h-3 w-3" />
-          </TactileButton>
-        )}
       </div>
       <div class="sg-toolbar-actions flex max-w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 md:w-max">
         <TactileButton

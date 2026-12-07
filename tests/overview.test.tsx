@@ -279,7 +279,7 @@ describe('OverviewSection layouts', () => {
   });
 
 describe('NetworkPanel', () => {
-  it('renders live rates, optional traffic, slats canvas, and an unclamped hover tooltip', () => {
+  it('renders live rates, cumulative traffic, slats canvas, and an unclamped hover tooltip', () => {
     const currentNodes = [node('live', {
       netOut: 2.5,
       netIn: 4.25,
@@ -292,7 +292,7 @@ describe('NetworkPanel', () => {
       index / 5,
     ));
     const view = render(<NetworkPanel nodes={currentNodes} frames={frames}
-      theme="dark" lang="en" showTotalTraffic/>);
+      theme="dark" lang="en"/>);
     act(() => flushAnimationFrames());
     expect(view.container.textContent).toContain('2.5 MB/s');
     expect(view.container.textContent).toContain('4.3 MB/s');
@@ -318,8 +318,7 @@ describe('NetworkPanel', () => {
     const removeCanvas = vi.spyOn(HTMLCanvasElement.prototype, 'removeEventListener');
     const addWindow = vi.spyOn(window, 'addEventListener');
     const removeWindow = vi.spyOn(window, 'removeEventListener');
-    const view = render(<NetworkPanel nodes={[]} frames={[]} theme="light" lang="en"
-      showTotalTraffic={false}/>);
+    const view = render(<NetworkPanel nodes={[]} frames={[]} theme="light" lang="en"/>);
     const canvas = view.container.querySelector<HTMLCanvasElement>('#net-slats-canvas')!;
     const observer = ResizeObserverStub.instances.find((instance) =>
       instance.observe.mock.calls.some(([target]) => target === canvas))!;
@@ -330,7 +329,7 @@ describe('NetworkPanel', () => {
     const resize = addWindow.mock.calls[resizeIndex]?.[1];
     const [networkRaf] = pendingAnimationFrames();
 
-    expect(view.container.querySelector('#net-top-header .sg-panel-meta')).toBeNull();
+    expect(view.container.querySelector('#net-top-header .sg-panel-meta #net-total-val')?.textContent).toBe('—');
     expect(networkRaf).toBeDefined();
     expect(observer.disconnect).not.toHaveBeenCalled();
     expect(pointerMove).toEqual(expect.any(Function));
@@ -366,6 +365,18 @@ describe('EventFeedPanel', () => {
     expect(view.container.textContent).toContain('Node offline');
     fireEvent.click(screen.getByRole('button', { name: /Alerts/ }));
     expect(onFilterChange).toHaveBeenCalledWith('alert');
+  });
+
+  it('keeps the private event feed locked and uses last-data wording for public disconnects', () => {
+    const props = { nodes: [node('stable')], events: [event(2, 'offline')], filter: 'all',
+      loggedIn: false, connection: 'disconnected', lang: 'en', onFilterChange: vi.fn(), onSelectNode: vi.fn() } as const;
+    const view = render(<EventFeedPanel {...props} privateSite />);
+    expect(screen.getByRole('status').textContent).toBe('');
+    expect(screen.getByText('Sign in to view nodes')).not.toBeNull();
+    expect(view.container.querySelector('[data-event-node]')).toBeNull();
+    view.rerender(<EventFeedPanel {...props} privateSite={false} />);
+    expect(screen.getByRole('status').textContent).toBe('Connection lost · Showing last data');
+    expect(screen.getByText(/Node offline/)).not.toBeNull();
   });
 
   it('renders filter empty state and opens detail from a stable mounted event row', () => {

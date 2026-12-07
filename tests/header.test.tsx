@@ -5,7 +5,8 @@ import {
   activePopover,
   displayOverrides,
   lastSyncAt,
-  loggedIn,
+  lang,
+  search,
   resetStoreForTest,
   setLoggedIn,
   sortBy,
@@ -257,6 +258,28 @@ describe('mutually exclusive header popovers', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: 'outside' }));
     expect(activePopover.value).toBeNull();
   });
+
+  it('keeps the display menu limited to node options in their original order', () => {
+    const { container } = render(<ToolbarControls />);
+    fireEvent.click(screen.getByRole('button', { name: '显示项设置' }));
+    const switches = () => [...container.querySelectorAll<HTMLElement>('#view-options-menu [role="switch"]')]
+      .map((entry) => entry.dataset.voSw);
+    const guest = ['show_offline_first', 'show_total_traffic', 'show_traffic_bar', 'show_tags', 'show_load_temp'];
+    expect(switches()).toEqual(guest);
+    act(() => { setLoggedIn(true); });
+    expect(switches()).toEqual([...guest.slice(0, 2), 'show_pricing', ...guest.slice(2)]);
+  });
+
+  it('uses the native text field for search and clearing', () => {
+    lang.value = 'en';
+    render(<ToolbarControls />);
+    const input = screen.getByRole('textbox') as HTMLInputElement;
+    fireEvent.input(input, { target: { value: 'Osaka' } });
+    expect(search.value).toBe('Osaka');
+    expect([...input.parentElement!.children].map((entry) => entry.localName)).toEqual(['svg', 'input']);
+    fireEvent.input(input, { target: { value: '' } });
+    expect(search.value).toBe('');
+  });
 });
 
 describe('mobile popover backdrop gestures', () => {
@@ -337,7 +360,7 @@ describe('sort listbox keyboard navigation', () => {
 });
 
 describe('navbar authentication state', () => {
-  it('switches between the login action and admin plus logout actions', () => {
+  it('switches between the login action and the original admin link', () => {
     const view = render(<Navbar />);
     fireEvent.click(screen.getByRole('button', { name: '登录 Komari' }));
     expect(activeModal.value).toBe('auth');
@@ -346,8 +369,8 @@ describe('navbar authentication state', () => {
     setLoggedIn(true);
     view.rerender(<Navbar />);
     expect(screen.getByRole('link', { name: 'Komari 管理后台' }).getAttribute('href')).toBe('/admin');
-    fireEvent.click(screen.getByRole('button', { name: '退出登录' }));
-    expect(loggedIn.value).toBe(false);
+    expect(screen.queryByRole('button', { name: /退出/ })).toBeNull();
+    setLoggedIn(false);
     view.rerender(<Navbar />);
     expect(screen.getByRole('button', { name: '登录 Komari' })).toBeTruthy();
   });

@@ -5,8 +5,10 @@ import { AppErrorBoundary } from '../src/app/AppErrorBoundary';
 import { DEFAULT_PREFERENCES } from '../src/core/preferences';
 import { buildPreviewDetailHistory } from '../src/dev/loader-preview';
 import {
+  detailRouteMissing,
   displayOverrides,
   historyOverride,
+  lang,
   loading,
   nodes,
   resetStoreForTest,
@@ -92,6 +94,7 @@ describe('App integration', () => {
     expect(view.container.querySelector('.km-footer')?.textContent).toContain('Powered by Komari Monitor.');
     const panel = view.container.querySelector('#nodes-panel')!;
     expect(panel.querySelector('#toolbar-section > div:first-child > #group-tabs')?.textContent).toContain('1');
+    expect(panel.querySelector('#toolbar-section + p#detail-route-status[role="status"] + #nodes-container')).not.toBeNull();
     expect(panel.querySelector(':scope > #nodes-container.km-node-display .km-node-card')).not.toBeNull();
     expect(view.container.querySelector('#hero-stage > #hero-wordmark-wrap + #notice-bar + #overview-hero')).not.toBeNull();
     expect(view.container.querySelector('#hero-wordmark-wrap')?.getAttribute('data-overlap')).toBe('false');
@@ -111,6 +114,9 @@ describe('App integration', () => {
     });
     const drawer = view.container.querySelector<HTMLDialogElement>('#managed-drawer')!;
     expect(drawer.querySelector('#managed-drawer-panel')?.parentElement).toBe(drawer);
+    expect(within(drawer).getByRole('switch', { name: '显示网络与流量' })).not.toBeNull();
+    expect(within(drawer).getByRole('switch', { name: '显示实时事件' })).not.toBeNull();
+    expect(drawer.querySelector('#drawer-density')).not.toBeNull();
     fireEvent.click(within(drawer).getByRole('button', { name: '关闭' }));
     await waitFor(() => expect(document.activeElement).toBe(drawerTrigger));
 
@@ -127,6 +133,32 @@ describe('App integration', () => {
     view.unmount();
     expect(runtimeCleanup).toHaveBeenCalledOnce();
     expect(disconnectObserver).toHaveBeenCalled();
+  });
+
+  it('renders the missing-route announcement in the active language and clears it on valid navigation', async () => {
+    const { container } = render(<App bootstrapApp={async () => false} />);
+    const status = container.querySelector('#detail-route-status')!;
+    expect(status.textContent).toBe('');
+    detailRouteMissing.value = true;
+    await waitFor(() => expect(status.textContent).toBe('找不到该节点。'));
+    lang.value = 'en';
+    await waitFor(() => expect(status.textContent).toBe('Node not found.'));
+    fireEvent.click(container.querySelector<HTMLElement>('.km-node-card')!);
+    await waitFor(() => expect(status.textContent).toBe(''));
+  });
+
+  it('hides table traffic via the node display menu without hiding the site-wide total', async () => {
+    displayOverrides.value = { ...displayOverrides.value, view: 'table', show_summary_bar: true, show_total_traffic: true };
+    const { container } = render(<App bootstrapApp={async () => false} />);
+    const total = () => container.querySelector('#net-top-header .sg-panel-meta')?.textContent;
+    const before = total();
+    expect(before).toMatch(/^累计 /);
+    const trafficColumn = () => screen.queryByRole('columnheader', { name: '累计流量' });
+    expect(trafficColumn()).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '显示项设置' }));
+    fireEvent.click(screen.getByRole('switch', { name: '累计流量列' }));
+    await waitFor(() => expect(trafficColumn()).toBeNull());
+    expect(total()).toBe(before);
   });
 
   it('keeps the original wordmark overlap treatment when both the notice and overview are visible', () => {

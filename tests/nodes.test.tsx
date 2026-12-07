@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as KomariModule from '../src/core/komari';
 import { DEFAULT_PREFERENCES } from '../src/core/preferences';
 import {
-  activeModal,
+  connection,
   displayOverrides,
   group,
   lang,
+  loading,
   loggedIn,
   nodes,
   onlyOnline,
@@ -149,12 +150,14 @@ describe('NodesSection views and filtering', () => {
     expect(container.querySelector('.km-node-card')).toBeNull();
   });
 
-  it('combines group, search, and online-only filters and resets them from the empty state', async () => {
+  it('combines group, search, and online-only filters with the original no-match notice', async () => {
     nodes.value = [
       makeNode(),
       makeNode({ uuid: 'berlin', name: 'Berlin Core', region: 'DE', group: 'Europe' }),
       makeNode({ uuid: 'paris', name: 'Paris Offline', region: 'FR', group: 'Europe', online: false }),
     ];
+    loading.value = false;
+    connection.value = 'live';
     const selectGroup = (value: string) => { group.value = value; };
     render(<><GroupTabs nodes={nodes.value} selected="ALL" lang="en" onSelect={selectGroup} /><NodesSection /></>);
     fireEvent.click(screen.getByRole('tab', { name: 'Europe 2' }));
@@ -167,23 +170,31 @@ describe('NodesSection views and filtering', () => {
       search.value = 'Paris';
     });
     expect(await screen.findByText('No nodes match current filters')).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
-    await waitFor(() => expect(screen.getByText('Tokyo Edge')).not.toBeNull());
-    expect(group.value).toBe('ALL');
-    expect(search.value).toBe('');
-    expect(onlyOnline.value).toBe(false);
+    act(() => { connection.value = 'disconnected'; });
+    expect(screen.getByRole('status').textContent).toBe('No nodes match current filters');
+    act(() => { search.value = ''; });
+    await waitFor(() => expect(screen.getByText('Berlin Core')).not.toBeNull());
   });
 
-  it('renders a private-site lock without leaking nodes and opens the login entry', () => {
+  it('restores the single private-site notice without leaking nodes', () => {
     nodes.value = [makeNode({ name: 'PRIVATE_NODE_NAME' })];
     privateSite.value = true;
     loggedIn.value = false;
     render(<NodesSection />);
-    expect(screen.getByText('Sign in to view nodes')).not.toBeNull();
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe('Sign in to view nodes');
+    expect(status.matches('#nodes-container > p')).toBe(true);
     expect(screen.queryByText('PRIVATE_NODE_NAME')).toBeNull();
     expect(document.querySelector('[data-node]')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(activeModal.value).toBe('auth');
+  });
+
+  it('distinguishes initial connection and disconnect from a healthy empty list', () => {
+    render(<NodesSection />);
+    expect(screen.getByRole('status').textContent).toBe('Connecting to Komari…');
+    act(() => { loading.value = false; connection.value = 'disconnected'; });
+    expect(screen.getByRole('status').textContent).toBe('Not connected to Komari');
+    act(() => { connection.value = 'live'; });
+    expect(screen.getByRole('status').textContent).toBe('No nodes match current filters');
   });
 });
 
