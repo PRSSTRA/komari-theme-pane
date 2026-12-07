@@ -32,15 +32,24 @@ interface NetworkAxis {
   readonly rightInset: number;
 }
 
-function buildAxis(meta: NetworkSlatsMeta): NetworkAxis {
-  const upMaxTop = Math.max(62, meta.upBarTopY - 11);
-  const downClear = meta.downHeaderY + 20;
+function compactRate(mebibytes: number): string {
+  if (!Number.isFinite(mebibytes) || mebibytes <= 0) return '0';
+  const bytes = mebibytes * 1024 ** 2;
+  if (bytes < 1024) return `${Math.round(bytes)}B`;
+  const power = Math.min(3, Math.floor(Math.log2(bytes) / 10));
+  const value = bytes / 1024 ** power;
+  return `${value >= 10 ? Math.round(value) : value.toFixed(1)}${' KMG'[power]}`;
+}
+
+function buildAxis(meta: NetworkSlatsMeta, topClearY: number, downHeaderHeight: number): NetworkAxis {
+  const upMaxTop = Math.max(topClearY, meta.upBarTopY - 11);
+  const downClear = meta.downHeaderY + Math.max(18, downHeaderHeight + 2);
   const downMaxTop = Math.max(downClear, meta.downBarTopY - 11);
   const axis = {
-    upMax: formatRate(meta.upMax),
-    upMid: formatRate(meta.upMax * 0.5),
-    downMax: formatRate(meta.downMax),
-    downMid: formatRate(meta.downMax * 0.5),
+    upMax: compactRate(meta.upMax),
+    upMid: compactRate(meta.upMax * 0.5),
+    downMax: compactRate(meta.downMax),
+    downMid: compactRate(meta.downMax * 0.5),
     start: meta.startLabel,
     end: meta.endLabel,
     upMaxTop,
@@ -58,6 +67,8 @@ function buildAxis(meta: NetworkSlatsMeta): NetworkAxis {
 export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailLiveNetCardProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const topHeaderRef = useRef<HTMLDivElement>(null);
+  const downHeaderRef = useRef<HTMLDivElement>(null);
   const metaRef = useRef<NetworkSlatsMeta | null>(null);
   const modelRef = useRef({ frames, theme, lang });
   const latestRef = useRef(frames.at(-1)?.byNode.get(node.uuid));
@@ -66,8 +77,8 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
   const [axis, setAxis] = useState<NetworkAxis | null>(null);
   modelRef.current = { frames, theme, lang };
   if (active) latestRef.current = frames.at(-1)?.byNode.get(node.uuid);
-  const upParts = formatRateParts(latestRef.current?.up ?? node.netOut);
-  const downParts = formatRateParts(latestRef.current?.down ?? node.netIn);
+  const upParts = formatRateParts(node.online ? (latestRef.current?.up ?? node.netOut) : 0);
+  const downParts = formatRateParts(node.online ? (latestRef.current?.down ?? node.netIn) : 0);
 
   useEffect(() => {
     if (!active) return;
@@ -75,22 +86,25 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
     setAxis(null);
     const host = hostRef.current;
     const canvas = canvasRef.current;
-    if (!host || !canvas) return;
+    const topHeader = topHeaderRef.current;
+    const downHeader = downHeaderRef.current;
+    if (!host || !canvas || !topHeader || !downHeader) return;
     let frame = 0;
     let hovered: { direction: 'up' | 'down' | null; column: number } = { direction: null, column: -1 };
     const draw = (): void => {
       frame = 0;
-      const width = Math.max(240, host.getBoundingClientRect().width || host.clientWidth || 320);
-      const height = Math.max(300, host.getBoundingClientRect().height || host.clientHeight || 320);
+      const width = host.offsetWidth || 320;
+      const height = host.offsetHeight || 320;
       const context = resizeNetworkCanvas(canvas, width, height);
       if (!context) return;
       const model = modelRef.current;
+      const topClearY = topHeader.offsetTop + topHeader.offsetHeight + 4;
       const meta = drawNetworkSlats(context, {
-        width, height, topClearY: 62, frames: model.frames, theme: model.theme,
+        width, height, topClearY, frames: model.frames, theme: model.theme,
         nodeId: node.uuid, detail: true, hover: hovered,
       });
       metaRef.current = meta;
-      const nextAxis = meta ? buildAxis(meta) : null;
+      const nextAxis = meta ? buildAxis(meta, topClearY, downHeader.offsetHeight) : null;
       setAxis((current) => current?.signature === nextAxis?.signature ? current : nextAxis);
     };
     const schedule = (): void => { if (!frame) frame = requestAnimationFrame(draw); };
@@ -139,27 +153,33 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
   useEffect(() => { if (active) scheduleRef.current?.(); });
 
   return (
-    <section ref={hostRef} id="detail-net-cell" class="glass-panel relative mt-3.5 flex min-h-[320px] flex-col overflow-hidden rounded-lg" aria-labelledby="detail-network-title">
+    <div ref={hostRef} id="detail-net-cell" class="glass-panel relative flex min-h-[320px] flex-col overflow-hidden rounded-lg [html[data-density=roomy]_&]:min-h-[344px]">
       <canvas ref={canvasRef} id="detail-net-canvas" class="absolute inset-0 block h-full w-full cursor-crosshair" aria-hidden="true" />
-      <div class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
+      <div ref={topHeaderRef} id="dnet-top-header" class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
         <div class="sg-detail-header flex-wrap">
-          <h2 id="detail-network-title" class="sg-detail-title h-8 shrink-0"><Icon name="activity" class="sg-panel-title-icon" /><span>{bilingual(lang, '网络与流量', 'Network & Traffic')}</span></h2>
+          <h2 class="sg-detail-title h-8 shrink-0"><Icon name="activity" class="sg-panel-title-icon" /><span>{bilingual(lang, '网络与流量', 'Network & Traffic')}</span></h2>
           <div class="mono-num flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-(--sg-subtle-fg)">
-            <span>↑ <strong class="font-medium text-foreground">{formatTrafficGB(node.totalUpGB)}</strong></span>
-            <span>↓ <strong class="font-medium text-foreground">{formatTrafficGB(node.totalDownGB)}</strong></span>
+            <span class="whitespace-nowrap">↑ <strong id="dnet-up-total" class="font-medium text-foreground">{formatTrafficGB(node.totalUpGB)}</strong></span>
+            <span class="whitespace-nowrap">↓ <strong id="dnet-down-total" class="font-medium text-foreground">{formatTrafficGB(node.totalDownGB)}</strong></span>
           </div>
         </div>
-        <div class="flex items-baseline justify-between gap-2"><span class="text-[10.5px] text-muted-foreground">↑ {bilingual(lang, '上行', 'Upload')}</span><span class="mono-num text-[11.5px] font-semibold">{upParts.value} <span class="text-[9.5px] font-normal text-(--sg-subtle-fg)">{upParts.unit}</span></span></div>
+        <div id="dnet-up-header" class="flex items-baseline justify-between gap-2">
+          <span class="whitespace-nowrap text-[10.5px] text-muted-foreground">↑ {bilingual(lang, '上行', 'Upload')}</span>
+          <span class="mono-num whitespace-nowrap text-[11.5px] font-semibold"><span id="dnet-up-rate">{upParts.value}</span> <span id="dnet-up-unit" class="text-[9.5px] font-normal text-(--sg-subtle-fg)">{upParts.unit}</span></span>
+        </div>
       </div>
-      <div data-axis="upload-value" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] text-(--sg-tick-fg)" style={{ top: axis?.upMaxTop, textShadow: 'var(--sg-tick-shadow)' }}>{axis?.upMax}</div>
-      <div data-axis="upload-value" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] text-(--sg-tick-fg)" style={{ top: axis?.upMidTop, textShadow: 'var(--sg-tick-shadow)' }}>{axis?.upMid}</div>
-      <div data-axis="upload-time" class="pointer-events-none absolute left-3.5 z-10 flex justify-between mono-num text-[9px] text-(--sg-subtle-fg)" style={{ top: axis?.upTimeTop, right: axis?.rightInset, textShadow: 'var(--sg-tick-shadow)' }}><span>{axis?.start}</span><span>{axis?.end}</span></div>
-      <div id="dnet-down-header" class="pointer-events-none absolute inset-x-0 z-10 flex items-baseline justify-between gap-2 px-4" style={{ top: axis?.downHeaderTop }}><span class="text-[10.5px] text-muted-foreground">↓ {bilingual(lang, '下行', 'Download')}</span><span class="mono-num text-[11.5px] font-semibold">{downParts.value} <span class="text-[9.5px] font-normal text-(--sg-subtle-fg)">{downParts.unit}</span></span></div>
-      <div data-axis="download-value" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] text-(--sg-tick-fg)" style={{ top: axis?.downMaxTop, textShadow: 'var(--sg-tick-shadow)' }}>{axis?.downMax}</div>
-      <div data-axis="download-value" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] text-(--sg-tick-fg)" style={{ top: axis?.downMidTop, textShadow: 'var(--sg-tick-shadow)' }}>{axis?.downMid}</div>
-      <div data-axis="download-time" class="pointer-events-none absolute left-3.5 z-10 flex justify-between mono-num text-[9px] text-(--sg-subtle-fg)" style={{ top: axis?.downTimeTop, right: axis?.rightInset, textShadow: 'var(--sg-tick-shadow)' }}><span>{axis?.start}</span><span>{axis?.end}</span></div>
-      {hover && <div id="dnet-tip" class="bg-popover pointer-events-none absolute z-20 rounded-sm px-1.5 py-0.5 mono-num text-[9.5px] whitespace-nowrap" style={{ left: hover.left, top: hover.top }}>{hover.text}</div>}
-    </section>
+      <div id="dnet-up-ymax-row" data-axis="upload-value" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight text-(--sg-tick-fg)" style={{ top: axis?.upMaxTop, textShadow: 'var(--sg-tick-shadow)' }}><span id="dnet-up-ymax">{axis?.upMax}</span></div>
+      <div id="dnet-up-ymid-row" data-axis="upload-value" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight text-(--sg-tick-fg)" style={{ top: axis?.upMidTop, textShadow: 'var(--sg-tick-shadow)' }}><span id="dnet-up-ymid">{axis?.upMid}</span></div>
+      <div id="dnet-up-x-row" data-axis="upload-time" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-3.5 mono-num text-[9px] leading-none text-(--sg-subtle-fg)" style={{ top: axis?.upTimeTop, insetInlineEnd: axis?.rightInset, textShadow: 'var(--sg-tick-shadow)' }}><span id="dnet-up-xstart">{axis?.start}</span><span id="dnet-up-xend">{axis?.end}</span></div>
+      <div ref={downHeaderRef} id="dnet-down-header" class="pointer-events-none absolute inset-x-0 z-10 flex items-baseline justify-between gap-2 px-4" style={{ top: axis?.downHeaderTop }}>
+        <span class="text-[10.5px] text-muted-foreground">↓ {bilingual(lang, '下行', 'Download')}</span>
+        <span class="mono-num text-[11.5px] font-semibold"><span id="dnet-down-rate">{downParts.value}</span> <span id="dnet-down-unit" class="text-[9.5px] font-normal text-(--sg-subtle-fg)">{downParts.unit}</span></span>
+      </div>
+      <div id="dnet-down-ymax-row" data-axis="download-value" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight text-(--sg-tick-fg)" style={{ top: axis?.downMaxTop, textShadow: 'var(--sg-tick-shadow)' }}><span id="dnet-down-ymax">{axis?.downMax}</span></div>
+      <div id="dnet-down-ymid-row" data-axis="download-value" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight text-(--sg-tick-fg)" style={{ top: axis?.downMidTop, textShadow: 'var(--sg-tick-shadow)' }}><span id="dnet-down-ymid">{axis?.downMid}</span></div>
+      <div id="dnet-down-x-row" data-axis="download-time" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-3.5 mono-num text-[9px] leading-none text-(--sg-subtle-fg)" style={{ top: axis?.downTimeTop, insetInlineEnd: axis?.rightInset, textShadow: 'var(--sg-tick-shadow)' }}><span id="dnet-down-xstart">{axis?.start}</span><span id="dnet-down-xend">{axis?.end}</span></div>
+      <div id="dnet-tip" class={`bg-popover pointer-events-none absolute z-20 rounded-sm px-1.5 py-0.5 mono-num text-[9.5px] whitespace-nowrap ${hover ? '' : 'hidden'}`} style={{ left: hover?.left, top: hover?.top }}>{hover?.text}</div>
+    </div>
   );
 }
 

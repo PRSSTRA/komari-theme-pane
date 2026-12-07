@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DetailSlatsMeta, DetailSlatsOptions } from '../src/canvas/detail-load-ping';
 import type * as DetailSlatsModule from '../src/canvas/detail-load-ping';
@@ -281,18 +281,65 @@ describe('DetailModal', () => {
     expect(inner?.classList.contains('bg-popover')).toBe(true);
   });
 
+  it('places the original four KPI tiles before history and pairs Network with System Info', () => {
+    const { container } = render(<DetailModal open node={node({ trafficLimitTB: 0, swapTotalGB: 1.5, gpuName: 'A100' })} loggedIn={false} lang="en" onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
+    const header = container.querySelector('.sg-detail-sheet-head')!;
+    const body = container.querySelector('.sg-detail-sheet-body')!;
+    const kpis = container.querySelector('#detail-kpis')!;
+    const chart = container.querySelector('#detail-chart-card')!;
+    const network = screen.getByRole('heading', { name: 'Network & Traffic' }).closest('#detail-net-cell')!;
+    const systemTitle = screen.getByRole('heading', { name: 'System Info' });
+    const system = systemTitle.closest('.sg-spec-shell.bg-card.sg-detail-system')!;
+    expect(header.nextElementSibling).toBe(body);
+    expect(Array.from(body.children)).toEqual([kpis, chart, network.parentElement]);
+    expect(Array.from(kpis.children, (tile) => Array.from(tile.children, (part) => part.textContent))).toEqual([
+      ['Uptime', '1d 2h'], ['Total Traffic', '50.0 GB'], ['Disk', '20 / 100 GB'], ['TCP / UDP / Proc', '8 / 3 / 50'],
+    ]);
+    expect(Array.from(network.parentElement!.children)).toEqual([network, system]);
+    expect(systemTitle.closest('.sg-detail-header')?.lastElementChild?.textContent).toBe('arm64');
+    expect(Array.from(system.querySelectorAll('.sg-spec-body > .sg-spec-row'), (row) => Array.from(row.children, (part) => part.textContent))).toEqual([
+      ['Processor', 'Ampere'], ['Cores', '4 Logical / 4 Physical'], ['OS', 'Linux'], ['Kernel', '6.1'],
+      ['Arch / Virt', 'arm64 / KVM'], ['GPU', 'A100'], ['RAM / Swap', '4 GB / 1.5 GB'],
+      ['Load 1m / 5m / 15m', '0.80 / 0.70 / 0.60'], ['Temp', '48.0°C'], ['Group / Tags', 'Asiaedge'],
+    ]);
+    expect(within(system as HTMLElement).getByText('Ampere').getAttribute('title')).toBe('Ampere');
+  });
+
+  it('formats the quota tile and keeps missing/offline telemetry and system fields conditional', () => {
+    const initial = node({ online: false, hasTelemetry: false, trafficLimitTB: 1.25, trafficUsedTB: 1.5, physicalCores: 0, arch: '', tags: [], gpuName: 'None' });
+    const props = { open: true, loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
+    const { container, rerender } = render(<DetailModal {...props} node={initial} />);
+    const kpis = within(container.querySelector<HTMLElement>('#detail-kpis')!);
+    expect(kpis.getByText('Monthly Quota').nextElementSibling?.textContent).toBe('100%');
+    expect(kpis.getByText('1.50 / 1.25 TB')).not.toBeNull();
+    expect(kpis.getByText('Offline')).not.toBeNull();
+    expect(kpis.getByText('Disk').nextElementSibling?.textContent).toBe('—');
+    const system = within(container.querySelector<HTMLElement>('.sg-detail-system')!);
+    expect(system.getByText('Cores').nextElementSibling?.textContent).toBe('4 Cores');
+    expect(system.getByText('Virtualization').nextElementSibling?.textContent).toBe('KVM');
+    expect(system.getByText('Group').nextElementSibling?.textContent).toBe('Asia');
+    expect(system.queryByText('GPU')).toBeNull();
+    expect(system.getByText('Load 1m / 5m / 15m').nextElementSibling?.textContent).toBe('—');
+    expect(container.querySelector('#detail-load-legend')?.textContent).toBe('CPU (%) · —RAM (%) · —');
+    rerender(<DetailModal {...props} node={{ ...initial, online: true, ramTotal: 0 }} />);
+    expect(container.querySelector('#detail-load-legend')?.textContent).toBe('CPU (%) · 42.5%RAM (%) · —');
+  });
+
   it('prefetches both paths, caches by node/tab/range, and does not refetch on tab switches or reopen', async () => {
     const fetchHistory = vi.fn<DetailHistoryFetcher>(resolvedFetcher);
     const props = { node: node(), loggedIn: false, lang: 'en' as const, hasPing: true, onOpenChange: vi.fn(), fetchHistory };
     const view = render(<DetailModal {...props} open />);
     await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
     expect(fetchHistory.mock.calls.map((call) => call[2]).sort()).toEqual(['load', 'ping']);
-    fireEvent.click(screen.getByRole('tab', { name: 'Ping Latency' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Load History' }));
+    const chartType = within(screen.getByRole('group', { name: 'Chart type' }));
+    expect(chartType.getByRole('button', { name: 'Load History', pressed: true })).not.toBeNull();
+    fireEvent.click(chartType.getByRole('button', { name: 'Ping Latency', pressed: false }));
+    expect(chartType.getByRole('button', { name: 'Ping Latency', pressed: true }).getAttribute('data-dtab')).toBe('ping');
+    fireEvent.click(chartType.getByRole('button', { name: 'Load History' }));
     expect(fetchHistory).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole('button', { name: '24h' }));
     await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(4));
-    fireEvent.click(screen.getByRole('tab', { name: 'Ping Latency' }));
+    fireEvent.click(chartType.getByRole('button', { name: 'Ping Latency' }));
     expect(fetchHistory).toHaveBeenCalledTimes(4);
     view.rerender(<DetailModal {...props} open={false} />);
     view.rerender(<DetailModal {...props} open />);
@@ -303,11 +350,20 @@ describe('DetailModal', () => {
     const fetchHistory = vi.fn<DetailHistoryFetcher>(async (_uuid, _hours, tab) =>
       tab === 'ping' ? routes([]) : loadHistory());
     const onTabChange = vi.fn();
-    render(<DetailModal open node={node()} loggedIn={false} lang="en" initialTab="ping" onOpenChange={vi.fn()} onTabChange={onTabChange} fetchHistory={fetchHistory} />);
+    const { container } = render(<DetailModal open node={node()} loggedIn={false} lang="en" initialTab="ping" onOpenChange={vi.fn()} onTabChange={onTabChange} fetchHistory={fetchHistory} />);
     await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(onTabChange).toHaveBeenCalledWith('load'));
-    expect(screen.queryByRole('tab', { name: 'Ping Latency' })).toBeNull();
-    expect(screen.getByText('Load History')).not.toBeNull();
+    expect(screen.queryByRole('group', { name: 'Chart type' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Load History' })).not.toBeNull();
+    const range = within(screen.getByRole('group', { name: 'Time range' }));
+    expect(range.getAllByRole('button').map((button) => [button.textContent, button.getAttribute('aria-pressed')])).toEqual([['1h', 'false'], ['6h', 'true'], ['24h', 'false']]);
+    const legend = within(container.querySelector<HTMLElement>('#detail-load-legend')!);
+    expect(legend.getByText('CPU (%) ·').textContent).toBe('CPU (%) · 42.5%');
+    expect(legend.getByText('RAM (%) ·').textContent).toBe('RAM (%) · 50.0% (2 / 4 GB)');
+    expect(screen.queryByText(/Sampling interval/)).toBeNull();
+    fireEvent.click(range.getByRole('button', { name: '1h' }));
+    expect(range.getByRole('button', { name: '1h', pressed: true })).not.toBeNull();
+    await waitFor(() => expect(fetchHistory.mock.calls.filter(([, hours]) => hours === 1)).toHaveLength(2));
   });
 
   it('keeps Ping capability and renders an empty sample as a dash when the task exists', async () => {
@@ -315,10 +371,11 @@ describe('DetailModal', () => {
     const fetchHistory = vi.fn<DetailHistoryFetcher>(async (_uuid, _hours, tab) =>
       tab === 'ping' ? emptyRange : loadHistory());
     render(<DetailModal open node={node()} loggedIn={false} lang="en" hasPing initialTab="ping" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
-    const route = await screen.findByRole('button', { name: /Configured Route/ });
+    const route = (await screen.findByText(/Configured Route/)).closest('.sg-legend-chip')!;
     expect(route.textContent).toContain('—');
     expect(route.textContent).not.toContain('0ms');
-    expect(screen.getByRole('tab', { name: 'Ping Latency' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Ping Latency', pressed: true })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /Configured Route/ })).toBeNull();
     expect(screen.getByText(/record times only/i)).not.toBeNull();
   });
 
@@ -328,11 +385,11 @@ describe('DetailModal', () => {
       return range === 24 ? routes([]) : routes(['Configured Route']);
     });
     render(<DetailModal open node={node()} loggedIn={false} lang="en" initialTab="ping" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
-    await screen.findByRole('button', { name: /Configured Route/ });
+    await screen.findByText(/Configured Route/);
     fireEvent.click(screen.getByRole('button', { name: '24h' }));
     await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(4));
     await screen.findByText('No history records');
-    expect(screen.getByRole('tab', { name: 'Ping Latency' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Ping Latency', pressed: true })).not.toBeNull();
   });
 
   it('aborts both paths when changing nodes and again when closing', async () => {
@@ -387,11 +444,11 @@ describe('DetailModal', () => {
       pingRequest.reject(new Error('prefetch failed'));
       await Promise.resolve();
     });
-    fireEvent.click(screen.getByRole('tab', { name: 'Ping Latency' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ping Latency' }));
     expect(await screen.findByText('Could not load records')).not.toBeNull();
   });
 
-  it('isolates Ping readouts and loss summaries to the selected route', async () => {
+  it('isolates a Ping track without dropping the other routes’ legend metrics', async () => {
     const history = pingHistory([
       { name: 'Route A', value: 12, loss: 1 },
       { name: 'Route B', value: 86, loss: 25 },
@@ -405,8 +462,13 @@ describe('DetailModal', () => {
     fireEvent.click(routeB);
     expect(routeB.textContent).toContain('86ms');
     expect(routeB.textContent).toContain('25.0% loss');
-    expect(screen.getByRole('button', { name: /Route A/ }).textContent).toBe('Route A');
-    expect(screen.getByRole('button', { name: /Route C/ }).textContent).toBe('Route C');
+    expect(routeB.getAttribute('data-focused')).toBe('true');
+    const routeA = screen.getByRole('button', { name: /Route A/ });
+    expect(routeA.getAttribute('data-muted')).toBe('true');
+    expect(routeA.textContent).toContain('1.0% loss');
+    expect(screen.getByRole('button', { name: /Route C/ }).textContent).toContain('44ms');
+    fireEvent.click(routeB);
+    expect(routeA.getAttribute('data-muted')).toBe('false');
   });
 
   it('reads only the Ping tracks that are actually drawn while collapsed', async () => {
@@ -499,21 +561,35 @@ describe('DetailModal', () => {
     expect(readout.items.every((item) => !item.includes(' @ '))).toBe(true);
   });
 
-  it('renders sampling text and complete history and live-network axes', async () => {
+  it('renders complete history and live-network axes without a sampling row', async () => {
     const frames = [
       { time: '10:00', up: 4, down: 8, byNode: new Map([['node-a', { up: 4, down: 8 }]]) },
       { time: '10:05', up: 8, down: 16, byNode: new Map([['node-a', { up: 8, down: 16 }]]) },
     ];
-    render(<DetailModal open node={node()} loggedIn={false} lang="en" frames={frames} hasPing onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
+    const { container } = render(<DetailModal open node={node()} loggedIn={false} lang="en" frames={frames} hasPing onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
+    const chart = container.querySelector<HTMLElement>('#detail-chart-card')!;
+    const network = container.querySelector<HTMLElement>('#detail-net-cell')!;
+    const plot = container.querySelector<HTMLElement>('#detail-plot-area')!;
+    Object.defineProperties(chart, { offsetWidth: { value: 358 }, offsetHeight: { value: 338 } });
+    Object.defineProperties(network, { offsetWidth: { value: 358 }, offsetHeight: { value: 320 } });
+    Object.defineProperty(plot, 'offsetTop', { value: 126 });
+    for (const host of [chart, network]) vi.spyOn(host, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, top: 0, right: 340.1, bottom: 304, left: 0, width: 340.1, height: 304, toJSON: () => ({}),
+    });
     await act(async () => { await Promise.resolve(); });
     flushAllRafs();
-    await waitFor(() => expect(controls.drawDetail).toHaveBeenCalled());
-    expect(screen.getByText(/Sampling interval/).textContent).toContain('1s');
-    expect(document.querySelector('#detail-yticks')?.textContent).toContain('100%');
-    expect(document.querySelector('#detail-xticks')?.textContent).toContain('Now');
-    expect(document.querySelector('[data-axis="upload-value"]')?.textContent).toContain('/s');
+    const canvas = chart.querySelector('canvas')!;
+    expect(canvas.parentElement).toBe(chart);
+    expect([canvas.style.width, canvas.style.height]).toEqual(['358px', '339px']);
+    expect(controls.networkDraw.mock.lastCall?.[1]).toMatchObject({ width: 358, height: 320 });
+    expect(screen.queryByText(/Sampling interval/)).toBeNull();
+    const ticks = [...container.querySelectorAll('#detail-yticks > span')];
+    expect(ticks.map((tick) => tick.textContent)).toEqual(['0', '50', '100%', '0', '50', '100%']);
+    expect(ticks.filter((tick) => tick.querySelector('[aria-hidden]')).map((tick) => tick.textContent)).toEqual(['100%', '100%']);
+    expect(container.querySelector('#detail-xticks > span:last-child')?.textContent).toBe('Now');
+    expect(document.querySelector('#dnet-up-ymax')?.textContent).toBe('8.0M');
     expect(document.querySelector('[data-axis="upload-time"]')?.textContent).toContain('10:00');
-    expect(document.querySelector('[data-axis="download-value"]')?.textContent).toContain('/s');
+    expect(document.querySelector('#dnet-down-ymax')?.textContent).toBe('16M');
     expect(document.querySelector('[data-axis="download-time"]')?.textContent).toContain('10:05');
   });
 
@@ -664,7 +740,7 @@ describe('DetailModal', () => {
     view.rerender(<DetailModal {...props} open={false} node={null} />);
 
     expect(dialog.open).toBe(true);
-    expect(screen.getByRole('tab', { name: 'Ping Latency' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Ping Latency', pressed: true })).not.toBeNull();
     expect(screen.getByRole('button', { name: /Route A/ })).not.toBeNull();
     expect([...view.container.querySelectorAll<HTMLElement>('#detail-yticks span, #detail-xticks span')].map((tick) => tick.textContent)).toEqual(historyAxes);
     expect([...view.container.querySelectorAll<HTMLElement>('#detail-net-cell [data-axis]')].map((tick) => tick.textContent)).toEqual(networkAxes);
@@ -799,17 +875,30 @@ describe('DetailModal', () => {
     expect((await screen.findByRole('button', { name: /Show all/ })).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('never renders billing fields while logged out and reveals all four fields after login', async () => {
-    const view = render(<DetailModal open node={node()} loggedIn={false} lang="en" onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
-    expect(view.container.textContent).not.toContain('PRIVATE_PRICE');
-    expect(view.container.textContent).not.toContain('PRIVATE_BILLING');
-    expect(view.container.textContent).not.toContain('9d left');
-    view.rerender(<DetailModal open node={node()} loggedIn lang="en" onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
-    await waitFor(() => expect(view.container.textContent).toContain('PRIVATE_BILLING'));
-    expect(screen.getByText('Cycle')).not.toBeNull();
-    expect(screen.getByText('Expires')).not.toBeNull();
-    expect(screen.getByText('Amount')).not.toBeNull();
-    expect(screen.getByText('Auto-Renewal')).not.toBeNull();
+  it('gates billing and pin actions by login while keeping the guest pinned badge and billing position', async () => {
+    const onPinnedChange = vi.fn();
+    const props = { open: true, node: node(), lang: 'en' as const, pinned: true, onPinnedChange, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
+    const view = render(<DetailModal {...props} loggedIn={false} />);
+    expect(screen.getByText('Pinned').closest('span.km-node-badge')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Unpin' })).toBeNull();
+    expect(view.container.textContent).not.toMatch(/PRIVATE_PRICE|PRIVATE_BILLING|2030-01-01|9d left/);
+
+    view.rerender(<DetailModal {...props} loggedIn />);
+    const unpin = screen.getByRole('button', { name: 'Unpin', pressed: true });
+    expect(unpin.getAttribute('data-pinned')).toBe('true');
+    fireEvent.click(unpin);
+    expect(onPinnedChange).toHaveBeenCalledWith('node-a', false);
+    const billing = screen.getByRole('heading', { name: 'Billing & Renewal' }).closest('.sg-spec-shell.bg-card')!;
+    expect(billing.previousElementSibling).toBe(view.container.querySelector('#detail-net-cell')?.parentElement);
+    expect(Array.from(billing.querySelectorAll('.sg-spec-body > div'), (entry) => Array.from(entry.children, (part) => part.textContent))).toEqual([
+      ['Cycle', 'Monthly · 30d'], ['Expires', '2030-01-019d left'], ['Amount', 'PRIVATE_BILLING'], ['Auto-Renewal', 'Enabled'],
+    ]);
+
+    view.rerender(<DetailModal {...props} loggedIn node={node({ price: '', billingAmount: '', expireDays: null })} />);
+    expect(screen.queryByRole('heading', { name: 'Billing & Renewal' })).toBeNull();
+    view.rerender(<DetailModal {...props} loggedIn={false} />);
+    expect(screen.queryByRole('heading', { name: 'Billing & Renewal' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Unpin' })).toBeNull();
   });
 
   it('copies a direct link and returns focus to the explicit invoker after close', async () => {
@@ -822,7 +911,7 @@ describe('DetailModal', () => {
     const view = render(<DetailModal {...props} open />);
     const button = screen.getByRole('button', { name: 'Copy link' });
     fireEvent.click(button);
-    await waitFor(() => expect(button.textContent).toContain('Copied'));
+    await waitFor(() => expect(button.hasAttribute('data-copied')).toBe(true));
     expect(copyLink).toHaveBeenCalledWith('node-a', expect.any(HTMLElement), expect.any(Function));
     view.rerender(<DetailModal {...props} open={false} />);
     await waitFor(() => expect(document.activeElement).toBe(invoker));
@@ -843,7 +932,7 @@ describe('DetailModal', () => {
     });
     const button = screen.getByRole('button', { name: 'Copy link' });
     expect(button.textContent).toContain('Copy link');
-    expect(button.textContent).not.toContain('Copied');
+    expect(button.hasAttribute('data-copied')).toBe(false);
     expect(timeout.mock.calls.filter((call) => call[1] === 1600)).toHaveLength(0);
   });
 
@@ -855,7 +944,7 @@ describe('DetailModal', () => {
     const view = render(<DetailModal {...props} open />);
     const button = screen.getByRole('button', { name: 'Copy link' });
     fireEvent.click(button);
-    await waitFor(() => expect(button.textContent).toContain('Copied'));
+    await waitFor(() => expect(button.hasAttribute('data-copied')).toBe(true));
     const timerIndex = timeout.mock.calls.findIndex((call) => call[1] === 1600);
     const feedbackTimer = timeout.mock.results[timerIndex]?.value;
     expect(timerIndex).toBeGreaterThanOrEqual(0);
@@ -863,6 +952,6 @@ describe('DetailModal', () => {
     expect(button.textContent).toContain('Copy link');
     await waitFor(() => expect(clear).toHaveBeenCalledWith(feedbackTimer));
     view.rerender(<DetailModal {...props} open />);
-    expect(screen.getByRole('button', { name: 'Copy link' }).textContent).not.toContain('Copied');
+    expect(screen.getByRole('button', { name: 'Copy link' }).hasAttribute('data-copied')).toBe(false);
   });
 });

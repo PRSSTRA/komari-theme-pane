@@ -6,7 +6,7 @@ import { createDialogLifecycle, type DialogLifecycleController } from '../mobile
 import { DetailHeader } from './DetailHeader';
 import { DetailHistoryCard, type DetailHistoryStatus } from './DetailHistoryCard';
 import { DetailLiveNetCard } from './DetailLiveNetCard';
-import { DetailSpecsGrid } from './DetailSpecsGrid';
+import { DetailBillingCard, DetailKpis, DetailSystemCard } from './DetailSpecsGrid';
 
 export type DetailHistoryFetcher = (
   uuid: string,
@@ -88,6 +88,7 @@ export function DetailModal({
   const [status, setStatus] = useState<DetailHistoryStatus>('loading');
   const [history, setHistory] = useState<LoadHistory | PingHistory>();
   const [presentationId, setPresentationId] = useState(0);
+  const displayedPinned = useRef(pinned);
   const [displayedNode, setDisplayedNode] = useState<NormalizedNode | null>(() => open ? node : null);
   onOpenChangeRef.current = onOpenChange;
   tabRef.current = tab;
@@ -252,16 +253,21 @@ export function DetailModal({
   };
 
   const renderedNode = open && node ? node : displayedNode;
+  if (open && node) displayedPinned.current = pinned;
 
   return (
     <dialog ref={dialogRef} id="detail-modal" data-open={String(open)} closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
       <div ref={panelRef} id="detail-dialog" inert={!open} data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-5">
         {renderedNode && <>
-          <DetailHeader open={open} presentationId={presentationId} node={renderedNode} lang={lang} loggedIn={loggedIn} pinned={pinned} onPinnedChange={changePinned} onClose={dismiss} copyLink={copyLink} />
+          <DetailHeader open={open} presentationId={presentationId} node={renderedNode} lang={lang} loggedIn={loggedIn} pinned={displayedPinned.current} onPinnedChange={changePinned} onClose={dismiss} copyLink={copyLink} />
           <div class="sg-detail-sheet-body sg-scroll-thin">
+            <DetailKpis node={renderedNode} lang={lang} />
             <DetailHistoryCard active={open} node={renderedNode} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} loadingEffect={loadingEffect} onTabChange={changeTab} onHoursChange={changeHours} />
-            <DetailLiveNetCard active={open} node={renderedNode} frames={frames} theme={theme} lang={lang} />
-            <DetailSpecsGrid node={renderedNode} loggedIn={loggedIn} lang={lang} />
+            <div class="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-[1.06fr_1.18fr]">
+              <DetailLiveNetCard active={open} node={renderedNode} frames={frames} theme={theme} lang={lang} />
+              <DetailSystemCard node={renderedNode} lang={lang} />
+            </div>
+            {loggedIn === true && <DetailBillingCard node={renderedNode} lang={lang} />}
           </div>
         </>}
       </div>
