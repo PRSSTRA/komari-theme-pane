@@ -1,0 +1,224 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_PREFERENCES } from '../src/core/preferences';
+import {
+  activeModal,
+  displayOverrides,
+  group,
+  lang,
+  loggedIn,
+  nodes,
+  onlyOnline,
+  privateSite,
+  resetStoreForTest,
+  search,
+} from '../src/core/store';
+import type { NormalizedNode } from '../src/core/types';
+import { GroupTabs } from '../src/features/nodes/GroupTabs';
+import { NodeCardGrid } from '../src/features/nodes/NodeCardGrid';
+import { NodesSection } from '../src/features/nodes/NodesSection';
+import { NodeTableView } from '../src/features/nodes/NodeTableView';
+
+function makeNode(overrides: Partial<NormalizedNode> = {}): NormalizedNode {
+  return {
+    uuid: 'tokyo', name: 'Tokyo Edge', region: 'JP', flag: '🇯🇵', group: 'Asia', city: 'Tokyo',
+    lng: 139, lat: 35, os: 'Linux', kernel: '6.1', virt: 'KVM', arch: 'arm64', cpu_name: 'Ampere',
+    cores: 4, physicalCores: 4, gpuName: '', public_remark: '', online: true, hasTelemetry: true,
+    updatedAt: null, weight: 1, tags: ['edge', 'premium'], price: 'PRIVATE_PRICE',
+    billingAmount: 'PRIVATE_BILLING', billingCycleDays: 30, autoRenewal: true,
+    expiredDate: '2030-01-01', expireDays: 9, uptimeSec: 93_600, cpu: 42.5,
+    ramUsed: 2, ramTotal: 4, diskUsed: 20, diskTotal: 100, swapUsed: 0, swapTotal: 0,
+    swapUsedGB: 0, swapTotalGB: 0, netIn: 2, netOut: 3, trafficUsedTB: 0.4,
+    trafficLimitTB: 1, totalUpGB: 20, totalDownGB: 30, load: 0.8, load5: 0.7,
+    load15: 0.6, temp: 48, proc: 50, tcp: 8, udp: 3,
+    ...overrides,
+  };
+}
+
+const settings = {
+  ...DEFAULT_PREFERENCES,
+  show_pricing: true,
+  show_traffic_bar: true,
+  show_load_temp: true,
+} as const;
+
+beforeEach(() => {
+  resetStoreForTest();
+  lang.value = 'en';
+});
+
+afterEach(() => {
+  cleanup();
+  resetStoreForTest();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('GroupTabs', () => {
+  it('counts groups, updates selection, reveals the active tab, and releases observers', () => {
+    const disconnect = vi.fn();
+    const observe = vi.fn();
+    class Observer {
+      observe = observe;
+      disconnect = disconnect;
+    }
+    vi.stubGlobal('ResizeObserver', Observer);
+    const onSelect = vi.fn();
+    const result = render(
+      <GroupTabs
+        nodes={[
+          makeNode(),
+          makeNode({ uuid: 'berlin', name: 'Berlin', region: 'DE', group: 'Europe' }),
+          makeNode({ uuid: 'lab', name: 'Lab', region: '', group: '' }),
+        ]}
+        selected="ALL"
+        lang="en"
+        onSelect={onSelect}
+      />,
+    );
+    expect(screen.getByRole('tab', { name: 'All 3' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Europe 1' }));
+    expect(onSelect).toHaveBeenCalledWith('欧洲');
+    expect(observe).toHaveBeenCalledTimes(1);
+    result.unmount();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('NodesSection views and filtering', () => {
+  it('switches between card and table views while preserving Komari semantic classes', async () => {
+    nodes.value = [makeNode()];
+    const { container } = render(<NodesSection />);
+    expect(container.querySelector('.km-node-display')).not.toBeNull();
+    expect(container.querySelector('.km-node-card')).not.toBeNull();
+    expect(container.querySelector('.km-node-badge')).not.toBeNull();
+    expect(container.querySelector('.km-ui-table')).toBeNull();
+
+    act(() => { displayOverrides.value = { view: 'table' }; });
+    await waitFor(() => expect(container.querySelector('.km-ui-table')).not.toBeNull());
+    expect(container.querySelector('.km-ui-table-row')).not.toBeNull();
+    expect(container.querySelector('.sg-table-body')).not.toBeNull();
+    expect(container.querySelector('.km-node-card')).toBeNull();
+  });
+
+  it('combines group, search, and online-only filters and resets them from the empty state', async () => {
+    nodes.value = [
+      makeNode(),
+      makeNode({ uuid: 'berlin', name: 'Berlin Core', region: 'DE', group: 'Europe' }),
+      makeNode({ uuid: 'paris', name: 'Paris Offline', region: 'FR', group: 'Europe', online: false }),
+    ];
+    render(<NodesSection />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Europe 2' }));
+    await waitFor(() => expect(screen.queryByText('Tokyo Edge')).toBeNull());
+    expect(screen.getByText('Berlin Core')).not.toBeNull();
+    expect(screen.getByText('Paris Offline')).not.toBeNull();
+
+    act(() => {
+      onlyOnline.value = true;
+      search.value = 'Paris';
+    });
+    expect(await screen.findByText('No nodes match current filters')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    await waitFor(() => expect(screen.getByText('Tokyo Edge')).not.toBeNull());
+    expect(group.value).toBe('ALL');
+    expect(search.value).toBe('');
+    expect(onlyOnline.value).toBe(false);
+  });
+
+  it('renders a private-site lock without leaking nodes and opens the login entry', () => {
+    nodes.value = [makeNode({ name: 'PRIVATE_NODE_NAME' })];
+    privateSite.value = true;
+    loggedIn.value = false;
+    render(<NodesSection />);
+    expect(screen.getByText('Sign in to view nodes')).not.toBeNull();
+    expect(screen.queryByText('PRIVATE_NODE_NAME')).toBeNull();
+    expect(document.querySelector('[data-node]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(activeModal.value).toBe('auth');
+  });
+});
+
+describe('node activation', () => {
+  it('opens cards by click, Enter, and Space with the stable trigger element', () => {
+    const onOpenDetail = vi.fn();
+    const items = [makeNode(), makeNode({ uuid: 'berlin', name: 'Berlin Core', region: 'DE' })];
+    const { container } = render(
+      <NodeCardGrid
+        nodes={items}
+        settings={settings}
+        featuredNodes={['tokyo']}
+        loggedIn
+        lang="en"
+        onOpenDetail={onOpenDetail}
+      />,
+    );
+    const cards = [...container.querySelectorAll<HTMLElement>('.km-node-card')];
+    fireEvent.click(cards[0]!);
+    fireEvent.keyDown(cards[1]!, { key: 'Enter' });
+    fireEvent.keyDown(cards[1]!, { key: ' ' });
+    expect(onOpenDetail).toHaveBeenNthCalledWith(1, 'tokyo', cards[0]);
+    expect(onOpenDetail).toHaveBeenNthCalledWith(2, 'berlin', cards[1]);
+    expect(onOpenDetail).toHaveBeenNthCalledWith(3, 'berlin', cards[1]);
+    expect(container.querySelectorAll('.km-node-badge').length).toBeGreaterThan(0);
+  });
+
+  it('opens table rows by click, Enter, and Space with the stable trigger element', () => {
+    const onOpenDetail = vi.fn();
+    const { container } = render(
+      <NodeTableView
+        nodes={[makeNode({ online: false })]}
+        settings={settings}
+        featuredNodes={['tokyo']}
+        loggedIn
+        lang="en"
+        onOpenDetail={onOpenDetail}
+      />,
+    );
+    const row = container.querySelector<HTMLElement>('.km-ui-table-row')!;
+    fireEvent.click(row);
+    fireEvent.keyDown(row, { key: 'Enter' });
+    fireEvent.keyDown(row, { key: ' ' });
+    expect(onOpenDetail).toHaveBeenCalledTimes(3);
+    expect(onOpenDetail).toHaveBeenLastCalledWith('tokyo', row);
+    expect(screen.getAllByText('Offline').length).toBeGreaterThan(0);
+  });
+});
+
+describe('billing privacy', () => {
+  it('never renders price, billingAmount, or expireDays while logged out, then shows them after login', async () => {
+    nodes.value = [makeNode()];
+    displayOverrides.value = { show_pricing: true };
+    const { container } = render(<NodesSection />);
+    expect(container.textContent).not.toContain('PRIVATE_PRICE');
+    expect(container.textContent).not.toContain('PRIVATE_BILLING');
+    expect(container.textContent).not.toContain('9d');
+
+    act(() => { loggedIn.value = true; });
+    await waitFor(() => expect(container.textContent).toContain('PRIVATE_PRICE'));
+    expect(container.textContent).toContain('PRIVATE_BILLING');
+    expect(container.textContent).toContain('9d');
+
+    act(() => { displayOverrides.value = { show_pricing: true, view: 'table' }; });
+    await waitFor(() => expect(container.querySelector('.km-ui-table')).not.toBeNull());
+    expect(container.textContent).toContain('PRIVATE_PRICE');
+    expect(container.textContent).toContain('PRIVATE_BILLING');
+    expect(container.textContent).toContain('9d');
+  });
+
+  it('keeps billing fields out of both direct views when loggedIn is false', () => {
+    const card = render(
+      <NodeCardGrid nodes={[makeNode()]} settings={settings} featuredNodes={[]} loggedIn={false} lang="en" onOpenDetail={vi.fn()} />,
+    );
+    expect(card.container.textContent).not.toContain('PRIVATE_PRICE');
+    expect(card.container.textContent).not.toContain('PRIVATE_BILLING');
+    expect(card.container.textContent).not.toContain('9d');
+    card.unmount();
+
+    const table = render(
+      <NodeTableView nodes={[makeNode()]} settings={settings} featuredNodes={[]} loggedIn={false} lang="en" onOpenDetail={vi.fn()} />,
+    );
+    expect(table.container.textContent).not.toContain('PRIVATE_PRICE');
+    expect(table.container.textContent).not.toContain('PRIVATE_BILLING');
+    expect(table.container.textContent).not.toContain('9d');
+  });
+});
