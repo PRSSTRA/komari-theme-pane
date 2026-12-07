@@ -30,23 +30,44 @@ const cases: Array<[string, LoginResultStatus, LoginResponseFactory]> = [
   }))],
 ];
 
-function stallDashboardBodies() {
-  const signals: AbortSignal[] = [];
-  let reads = 0, cancellations = 0;
-  let bodiesReady = (): void => undefined;
-  const bodiesStarted = new Promise<void>((resolve) => { bodiesReady = resolve; });
-  vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+function mockDashboardFetch(nodes: () => Response) {
+  const requests: string[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const path = String(input);
+    requests.push(path);
     if (!init?.signal) throw new Error('Missing request signal');
-    signals.push(init.signal);
-    return Promise.resolve({
-      ok: true, status: 200, body: { cancel: vi.fn(async () => { cancellations++; }) },
-      json: vi.fn(() => {
-        if (++reads === 2) bodiesReady();
-        return new Promise<never>(() => undefined);
-      }),
-    } as unknown as Response);
+    if (path === '/api/public') {
+      return Response.json({ status: 'success', data: { private_site: false, theme_settings: {} } });
+    }
+    if (path === '/api/me') return Response.json({ logged_in: false });
+    if (path === '/api/nodes') return nodes();
+    throw new Error(`Unexpected request: ${path}`);
   });
-  return { signals, bodiesStarted, cancellations: () => cancellations };
+  return requests;
+}
+
+function stalledNodeResponse() {
+  const state = { cancelled: false, readSettled: false };
+  let bodyStarted = (): void => undefined;
+  const started = new Promise<void>((resolve) => { bodyStarted = resolve; });
+  let rejectRead = (_reason?: unknown): void => undefined;
+  const promise = new Promise<unknown>((_resolve, reject) => { rejectRead = reject; });
+  const reading = promise.then(
+    (value: unknown) => { state.readSettled = true; return value; },
+    (reason: unknown) => { state.readSettled = true; throw reason; },
+  );
+  const cancel = vi.fn((reason?: unknown) => {
+    state.cancelled = true;
+    rejectRead(reason);
+    return Promise.resolve();
+  });
+  const response = {
+    ok: true,
+    status: 200,
+    body: { cancel },
+    json: vi.fn(() => { bodyStarted(); return reading; }),
+  } as unknown as Response;
+  return { response, started, cancel, state };
 }
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -80,30 +101,62 @@ test('dashboard requests still time out when an external signal is supplied', as
   assert.equal(vi.getTimerCount(), 0);
 });
 
-test('dashboard requests time out while response bodies are stalled', async () => {
+test('dashboard reads a completed nodes response stream without cancelling it', async () => {
   vi.useFakeTimers();
-  const stalled = stallDashboardBodies();
-  const pending = loadDashboard();
-  const rejection = expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
-  await stalled.bodiesStarted;
-  await vi.advanceTimersByTimeAsync(10_000);
-  await rejection;
-  assert.equal(stalled.signals.every((signal) => signal.aborted), true);
-  assert.equal(stalled.cancellations(), 2);
+  const nodes = [{ uuid: 'node-1', name: 'Test node' }];
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({ status: 'success', data: nodes })));
+      controller.close();
+    },
+  });
+  const response = new Response(body, { headers: { 'Content-Type': 'application/json' } });
+  const cancel = vi.spyOn(response.body!, 'cancel');
+  const requests = mockDashboardFetch(() => response);
+
+  const dashboard = await loadDashboard();
+
+  assert.equal(requests.includes('/api/nodes'), true);
+  assert.deepEqual(dashboard.nodes, nodes);
+  expect(cancel).not.toHaveBeenCalled();
   assert.equal(vi.getTimerCount(), 0);
 });
 
-test('an external abort immediately cancels stalled dashboard response bodies', async () => {
+test('dashboard timeout cancels and settles a stalled nodes response stream', async () => {
   vi.useFakeTimers();
-  const stalled = stallDashboardBodies();
+  const stalled = stalledNodeResponse();
+  const requests = mockDashboardFetch(() => stalled.response);
+  const pending = loadDashboard();
+  const rejection = expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
+  await stalled.started;
+  assert.equal(requests.includes('/api/nodes'), true);
+
+  await vi.advanceTimersByTimeAsync(10_000);
+  await rejection;
+
+  expect(stalled.cancel).toHaveBeenCalledOnce();
+  assert.equal(stalled.state.cancelled, true);
+  assert.equal(stalled.state.readSettled, true);
+  assert.equal(vi.getTimerCount(), 0);
+});
+
+test('an external abort immediately cancels and settles a stalled nodes response stream', async () => {
+  vi.useFakeTimers();
+  const stalled = stalledNodeResponse();
+  const requests = mockDashboardFetch(() => stalled.response);
   const external = new AbortController();
   const pending = loadDashboard(external.signal);
   const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-  await stalled.bodiesStarted;
+  await stalled.started;
+  assert.equal(requests.includes('/api/nodes'), true);
+
+  await vi.advanceTimersByTimeAsync(100);
   external.abort();
   await rejection;
-  assert.equal(stalled.signals.every((signal) => signal.aborted), true);
-  assert.equal(stalled.cancellations(), 2);
+
+  expect(stalled.cancel).toHaveBeenCalledOnce();
+  assert.equal(stalled.state.cancelled, true);
+  assert.equal(stalled.state.readSettled, true);
   assert.equal(vi.getTimerCount(), 0);
 });
 
