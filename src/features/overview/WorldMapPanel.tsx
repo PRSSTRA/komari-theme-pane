@@ -38,18 +38,18 @@ function trackedClusters(
   const used = new Set<string>();
   const current: MapCluster[] = [];
   for (const previous of selection.clusters) {
-    let match = clusters.find((cluster) => cluster.key === previous.key && !used.has(cluster.key));
+    let match = clusters.find((cluster) => cluster.key === previous.key);
     if (!match) {
       const nodeIds = focusedNodeId && previous.nodeIds.includes(focusedNodeId)
         ? [focusedNodeId, ...previous.nodeIds.filter((uuid) => uuid !== focusedNodeId)]
         : previous.nodeIds;
       for (const uuid of nodeIds) {
-        match = clusters.find((cluster) => !used.has(cluster.key)
-          && cluster.nodes.some((node) => node.uuid === uuid));
+        match = clusters.find((cluster) =>
+          cluster.nodes.some((node) => node.uuid === uuid));
         if (match) break;
       }
     }
-    if (!match) continue;
+    if (!match || used.has(match.key)) continue;
     used.add(match.key);
     current.push(match);
   }

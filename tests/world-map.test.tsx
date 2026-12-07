@@ -367,6 +367,31 @@ describe('WorldMapPanel', () => {
     expect(tooltip.querySelector('[data-pick-node="c"]')).toBeNull();
   });
 
+  it('deduplicates merged touch successors before considering a distant former member', () => {
+    const view = render(panel([
+      node('a1'),
+      node('b1', { lng: 8 }),
+      node('b2', { lng: 8 }),
+    ], vi.fn(), 'cluster'));
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
+    fireEvent(canvas, trustedPointer('pointerdown', 424, 264));
+    fireEvent(canvas, trustedPointer('pointerup', 424, 264));
+    fireEvent(canvas, trustedPointer('click', 424, 264));
+    expect(view.container.querySelectorAll('[data-pick-node]')).toHaveLength(3);
+
+    view.rerender(panel([
+      node('a1'),
+      node('b1', { lng: 0.2 }),
+      node('b2', { lng: 100 }),
+    ], vi.fn(), 'cluster'));
+
+    const tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    expect(tooltip.querySelectorAll('[data-pick-node]')).toHaveLength(2);
+    expect(tooltip.querySelector('[data-pick-node="a1"]')).not.toBeNull();
+    expect(tooltip.querySelector('[data-pick-node="b1"]')).not.toBeNull();
+    expect(tooltip.querySelector('[data-pick-node="b2"]')).toBeNull();
+  });
+
   it('rolls the tracked cluster snapshot across consecutive member replacements', () => {
     const view = render(panel([node('a'), node('b')], vi.fn(), 'cluster'));
     fireEvent.click(view.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!);
