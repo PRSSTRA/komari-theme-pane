@@ -226,6 +226,7 @@ export function DetailModal({
   }, []);
 
   const changeTab = (next: DetailTab): void => {
+    if (!open) return;
     if (next === 'ping' && !pingAvailable) return;
     tabTouchedRef.current = true;
     tabRef.current = next;
@@ -237,6 +238,7 @@ export function DetailModal({
     onTabChange?.(next);
   };
   const changeHours = (next: HistoryHours): void => {
+    if (!open) return;
     sequenceRef.current += 1;
     requestRef.current?.abort();
     setHours(next);
@@ -244,14 +246,18 @@ export function DetailModal({
     setStatus('loading');
     onHoursChange?.(next);
   };
+  const changePinned = (next: boolean): void => {
+    if (!open || !node) return;
+    onPinnedChange?.(node.uuid, next);
+  };
 
   const renderedNode = open && node ? node : displayedNode;
 
   return (
     <dialog ref={dialogRef} id="detail-modal" data-open={String(open)} closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
-      <div ref={panelRef} id="detail-dialog" data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-5">
+      <div ref={panelRef} id="detail-dialog" inert={!open} data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-5">
         {renderedNode && <>
-          <DetailHeader open={open} presentationId={presentationId} node={renderedNode} lang={lang} loggedIn={loggedIn} pinned={pinned} onPinnedChange={(next) => onPinnedChange?.(renderedNode.uuid, next)} onClose={dismiss} copyLink={copyLink} />
+          <DetailHeader open={open} presentationId={presentationId} node={renderedNode} lang={lang} loggedIn={loggedIn} pinned={pinned} onPinnedChange={changePinned} onClose={dismiss} copyLink={copyLink} />
           <div class="sg-detail-sheet-body sg-scroll-thin">
             <DetailHistoryCard active={open} node={renderedNode} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} loadingEffect={loadingEffect} onTabChange={changeTab} onHoursChange={changeHours} />
             <DetailLiveNetCard active={open} node={renderedNode} frames={frames} theme={theme} lang={lang} />

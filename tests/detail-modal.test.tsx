@@ -676,6 +676,70 @@ describe('DetailModal', () => {
     expect(panel.children).toHaveLength(0);
   });
 
+  it('makes the exiting panel inert without changing its loaded range and restores range interaction on reopen', async () => {
+    vi.mocked(matchMedia).mockImplementation(() => ({
+      matches: false,
+      media: '(prefers-reduced-motion: reduce)',
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: media.add,
+      removeEventListener: media.remove,
+      dispatchEvent: vi.fn(() => true),
+    } as MediaQueryList));
+    const fetchHistory = vi.fn<DetailHistoryFetcher>(resolvedFetcher);
+    const onHoursChange = vi.fn();
+    const nodeA = node();
+    const props = {
+      loggedIn: false,
+      lang: 'en' as const,
+      hasPing: true,
+      initialTab: 'ping' as const,
+      initialHours: 6 as const,
+      onOpenChange: vi.fn(),
+      onHoursChange,
+      fetchHistory,
+    };
+    const view = render(<DetailModal {...props} open node={nodeA} />);
+    const routeLegend = await screen.findByRole('button', { name: /Route A/ });
+    flushAllRafs();
+    const panel = view.container.querySelector<HTMLDivElement>('#detail-dialog') as HTMLDivElement;
+    const sixHours = screen.getByRole('button', { name: '6h' });
+    const twentyFourHours = screen.getByRole('button', { name: '24h' });
+    const legend = routeLegend.textContent;
+    const historyAxes = [...view.container.querySelectorAll<HTMLElement>('#detail-yticks span, #detail-xticks span')]
+      .map((tick) => tick.textContent);
+    expect(historyAxes.length).toBeGreaterThan(0);
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    expect(sixHours.getAttribute('aria-pressed')).toBe('true');
+    expect(panel.inert).toBe(false);
+    expect(panel.hasAttribute('inert')).toBe(false);
+
+    view.rerender(<DetailModal {...props} open={false} node={null} />);
+
+    expect(panel.inert).toBe(true);
+    expect(panel.hasAttribute('inert')).toBe(true);
+    fireEvent.click(twentyFourHours);
+    expect(sixHours.getAttribute('aria-pressed')).toBe('true');
+    expect(twentyFourHours.getAttribute('aria-pressed')).toBe('false');
+    expect(routeLegend.isConnected).toBe(true);
+    expect(routeLegend.textContent).toBe(legend);
+    expect([...view.container.querySelectorAll<HTMLElement>('#detail-yticks span, #detail-xticks span')]
+      .map((tick) => tick.textContent)).toEqual(historyAxes);
+    expect(onHoursChange).not.toHaveBeenCalled();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+
+    view.rerender(<DetailModal {...props} open node={nodeA} />);
+
+    expect(panel.inert).toBe(false);
+    expect(panel.hasAttribute('inert')).toBe(false);
+    fireEvent.click(twentyFourHours);
+    expect(onHoursChange).toHaveBeenCalledOnce();
+    expect(onHoursChange).toHaveBeenCalledWith(24);
+    expect(twentyFourHours.getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(4));
+  });
+
   it('ignores session 1 close while session 2 is exiting and clears only on session 2 completion', () => {
     vi.useFakeTimers();
     vi.mocked(matchMedia).mockImplementation(() => ({
