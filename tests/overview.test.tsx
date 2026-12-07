@@ -1,0 +1,349 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/preact';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  displayOverrides,
+  events,
+  resetStoreForTest,
+} from '../src/core/store';
+import type {
+  DisplayPreferences,
+  LiveNetworkFrame,
+  NormalizedNode,
+  TelemetryEventItem,
+} from '../src/core/types';
+import { EventFeedPanel } from '../src/features/overview/EventFeedPanel';
+import { NetworkPanel } from '../src/features/overview/NetworkPanel';
+import { OverviewSection } from '../src/features/overview/OverviewSection';
+import {
+  carouselDotProgress,
+  createOverviewCarouselPlan,
+  interpolateCarouselProgress,
+} from '../src/features/overview/useOverviewCarousel';
+
+const gradient = { addColorStop: vi.fn() } as unknown as CanvasGradient;
+const context = {
+  beginPath: vi.fn(),
+  clearRect: vi.fn(),
+  closePath: vi.fn(),
+  createLinearGradient: vi.fn(() => gradient),
+  fill: vi.fn(),
+  fillRect: vi.fn(),
+  lineTo: vi.fn(),
+  moveTo: vi.fn(),
+  quadraticCurveTo: vi.fn(),
+  restore: vi.fn(),
+  save: vi.fn(),
+  setLineDash: vi.fn(),
+  setTransform: vi.fn(),
+  stroke: vi.fn(),
+  fillStyle: '',
+  strokeStyle: '',
+  lineWidth: 1,
+  globalCompositeOperation: 'source-over',
+} as unknown as CanvasRenderingContext2D;
+
+class ResizeObserverStub implements ResizeObserver {
+  static instances: ResizeObserverStub[] = [];
+  readonly disconnect = vi.fn();
+  readonly observe = vi.fn();
+  readonly unobserve = vi.fn();
+  readonly callback: ResizeObserverCallback;
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    ResizeObserverStub.instances.push(this);
+  }
+}
+
+function mediaQuery(matches: boolean): MediaQueryList {
+  return {
+    matches,
+    media: '(max-width: 1023px)',
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(() => true),
+  };
+}
+
+function node(uuid: string, overrides: Partial<NormalizedNode> = {}): NormalizedNode {
+  return {
+    uuid,
+    name: uuid,
+    region: 'US',
+    flag: '🇺🇸',
+    group: '',
+    city: 'New York',
+    lng: 0,
+    lat: 0,
+    os: '',
+    kernel: '',
+    virt: '',
+    arch: '',
+    cpu_name: '',
+    cores: 1,
+    physicalCores: 1,
+    gpuName: '',
+    public_remark: '',
+    online: true,
+    hasTelemetry: true,
+    updatedAt: null,
+    weight: 0,
+    tags: [],
+    price: '',
+    billingAmount: '',
+    billingCycleDays: 0,
+    autoRenewal: false,
+    expiredDate: '',
+    expireDays: null,
+    uptimeSec: 0,
+    cpu: 20,
+    ramUsed: 0,
+    ramTotal: 0,
+    diskUsed: 0,
+    diskTotal: 0,
+    swapUsed: 0,
+    swapTotal: 0,
+    swapUsedGB: 0,
+    swapTotalGB: 0,
+    netIn: 0,
+    netOut: 0,
+    trafficUsedTB: 0,
+    trafficLimitTB: 0,
+    totalUpGB: 0,
+    totalDownGB: 0,
+    load: 0,
+    load5: 0,
+    load15: 0,
+    temp: 0,
+    proc: 0,
+    tcp: 0,
+    udp: 0,
+    ...overrides,
+  };
+}
+
+function event(
+  id: number,
+  type: TelemetryEventItem['type'],
+  overrides: Partial<TelemetryEventItem> = {},
+): TelemetryEventItem {
+  return {
+    id,
+    nodeUuid: `node-${id}`,
+    nodeName: `Node ${id}`,
+    region: 'US',
+    type,
+    severity: type === 'online' ? 'success' : 'warn',
+    isAlert: type !== 'online',
+    timeStr: '12:34:56',
+    ...overrides,
+  };
+}
+
+function frame(time: string, up: number, down: number): LiveNetworkFrame {
+  return { time, up, down, byNode: new Map() };
+}
+
+function preferences(
+  showMap: boolean,
+  showSummary: boolean,
+  showEvents: boolean,
+): Partial<DisplayPreferences> {
+  return {
+    show_world_map: showMap,
+    show_summary_bar: showSummary,
+    show_event_feed: showEvents,
+    mobile_overview_inline: false,
+  };
+}
+
+beforeEach(() => {
+  resetStoreForTest();
+  ResizeObserverStub.instances = [];
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  vi.stubGlobal('matchMedia', vi.fn(() => mediaQuery(true)));
+  vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
+    callback(1);
+    return 1;
+  }));
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
+    x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 280, width: 400, height: 280,
+    toJSON: () => ({}),
+  }));
+});
+
+afterEach(() => {
+  cleanup();
+  resetStoreForTest();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+describe('OverviewSection layouts', () => {
+  const combinations = [
+    { map: true, network: false, feed: false, count: 1, grid: 'grid-cols-1' },
+    { map: false, network: true, feed: false, count: 1, grid: 'grid-cols-1' },
+    { map: false, network: false, feed: true, count: 1, grid: 'grid-cols-1' },
+    { map: true, network: true, feed: false, count: 2, grid: 'lg:grid-cols-[1.58fr_1fr]' },
+    { map: true, network: false, feed: true, count: 2, grid: 'lg:grid-cols-[1.58fr_1fr]' },
+    { map: false, network: true, feed: true, count: 2, grid: 'lg:grid-cols-[1.28fr_1fr]' },
+    { map: true, network: true, feed: true, count: 3, grid: 'xl:grid-cols-[1.45fr_0.95fr_0.82fr]' },
+  ] as const;
+
+  it.each(combinations)('renders the $count-panel map=$map network=$network feed=$feed grid', (item) => {
+    displayOverrides.value = preferences(item.map, item.network, item.feed);
+    const view = render(<OverviewSection/>);
+    const hero = view.container.querySelector<HTMLElement>('#overview-hero')!;
+    expect(hero.className).toContain(item.grid);
+    expect(Boolean(view.container.querySelector('#world-map-panel'))).toBe(item.map);
+    expect(Boolean(view.container.querySelector('#summary-bar'))).toBe(item.network);
+    expect(Boolean(view.container.querySelector('#event-feed-panel'))).toBe(item.feed);
+  });
+
+  it('swaps network and event order below xl and restores semantic order at xl', () => {
+    displayOverrides.value = preferences(true, true, true);
+    const view = render(<OverviewSection/>);
+    expect(view.container.querySelector('#world-map-panel')?.className).toContain('order-1');
+    const network = view.container.querySelector<HTMLElement>('#summary-bar')!;
+    const feed = view.container.querySelector<HTMLElement>('#event-feed-panel')!;
+    expect(network.className).toContain('order-3');
+    expect(network.className).toContain('xl:order-2');
+    expect(feed.className).toContain('order-2');
+    expect(feed.className).toContain('xl:order-3');
+  });
+});
+
+describe('NetworkPanel', () => {
+  it('renders live rates, optional traffic, slats canvas, and an unclamped hover tooltip', () => {
+    const currentNodes = [node('live', {
+      netOut: 2.5,
+      netIn: 4.25,
+      totalUpGB: 12,
+      totalDownGB: 8,
+    })];
+    const frames = Array.from({ length: 64 }, (_, index) => frame(
+      `12:${String(index).padStart(2, '0')}`,
+      index / 10,
+      index / 5,
+    ));
+    const view = render(<NetworkPanel nodes={currentNodes} frames={frames}
+      theme="dark" lang="en" showTotalTraffic/>);
+    expect(view.container.textContent).toContain('2.5 MB/s');
+    expect(view.container.textContent).toContain('4.3 MB/s');
+    expect(view.container.textContent).toContain('20.0 GB');
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#net-slats-canvas')!;
+    expect(canvas.getAttribute('role')).toBe('img');
+    expect(context.clearRect).toHaveBeenCalled();
+
+    fireEvent.pointerMove(canvas, { clientX: 350, clientY: 80 });
+    expect(view.container.querySelector('#net-unified-tip')).not.toBeNull();
+    expect(canvas.dataset.tooltip).toContain('Upload');
+    fireEvent.pointerMove(canvas, { clientX: -5, clientY: 80 });
+    expect(view.container.querySelector('#net-unified-tip')).toBeNull();
+    expect(canvas.hasAttribute('title')).toBe(false);
+  });
+
+  it('hides total traffic and releases animation, observer, pointer, and resize resources', () => {
+    const remove = vi.spyOn(HTMLCanvasElement.prototype, 'removeEventListener');
+    const removeWindow = vi.spyOn(window, 'removeEventListener');
+    const view = render(<NetworkPanel nodes={[]} frames={[]} theme="light" lang="en"
+      showTotalTraffic={false}/>);
+    expect(view.container.textContent).not.toContain('Total');
+    view.unmount();
+    expect(window.cancelAnimationFrame).toHaveBeenCalled();
+    expect(ResizeObserverStub.instances[0]?.disconnect).toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledWith('pointermove', expect.any(Function));
+    expect(remove).toHaveBeenCalledWith('pointerleave', expect.any(Function));
+    expect(removeWindow).toHaveBeenCalledWith('resize', expect.any(Function));
+  });
+});
+
+describe('EventFeedPanel', () => {
+  it('filters expiring events before rendering for signed-out visitors', () => {
+    const onFilterChange = vi.fn();
+    const onSelectNode = vi.fn();
+    const view = render(<EventFeedPanel nodes={[]} events={[
+      event(1, 'expiring', { days: 2, price: '$5' }),
+      event(2, 'offline'),
+      event(3, 'online'),
+    ]} filter="all" loggedIn={false} privateSite={false} connection="live" lang="en"
+      onFilterChange={onFilterChange} onSelectNode={onSelectNode}/>);
+    expect(view.container.textContent).not.toContain('Expires in');
+    expect(view.container.textContent).toContain('Node offline');
+    fireEvent.click(screen.getByRole('button', { name: /Alerts/ }));
+    expect(onFilterChange).toHaveBeenCalledWith('alert');
+  });
+
+  it('renders filter empty state and opens detail from a stable mounted event row', () => {
+    const onSelectNode = vi.fn();
+    const item = event(4, 'online', { nodeUuid: 'stable', isAlert: false });
+    const view = render(<EventFeedPanel nodes={[node('stable')]} events={[item]}
+      filter="alert" loggedIn privateSite={false} connection="live" lang="en"
+      onFilterChange={vi.fn()} onSelectNode={onSelectNode}/>);
+    expect(view.container.textContent).toContain('No active alerts');
+    view.rerender(<EventFeedPanel nodes={[node('stable')]} events={[item]}
+      filter="all" loggedIn privateSite={false} connection="live" lang="en"
+      onFilterChange={vi.fn()} onSelectNode={onSelectNode}/>);
+    const row = view.container.querySelector<HTMLButtonElement>('[data-event-node="stable"]')!;
+    fireEvent.click(row);
+    expect(onSelectNode).toHaveBeenCalledWith('stable', row);
+    expect(row.isConnected).toBe(true);
+  });
+});
+
+describe('overview carousel', () => {
+  it('prioritizes a populated event feed in the center and interpolates dot shape continuously', () => {
+    const labels = { map: 'Map', summary: 'Network', events: 'Events' };
+    expect(createOverviewCarouselPlan({
+      showMap: true,
+      showSummary: true,
+      showEvents: true,
+      hasEvents: true,
+      labels,
+    })).toEqual({
+      items: [
+        { id: 'map', label: 'Map' },
+        { id: 'events', label: 'Events' },
+        { id: 'summary', label: 'Network' },
+      ],
+      priorityIndex: 1,
+    });
+    expect(interpolateCarouselProgress(150, [0, 100, 300])).toBe(1.25);
+    expect(carouselDotProgress(0, 0.25)).toBe(0.75);
+    expect(carouselDotProgress(1, 0.25)).toBe(0.25);
+    expect(carouselDotProgress(2, 0.25)).toBe(0);
+  });
+
+  it('releases scroll, pointer, resize, observer, animation, media, and debounce resources', () => {
+    vi.useFakeTimers();
+    displayOverrides.value = {
+      ...preferences(false, true, true),
+      mobile_overview_inline: true,
+    };
+    events.value = [event(1, 'offline')];
+    const removeTrack = vi.spyOn(HTMLElement.prototype, 'removeEventListener');
+    const removeWindow = vi.spyOn(window, 'removeEventListener');
+    const clearTimeout = vi.spyOn(window, 'clearTimeout');
+    const cancelRaf = vi.spyOn(window, 'cancelAnimationFrame');
+    const view = render(<div id="sg-stage"><OverviewSection/></div>);
+    const track = view.container.querySelector<HTMLElement>('#overview-hero')!;
+    fireEvent.scroll(track);
+    act(() => { ResizeObserverStub.instances.at(-1)?.callback([], ResizeObserverStub.instances.at(-1)!); });
+    view.unmount();
+    expect(removeTrack).toHaveBeenCalledWith('scroll', expect.any(Function));
+    expect(removeTrack).toHaveBeenCalledWith('pointerdown', expect.any(Function));
+    expect(removeWindow).toHaveBeenCalledWith('resize', expect.any(Function));
+    expect(ResizeObserverStub.instances.some((instance) => instance.disconnect.mock.calls.length > 0)).toBe(true);
+    expect(cancelRaf).toHaveBeenCalled();
+    expect(clearTimeout).toHaveBeenCalled();
+    const queries = vi.mocked(window.matchMedia).mock.results.map((result) => result.value);
+    expect(queries.some((query) =>
+      vi.mocked(query.removeEventListener).mock.calls.length > 0)).toBe(true);
+  });
+});
