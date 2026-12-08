@@ -129,17 +129,17 @@ export async function login(
     return { status: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network_error' };
   }
 }
+let themeWrite = Promise.resolve();
 export async function saveThemeSettings(changes: RawThemeSettings): Promise<void> {
   if (import.meta.env.DEV && devPreviewBridge.peek()) return;
-  const publicSettings = await requestData<RawPublicSettings>('/api/public');
-  const settings = readThemeSettings(publicSettings);
-  if (publicSettings.theme !== manifest.short) throw new Error('Pane is no longer the active theme');
-  const query = new URLSearchParams({ theme: manifest.short });
-  await requestData(`/api/admin/theme/settings?${query}`, postJson({
-    ...settings,
-    ...changes,
-    featured_nodes: JSON.stringify(changes.featured_nodes ?? readFeaturedNodes(settings.featured_nodes)),
-  }));
+  const write = themeWrite.then(async () => {
+    const publicSettings = await requestData<RawPublicSettings>('/api/public');
+    if (publicSettings.theme !== manifest.short) throw new Error('Pane is no longer the active theme');
+    const settings = readThemeSettings(publicSettings);
+    const featured_nodes = JSON.stringify(changes.featured_nodes ?? readFeaturedNodes(settings.featured_nodes));
+    await requestData(`/api/admin/theme/settings?${new URLSearchParams({ theme: manifest.short })}`, postJson({ ...settings, ...changes, featured_nodes }));
+  });
+  themeWrite = write.catch(() => undefined); return write;
 }
 export function readFeaturedNodes(value: unknown): string[] {
   if (typeof value === 'string') {

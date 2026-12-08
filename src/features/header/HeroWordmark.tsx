@@ -1,4 +1,3 @@
-import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { effectiveSettings, lang, nodes, siteSettings } from '../../core/store';
 import { createHeroShuffle } from './heroShuffle';
@@ -71,12 +70,6 @@ export function HeroWordmark({
     targetWindow.addEventListener(HERO_REPLAY_EVENT, run);
     return () => targetWindow.removeEventListener(HERO_REPLAY_EVENT, run);
   }, [eventTarget]);
-  const keyReplay: JSX.KeyboardEventHandler<HTMLHeadingElement> = (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      replay();
-    }
-  };
 
   return (
     <div id="hero-wordmark-wrap" hidden={!visible} data-overlap={String(overlap)} class="pointer-events-none relative z-0 select-none text-center">
@@ -86,12 +79,7 @@ export function HeroWordmark({
       <h1
         id="hero-wordmark"
         ref={wordmarkRef}
-        class="sg-hero-wordmark pointer-events-auto mx-auto cursor-pointer"
-        role="button"
-        tabIndex={0}
-        data-tooltip={lang.value === 'zh-CN' ? '重播顶部标语动画' : 'Replay wordmark animation'}
-        onClick={replay}
-        onKeyDown={keyReplay}
+        class="sg-hero-wordmark mx-auto"
       />
     </div>
   );

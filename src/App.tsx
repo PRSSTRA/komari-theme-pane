@@ -5,7 +5,7 @@ import type { LoadHistory, PingHistory } from './core/history';
 import { bilingual } from './core/i18n';
 import { saveThemeSettings } from './core/komari';
 import { pingNodeIds } from './core/ping-capability';
-import { readPreferences, writePreferences } from './core/preferences';
+import { readPreferences } from './core/preferences';
 import {
   activeModal,
   bootstrap,
@@ -14,7 +14,6 @@ import {
   detailHours,
   detailTab,
   detailRouteMissing,
-  displayOverrides,
   dispose,
   group,
   effectiveSettings,
@@ -31,13 +30,11 @@ import {
   privateSite,
   resolvedTheme,
   selectedNodeId,
-  setDisplayPreferences,
   setLoggedIn,
-  siteDisplayDefaults,
   siteSettings,
   toggleModal,
 } from './core/store';
-import type { DevPreviewBridge, MapOverlapMode, RawThemeSettings } from './core/types';
+import type { DevPreviewBridge, MapOverlapMode } from './core/types';
 import { AuthModal } from './features/auth/AuthModal';
 import { HeroWordmark } from './features/header/HeroWordmark';
 import { Navbar } from './features/header/Navbar';
@@ -89,7 +86,6 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
   const [detailInvoker, setDetailInvoker] = useState<HTMLElement | null>(null);
   const [mobileTab, setMobileTab] = useState<'nodes' | 'overview'>('nodes');
   const [overlapMode, setOverlapMode] = useState<MapOverlapMode>(initialOverlapMode);
-  const [mobileWordmarkDefault, setMobileWordmarkDefault] = useState(false);
   const [wordmarkReveal, setWordmarkReveal] = useState<{ leadMs: number }>();
   const settings = effectiveSettings.value;
   const modal = activeModal.value;
@@ -214,24 +210,6 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     shellRef.current?.setTab(tab);
     setMobileTab(shellRef.current?.tab ?? tab);
   };
-  const applyManagedSettings = (changes: RawThemeSettings): void => {
-    siteSettings.value = {
-      ...siteSettings.value,
-      hero_title: typeof changes.hero_title === 'string' ? changes.hero_title : siteSettings.value.hero_title,
-      featured_nodes: Array.isArray(changes.featured_nodes)
-        ? changes.featured_nodes.filter((uuid): uuid is string => typeof uuid === 'string')
-        : siteSettings.value.featured_nodes,
-      site_notice: typeof changes.site_notice === 'string' ? changes.site_notice : siteSettings.value.site_notice,
-      loading_effect: changes.loading_effect ?? siteSettings.value.loading_effect,
-    };
-    if (typeof changes.default_mobile_show_wordmark === 'boolean') {
-      setMobileWordmarkDefault(changes.default_mobile_show_wordmark);
-    }
-  };
-  const restoreDisplayDefaults = (): void => {
-    displayOverrides.value = {};
-    writePreferences({ displayOverrides: {} });
-  };
   const updatePinned = (nodeId: string, pinned: boolean): void => {
     if (!loggedIn.value) return;
     const previous = siteSettings.value.featured_nodes;
@@ -323,23 +301,9 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
           <LazyThemeDrawer
             open={drawerOpen}
             invoker={drawerInvoker}
-            loggedIn={loggedIn.value}
-            nodes={nodes.value}
-            settings={siteSettings.value}
-            displayPreferences={settings}
-            siteDefaults={siteDisplayDefaults.value}
-            lang={lang.value}
-            mobileAppMode={mobileAppMode.value}
-            mobileWordmarkDefault={mobileWordmarkDefault}
             mapOverlapMode={overlapMode}
             onOpenChange={(open) => { if (!open) closeModal('drawer'); }}
-            onDisplayChange={setDisplayPreferences}
-            onLoadingEffectChange={(effect) => {
-              siteSettings.value = { ...siteSettings.value, loading_effect: effect };
-            }}
             onMapOverlapModeChange={setOverlapMode}
-            onRestoreDefaults={restoreDisplayDefaults}
-            onSettingsSaved={applyManagedSettings}
           />
         ) || closedDrawer}
       </Suspense>

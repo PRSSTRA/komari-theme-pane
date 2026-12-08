@@ -117,10 +117,10 @@ describe('App integration', () => {
     fireEvent.submit(element('#auth-dialog'));
     await waitFor(() => expect(element('#auth-modal').hasAttribute('open')).toBe(false));
     fireEvent.click(element('#btn-managed'));
-    const save = await screen.findByRole('button', { name: '保存主题配置' });
+    await waitFor(() => expect(element('#input-hero-title')).not.toBeNull());
     fireEvent.input(element('#input-hero-title'), { target: { value: 'Virtual Fleet' } });
-    fireEvent.click(save);
-    await screen.findByText('主题配置已保存。');
+    fireEvent.click(element('[data-loading-effect="radar"]'));
+    await waitFor(() => expect(element('[data-loading-effect="radar"]').getAttribute('aria-checked')).toBe('true'));
     expect(element('#hero-wordmark').textContent?.replace(/\s/g, ' ')).toContain('Virtual Fleet');
     fireEvent.click(element('#btn-drawer-close'));
     await waitFor(() => expect(element('#managed-drawer').hasAttribute('open')).toBe(false));
@@ -159,7 +159,7 @@ describe('App integration', () => {
     expect(screen.getByText('Fleet ready')).not.toBeNull();
     expect(view.container.querySelector('#detail-modal:not([open]) > #detail-dialog')?.childElementCount).toBe(0);
     expect(view.container.querySelector('#managed-drawer:not([open]) > #managed-drawer-panel')).not.toBeNull();
-    expect(view.container.querySelector('#managed-drawer #drawer-density')).toBeNull();
+    expect(view.container.querySelector('#managed-drawer [data-drawer-density]')).toBeNull();
 
     const authTrigger = screen.getByRole('button', { name: '登录 Komari' });
     fireEvent.click(authTrigger);
@@ -176,9 +176,9 @@ describe('App integration', () => {
     const drawer = view.container.querySelector<HTMLDialogElement>('#managed-drawer')!;
     expect(view.container.querySelectorAll('#managed-drawer')).toHaveLength(1);
     expect(drawer.querySelector('#managed-drawer-panel')?.parentElement).toBe(drawer);
-    expect(within(drawer).getByRole('switch', { name: '显示网络与流量' })).not.toBeNull();
-    expect(within(drawer).getByRole('switch', { name: '显示实时事件' })).not.toBeNull();
-    expect(drawer.querySelector('#drawer-density')).not.toBeNull();
+    expect(within(drawer).getByRole('switch', { name: '网络与流量' })).not.toBeNull();
+    expect(within(drawer).getByRole('switch', { name: '实时事件' })).not.toBeNull();
+    expect(drawer.querySelector('[data-drawer-density]')).not.toBeNull();
     fireEvent.click(within(drawer).getByRole('button', { name: '关闭' }));
     await waitFor(() => expect(document.activeElement).toBe(drawerTrigger));
 

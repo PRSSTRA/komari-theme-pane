@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CACHED_LOADING_EFFECT_KEY, DEFAULT_PREFERENCES, PREFERENCES_KEY } from '../src/core/preferences';
+import { displayOverrides, initializeRuntime, loggedIn, nodes, resetStoreForTest, siteDisplayDefaults, siteSettings } from '../src/core/store';
 import type {
   LoginResultStatus,
   NormalizedNode,
@@ -8,6 +9,7 @@ import type {
   SiteManagedSettings,
 } from '../src/core/types';
 import type * as LoadingControllerModule from '../src/canvas/loading-controller';
+import type * as KomariModule from '../src/core/komari';
 import {
   beginLoginSubmission,
   createLoginState,
@@ -16,6 +18,13 @@ import {
 } from '../src/features/auth/loginMachine';
 import { AuthModal } from '../src/features/auth/AuthModal';
 import { ThemeDrawer } from '../src/features/drawer/ThemeDrawer';
+import { HERO_REPLAY_EVENT } from '../src/features/header/HeroWordmark';
+
+const saveSettings = vi.hoisted(() => vi.fn<(changes: RawThemeSettings) => Promise<void>>());
+vi.mock('../src/core/komari', async (importOriginal) => ({
+  ...await importOriginal<typeof KomariModule>(),
+  saveThemeSettings: saveSettings,
+}));
 
 const preview = vi.hoisted(() => ({
   destroy: vi.fn(),
@@ -84,12 +93,9 @@ let storage: MemoryStorage;
 
 const drawerProps = {
   open: true,
-  loggedIn: false,
-  nodes: [node()],
-  settings: SITE_SETTINGS,
-  displayPreferences: { ...DEFAULT_PREFERENCES },
-  siteDefaults: { view: 'table' as const, show_world_map: false },
+  mapOverlapMode: 'cluster' as const,
   onOpenChange: vi.fn(),
+  onMapOverlapModeChange: vi.fn(),
 };
 
 function deferredValue<T>() {
@@ -101,6 +107,13 @@ function deferredValue<T>() {
 beforeEach(() => {
   storage = new MemoryStorage();
   vi.stubGlobal('localStorage', storage);
+  initializeRuntime({ target: null, storage });
+  siteSettings.value = SITE_SETTINGS;
+  siteDisplayDefaults.value = { view: 'table', show_world_map: false };
+  displayOverrides.value = { ...DEFAULT_PREFERENCES };
+  nodes.value = [node()];
+  saveSettings.mockReset().mockResolvedValue(undefined);
+  drawerProps.onMapOverlapModeChange.mockClear();
   preview.destroy.mockClear();
   preview.redrawAll.mockClear();
   preview.mount.mockClear();
@@ -113,6 +126,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetStoreForTest();
   vi.useRealTimers();
   document.body.replaceChildren();
   vi.restoreAllMocks();
@@ -366,9 +380,13 @@ describe('ThemeDrawer', () => {
     expect(panel?.tagName).toBe('ASIDE');
     expect(panel?.dataset.slot).toBe('drawer-content');
     expect(panel?.classList.contains('bg-popover')).toBe(true);
-    expect(screen.queryByText('站点内容')).toBeNull();
+    const wordmark = screen.getByRole('switch', { name: '顶部标语' });
+    fireEvent.click(wordmark);
+    expect(wordmark.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByLabelText('顶部标语', { selector: 'input' })).toBeNull();
     expect(screen.queryByText('置顶服务器')).toBeNull();
-    expect(screen.queryByText('保存主题配置')).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(saveSettings).not.toHaveBeenCalled();
   });
 
   it('light-dismisses outside the panel even when closedBy is supported', async () => {
@@ -394,21 +412,24 @@ describe('ThemeDrawer', () => {
     }
   });
 
-  it('saves manifest-compatible managed settings for logged-in administrators', async () => {
-    const saveSettings = vi.fn(async (_changes: RawThemeSettings) => undefined);
-    render(<ThemeDrawer {...drawerProps} loggedIn saveSettings={saveSettings} mobileWordmarkDefault />);
-    fireEvent.input(screen.getByLabelText('顶部自定义标语'), { target: { value: 'Fleet Pane' } });
-    fireEvent.input(screen.getByLabelText('公告'), { target: { value: '<strong>Ready</strong>' } });
-    fireEvent.click(screen.getByRole('switch', { name: 'Tokyo' }));
-    fireEvent.click(screen.getByText('保存主题配置'));
-    await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
-    expect(saveSettings).toHaveBeenCalledWith({
-      hero_title: 'Fleet Pane',
-      featured_nodes: ['node-1'],
-      site_notice: '<strong>Ready</strong>',
-      loading_effect: 'drive',
-      default_mobile_show_wordmark: true,
-    });
+  it('updates the title live and coalesces writes even if the drawer closes before the deadline', async () => {
+    vi.useFakeTimers();
+    loggedIn.value = true;
+    const view = render(<ThemeDrawer {...drawerProps} />);
+    const title = screen.getByLabelText('顶部标语', { selector: 'input' });
+    const replay = vi.fn();
+    window.addEventListener(HERO_REPLAY_EVENT, replay, { once: true });
+    fireEvent.input(title, { target: { value: 'Fleet' } });
+    await vi.advanceTimersByTimeAsync(200);
+    fireEvent.input(title, { target: { value: 'Fleet Pane' } });
+    expect(siteSettings.peek().hero_title).toBe('Fleet Pane');
+    fireEvent.keyDown(title, { key: 'Enter' });
+    expect(replay).toHaveBeenCalledOnce();
+    view.rerender(<ThemeDrawer {...drawerProps} open={false} />);
+    await vi.advanceTimersByTimeAsync(449);
+    expect(saveSettings).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(saveSettings.mock.calls).toEqual([[{ hero_title: 'Fleet Pane' }]]);
   });
 
   it('restores site defaults by clearing visitor overrides', () => {
@@ -421,12 +442,14 @@ describe('ThemeDrawer', () => {
     expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? '{}')).toEqual({
       displayOverrides: {},
       appearance: 'dark',
+      mapOverlapMode: 'cluster',
     });
-    expect((screen.getByLabelText('节点视图') as HTMLSelectElement).value).toBe('table');
-    expect(screen.getByRole('switch', { name: '显示全球地图' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('switch', { name: '全球节点分布' }).getAttribute('aria-checked')).toBe('false');
+    expect(drawerProps.onMapOverlapModeChange).toHaveBeenLastCalledWith('cluster');
   });
 
   it('destroys loading preview controllers when closed and unmounted', () => {
+    loggedIn.value = true;
     const { rerender, unmount } = render(<ThemeDrawer {...drawerProps} />);
     expect(preview.mount).toHaveBeenCalledTimes(1);
     rerender(<ThemeDrawer {...drawerProps} open={false} />);
@@ -434,54 +457,42 @@ describe('ThemeDrawer', () => {
     rerender(<ThemeDrawer {...drawerProps} open />);
     unmount();
     expect(preview.destroy).toHaveBeenCalledTimes(2);
-
-  });
-  it('preserves an unsaved managed draft while local preferences update', () => {
-    const view = render(<ThemeDrawer {...drawerProps} loggedIn />);
-    const hero = screen.getByLabelText('顶部自定义标语') as HTMLInputElement;
-    fireEvent.input(hero, { target: { value: 'Unsaved Fleet' } });
-    view.rerender(<ThemeDrawer {...drawerProps} loggedIn displayPreferences={{ ...DEFAULT_PREFERENCES, view: 'table' }} />);
-    expect((screen.getByLabelText('顶部自定义标语') as HTMLInputElement).value).toBe('Unsaved Fleet');
-    expect((screen.getByLabelText('节点视图') as HTMLSelectElement).value).toBe('table');
   });
 
-  it('keeps visitor effect previews local and applies the managed effect only after save', async () => {
-    const guest = render(<ThemeDrawer {...drawerProps} />);
-    fireEvent.click(guest.container.querySelector<HTMLButtonElement>('[data-loading-effect="radar"]') as HTMLButtonElement);
-    expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBeNull();
-    guest.unmount();
+  it('disables the title editor when the wordmark is hidden', () => {
+    loggedIn.value = true;
+    const { container } = render(<ThemeDrawer {...drawerProps} />);
+    fireEvent.click(screen.getByRole('switch', { name: '顶部标语' }));
+    expect(container.querySelector<HTMLElement>('#hero-title-editor')?.inert).toBe(true);
+  });
 
-    const saveSettings = vi.fn(async (_changes: RawThemeSettings) => undefined);
-    const onLoadingEffectChange = vi.fn();
-    const admin = render(<ThemeDrawer {...drawerProps} loggedIn saveSettings={saveSettings} onLoadingEffectChange={onLoadingEffectChange} />);
-    fireEvent.click(admin.container.querySelector<HTMLButtonElement>('[data-loading-effect="radar"]') as HTMLButtonElement);
+  it('keeps the selected effect and its cache on failure, then applies a successful write', async () => {
+    loggedIn.value = true;
+    const pending = deferredValue<void>();
+    saveSettings.mockRejectedValueOnce(new Error('offline')).mockReturnValueOnce(pending.promise);
+    const { container } = render(<ThemeDrawer {...drawerProps} />);
+    const radar = container.querySelector<HTMLButtonElement>('[data-loading-effect="radar"]')!;
+    fireEvent.click(radar);
+    await screen.findByText('未能保存主题配置');
+    expect(radar.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(radar);
     expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBeNull();
-    fireEvent.click(screen.getByText('保存主题配置'));
-    await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
-    expect(saveSettings.mock.calls[0]?.[0].loading_effect).toBe('radar');
+    expect(radar.getAttribute('aria-checked')).toBe('false');
+    pending.resolve();
+    await waitFor(() => expect(radar.getAttribute('aria-checked')).toBe('true'));
     expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBe('radar');
-    expect(onLoadingEffectChange).toHaveBeenCalledWith('radar');
   });
 
-  it('does not carry a guest effect preview into the managed draft after login', async () => {
-    const saveSettings = vi.fn(async (_changes: RawThemeSettings) => undefined);
-    const view = render(<ThemeDrawer {...drawerProps} saveSettings={saveSettings} />);
-    fireEvent.click(view.container.querySelector<HTMLButtonElement>('[data-loading-effect="radar"]') as HTMLButtonElement);
-    expect(view.container.querySelector('[data-loading-effect="radar"]')?.getAttribute('aria-pressed')).toBe('true');
-    view.rerender(<ThemeDrawer {...drawerProps} loggedIn saveSettings={saveSettings} />);
-    fireEvent.click(screen.getByText('保存主题配置'));
-    await waitFor(() => expect(saveSettings).toHaveBeenCalledOnce());
-    expect(saveSettings.mock.calls[0]?.[0].loading_effect).toBe(SITE_SETTINGS.loading_effect);
-  });
-
-  it('persists the map overlap strategy and exposes only the glass tooltip on pin ordering', () => {
-    render(<ThemeDrawer {...drawerProps} loggedIn />);
+  it('changes the map preference locally and writes row pins and clear without a separate save', () => {
+    loggedIn.value = true;
+    render(<ThemeDrawer {...drawerProps} />);
     fireEvent.click(screen.getByRole('button', { name: '微散开' }));
     expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? '{}').mapOverlapMode).toBe('spread');
-    expect(screen.getByRole('button', { name: '微散开' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('switch', { name: 'Tokyo' }));
-    const moveUp = screen.getByRole('button', { name: '上移 Tokyo' });
-    expect(moveUp.getAttribute('data-tooltip')).toBe('上移');
-    expect(moveUp.hasAttribute('title')).toBe(false);
+    expect(saveSettings).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Tokyo'));
+    expect(screen.getByRole('switch', { name: 'Tokyo' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '清空' }));
+    expect(saveSettings.mock.calls).toEqual([[{ featured_nodes: ['node-1'] }], [{ featured_nodes: [] }]]);
+    expect(screen.getByRole('switch', { name: 'Tokyo' }).getAttribute('aria-checked')).toBe('false');
   });
 });

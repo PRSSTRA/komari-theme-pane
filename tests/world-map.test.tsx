@@ -340,7 +340,7 @@ describe('WorldMapPanel', () => {
     expect(input.hasAttribute('switch')).toBe(true);
   });
 
-  it('recomputes delayed hover hits and keeps pinned state distinct from hover state', () => {
+  it('opens the cluster on first hover and keeps pinned state distinct from hover state', () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
     });
@@ -362,7 +362,6 @@ describe('WorldMapPanel', () => {
     fireEvent(canvas, trustedPointer('click', 415, 264));
     expect(view.container.querySelector('#map-tooltip')).toBeNull();
     fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
-    act(() => { vi.advanceTimersByTime(90); });
     tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
     expect(tooltip.dataset.pinned).toBe('false');
 
@@ -378,16 +377,35 @@ describe('WorldMapPanel', () => {
     expect(view.container.querySelector('#map-tooltip')).toBe(tooltip);
   });
 
-  it('does not open delayed hover after the marker moves away', () => {
-    vi.useFakeTimers({
-      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
-    });
-    const view = render(panel([node('moving')], vi.fn(), 'cluster'));
+  it('opens and switches single-node hovers immediately, then clears on empty canvas', () => {
+    const view = render(panel([node('west'), node('east', { lng: 100 })], vi.fn(), 'cluster'));
     const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
     fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
-    view.rerender(panel([node('moving', { lng: 100 })], vi.fn(), 'cluster'));
-    act(() => { vi.advanceTimersByTime(90); });
+    expect(view.container.querySelector('#map-tooltip')?.textContent).toContain('west');
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 723, clientY: 264 });
+    expect(view.container.querySelector('#map-tooltip')?.textContent).toContain('east');
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 215 });
     expect(view.container.querySelector('#map-tooltip')).toBeNull();
+  });
+
+  it.each([true, false])('rechecks the actual canvas target after crossing the 300ms safe corridor (%s)', (stillOnCanvas) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const view = render(panel([node('near-a'), node('near-b'), node('east', { lng: 100 })], vi.fn(), 'cluster'));
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
+    const tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    Object.defineProperty(tooltip, 'getBoundingClientRect', { value: () => domRect(420, 190, 420, 130) });
+    const target = vi.spyOn(document, 'elementFromPoint').mockReturnValue(stillOnCanvas ? canvas : tooltip);
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 723, clientY: 264 });
+    expect(canvas.style.cursor).toBe('pointer');
+    act(() => { vi.advanceTimersByTime(299); });
+    expect(view.container.querySelector('#map-tooltip')?.textContent).toContain('near-a');
+    expect(target).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(target).toHaveBeenCalledWith(723, 264);
+    const next = view.container.querySelector('#map-tooltip');
+    if (stillOnCanvas) expect(next?.textContent).toContain('east');
+    else expect(next).toBeNull();
   });
 
   it('closes a pinned cluster and focuses the canvas before opening another single node', () => {
@@ -470,7 +488,6 @@ describe('WorldMapPanel', () => {
     const view = render(panel([node('a'), node('b')], onSelectNode, 'cluster'));
     const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
     fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
-    act(() => { vi.advanceTimersByTime(90); });
 
     view.rerender(panel([node('a')], onSelectNode, 'cluster'));
     const tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
@@ -548,9 +565,10 @@ describe('WorldMapPanel', () => {
     const clearTimeout = vi.spyOn(window, 'clearTimeout');
     const removeWindowListener = vi.spyOn(window, 'removeEventListener');
     const removeDocumentListener = vi.spyOn(document, 'removeEventListener');
-    const view = render(panel([node('cleanup')]));
+    const view = render(panel([node('cleanup'), node('cleanup-2')], vi.fn(), 'cluster'));
     const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
     fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
+    fireEvent.pointerLeave(canvas, { pointerType: 'mouse' });
     view.unmount();
 
     expect(window.cancelAnimationFrame).toHaveBeenCalled();

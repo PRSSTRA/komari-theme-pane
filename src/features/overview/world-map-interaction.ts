@@ -140,19 +140,7 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
     });
   };
 
-  const scheduleHoverStart = (): void => {
-    clearHoverTimer();
-    hoverTimerRef.current = window.setTimeout(() => {
-      hoverTimerRef.current = null;
-      if (selectionRef.current?.pinned || hoverRetained()) return;
-      const pointer = pointerRef.current;
-      const cluster = pointer ? pointerCluster(pointer) : null;
-      if (cluster && pointer) showHover(cluster, pointer);
-      else if (selectionRef.current) setSelection(null);
-    }, 90);
-  };
-
-  const scheduleHoverEnd = (delay: number, candidate: MapCluster | null = null): void => {
+  const scheduleHoverEnd = (delay: number, candidateKey?: string): void => {
     const current = selectionRef.current;
     if (!current || current.pinned || pointerOverTooltipRef.current) return;
     clearHoverTimer();
@@ -161,9 +149,10 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
       const latest = selectionRef.current;
       if (!latest || latest.pinned || hoverRetained()) return;
       const pointer = pointerRef.current;
-      const hit = pointer ? pointerCluster(pointer) : null;
-      if (hit?.nodes.some((node) => latest.nodeIds.includes(node.uuid))) return;
-      if (hit && candidate?.key === hit.key && pointer) showHover(hit, pointer);
+      const hit = pointer && document.elementFromPoint(pointer.x, pointer.y) === canvasRef.current
+        ? pointerCluster(pointer) : null;
+      if (hit && hit.key === latest.clusters[0]?.key) return;
+      if (hit && hit.key === candidateKey && pointer) showHover(hit, pointer);
       else setSelection(null);
     }, delay);
   };
@@ -182,7 +171,7 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
     event.currentTarget.style.cursor = cluster ? 'pointer' : 'default';
     const current = selectionRef.current;
     if (current?.pinned || hoverRetained()) return;
-    if (cluster?.nodes.some((node) => current?.nodeIds.includes(node.uuid))) {
+    if (cluster && cluster.key === current?.clusters[0]?.key) {
       clearHoverTimer();
       hoverAnchorRef.current = pointer;
       return;
@@ -191,9 +180,9 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
     const anchor = hoverAnchorRef.current;
     if (current && tooltipInteractiveRef.current && tooltip && anchor
       && inPointerCorridor(pointer, anchor, tooltip.getBoundingClientRect())) {
-      scheduleHoverEnd(300, cluster);
+      scheduleHoverEnd(300, cluster?.key);
     } else if (cluster) {
-      scheduleHoverStart();
+      showHover(cluster, pointer);
     } else if (current && tooltipInteractiveRef.current) {
       scheduleHoverEnd(180);
     } else {
@@ -304,8 +293,10 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
   };
 
   const onTooltipBlur = (event: TargetedFocusEvent<HTMLDivElement>): void => {
-    if (!(event.relatedTarget instanceof Node)
-      || !event.currentTarget.contains(event.relatedTarget)) scheduleHoverEnd(140);
+    if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+      const pointer = pointerRef.current;
+      scheduleHoverEnd(140, pointer ? pointerCluster(pointer)?.key : undefined);
+    }
   };
 
   return {

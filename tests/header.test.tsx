@@ -490,15 +490,18 @@ describe('hero wordmark animation lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('replays from click and the global replay event while retaining a single animation handle', () => {
+  it('keeps the wordmark static until the drawer requests a replay', () => {
     let nextFrame = 1;
     const request = vi.fn(() => nextFrame++);
     vi.stubGlobal('requestAnimationFrame', request);
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
     render(<HeroWordmark title="Pane" offlineCount={0} />);
-    const wordmark = screen.getByRole('button', { name: 'Pane' });
+    const wordmark = screen.getByRole('heading', { name: 'Pane' });
+    expect(wordmark.hasAttribute('tabindex')).toBe(false);
+    expect(wordmark.hasAttribute('data-tooltip')).toBe(false);
     const initial = request.mock.calls.length;
     fireEvent.click(wordmark);
+    expect(request.mock.calls).toHaveLength(initial);
     window.dispatchEvent(new Event(HERO_REPLAY_EVENT));
     expect(request.mock.calls.length).toBeGreaterThan(initial);
   });
