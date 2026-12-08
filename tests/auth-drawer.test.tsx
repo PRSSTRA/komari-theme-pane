@@ -18,6 +18,7 @@ import {
 import { AuthModal } from '../src/features/auth/AuthModal';
 import { ThemeDrawer } from '../src/features/drawer/ThemeDrawer';
 import { HERO_REPLAY_EVENT } from '../src/features/header/HeroWordmark';
+import { bindTactileControls } from '../src/ui/tactile';
 
 const saveSettings = vi.hoisted(() => vi.fn<typeof KomariModule.saveThemeSettings>());
 vi.mock('../src/core/komari', async (importOriginal) => ({
@@ -279,6 +280,36 @@ describe('AuthModal', () => {
     expect(container.querySelector('input[required]')).toBeNull();
     expect(container.querySelector('#btn-auth-cancel')).not.toBeNull();
     expect(container.querySelector('#btn-auth-submit')?.getAttribute('data-tactile')).toBe('error');
+  });
+
+  it.each([
+    ['invalid_credentials', [30, 50, 30, 50, 40]],
+    ['network_error', null],
+    ['2fa_required', null],
+    ['success', 6],
+  ] as const)('gives only the original result feedback for a touched %s', async (status, pulse) => {
+    const vibrate = vi.fn();
+    vi.stubGlobal('navigator', { maxTouchPoints: 1, vibrate });
+    const release = bindTactileControls();
+    try {
+      const pending = deferredValue<{ status: typeof status }>();
+      const authenticate = vi.fn(() => pending.promise);
+      render(<AuthModal open lang="en" authenticate={authenticate} onOpenChange={vi.fn()} />);
+      fireEvent.input(screen.getByLabelText('Username'), { target: { value: 'admin' } });
+      fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } });
+      const button = screen.getByRole('button', { name: 'Sign in' });
+      for (const type of ['pointerdown', 'pointerup', 'click']) {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, detail: type === 'click' ? 1 : 0 });
+        Object.defineProperties(event, {
+          isTrusted: { value: true }, pointerId: { value: 1 }, pointerType: { value: 'touch' },
+        });
+        fireEvent(button, event);
+      }
+      expect(authenticate).toHaveBeenCalledOnce();
+      expect(vibrate).not.toHaveBeenCalled();
+      await act(async () => { pending.resolve({ status }); });
+      expect(vibrate.mock.calls).toEqual(pulse === null ? [] : [[pulse]]);
+    } finally { release(); }
   });
 
   for (const status of ['invalid_credentials', '2fa_required', 'success'] as const) {

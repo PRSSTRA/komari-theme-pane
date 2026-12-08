@@ -4,7 +4,7 @@ import { bilingual } from '../../core/i18n';
 import { login as loginKomari } from '../../core/komari';
 import type { LangCode } from '../../core/types';
 import { Icon } from '../../ui/icons';
-import { clearTactileError, showTactileError, tactileActivation, TactileButton, vibrateTap } from '../../ui/tactile';
+import { clearTactileError, showTactileError, tactileActivation, vibrateTap } from '../../ui/tactile';
 import {
   beginLoginSubmission,
   consumeLoginFocus,
@@ -144,7 +144,7 @@ export function AuthModal({
     if (!current) return;
     const settled = resolveLoginSubmission(stateRef.current, ticket, status);
     replaceState(settled);
-    if (settled.result === status && status !== '2fa_required') {
+    if (settled.result === status && (status === '2fa_invalid' || status === 'invalid_credentials')) {
       showTactileError(fieldsRef.current ?? formRef.current ?? document.body, touched);
     }
   };
@@ -179,9 +179,9 @@ export function AuthModal({
           <h1 id="auth-title" class="text-sm font-semibold tracking-tight">
             {bilingual(lang, '登录 Komari', 'Sign in to Komari')}
           </h1>
-          <TactileButton id="btn-auth-close" type="button" class="sg-touch-close rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
+          <button id="btn-auth-close" type="button" class="sg-touch-close rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
             <Icon name="close" class="h-4 w-4" />
-          </TactileButton>
+          </button>
         </div>
         <div ref={fieldsRef} id="auth-fields" class="mt-4 space-y-3">
           <AuthField id="auth-user" name="username" type="text" label={bilingual(lang, '用户名', 'Username')} value={state.values.username} error={fieldErrorText(lang, state.fieldErrors.username)} describedBy={descriptionId(state, 'username')} disabled={!secure} autoComplete="username" enterKeyHint="next" onInput={(value) => edit('username', value)} />
@@ -197,11 +197,11 @@ export function AuthModal({
           </p>
         </div>
         <div class="mt-5 flex items-center justify-end gap-2">
-          <TactileButton id="btn-auth-cancel" type="button" class="rounded-lg border border-transparent inline-flex h-8 items-center justify-center px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onOpenChangeRef.current(false)}>{bilingual(lang, '取消', 'Cancel')}</TactileButton>
-          <TactileButton id="btn-auth-submit" type="submit" tactile="error" disabled={!secure || state.submitting} class="rounded-lg border border-transparent bg-primary text-primary-foreground inline-flex h-8 items-center justify-center gap-1.5 px-3.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+          <button id="btn-auth-cancel" type="button" class="rounded-lg border border-transparent inline-flex h-8 items-center justify-center px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onOpenChangeRef.current(false)}>{bilingual(lang, '取消', 'Cancel')}</button>
+          <button id="btn-auth-submit" type="submit" data-tactile="error" disabled={!secure || state.submitting} class="rounded-lg border border-transparent bg-primary text-primary-foreground inline-flex h-8 items-center justify-center gap-1.5 px-3.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
             <Icon name="log-in" class="h-3.5 w-3.5" />
             {bilingual(lang, '登录', 'Sign in')}
-          </TactileButton>
+          </button>
         </div>
       </form>
     </dialog>

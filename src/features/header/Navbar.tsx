@@ -103,6 +103,7 @@ export function Navbar({ probe, onOpenManaged, onOpenAuth }: NavbarProps) {
         </div>
         <TactileButton
           id="btn-theme-toggle"
+          tactile="tap"
           data-slot="button"
           data-variant="outline"
           data-tooltip={themeToggleLabel}
@@ -116,6 +117,7 @@ export function Navbar({ probe, onOpenManaged, onOpenAuth }: NavbarProps) {
         </TactileButton>
         <TactileButton
           id="btn-lang"
+          tactile="tap"
           data-slot="button"
           data-variant="outline"
           data-tooltip="切换语言 / Switch Language"

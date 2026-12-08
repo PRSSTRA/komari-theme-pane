@@ -1,11 +1,10 @@
 import type { ComponentChildren, RefObject } from 'preact';
 import { createPortal } from 'preact/compat';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { positionMenu } from '../../ui/floating';
 
 const MOBILE_QUERY = '(pointer: coarse) and (max-width: 767px)';
 const EXIT_MS = 180;
-const VIEWPORT_PADDING = 12;
-const POPOVER_GAP = 8;
 const SWIPE_THRESHOLD = 8;
 const CLICK_SUPPRESSION_MS = 700;
 
@@ -25,6 +24,7 @@ interface AnchoredPopoverOptions {
   anchorSelector?: string;
   menuRef: RefObject<HTMLElement>;
   placement: HeaderPopoverPlacement;
+  onDismiss: () => void;
 }
 
 interface MobilePopoverPortalProps {
@@ -66,7 +66,7 @@ export function useMobilePopoverMode(): boolean {
 export function useExitPresence(open: boolean): boolean {
   const [mounted, setMounted] = useState(open);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) {
       setMounted(true);
       return;
@@ -76,41 +76,7 @@ export function useExitPresence(open: boolean): boolean {
     return () => window.clearTimeout(timer);
   }, [open, mounted]);
 
-  return mounted;
-}
-
-function placePopover(anchor: HTMLElement, menu: HTMLElement, placement: HeaderPopoverPlacement): void {
-  const anchorRect = anchor.getBoundingClientRect();
-  const menuRect = menu.getBoundingClientRect();
-  const width = menuRect.width || menu.offsetWidth;
-  const height = menuRect.height || menu.offsetHeight;
-  const viewport = window.visualViewport;
-  const viewportLeft = viewport?.offsetLeft ?? 0;
-  const viewportTop = viewport?.offsetTop ?? 0;
-  const viewportWidth = viewport?.width ?? window.innerWidth ?? document.documentElement.clientWidth;
-  const viewportHeight = viewport?.height ?? window.innerHeight ?? document.documentElement.clientHeight;
-  const viewportRight = viewportLeft + viewportWidth;
-  const viewportBottom = viewportTop + viewportHeight;
-  const align = placement.endsWith('start') ? 'start' : 'end';
-  let x = align === 'start' ? anchorRect.left : anchorRect.right - width;
-  let y = anchorRect.bottom + POPOVER_GAP;
-  let side = 'bottom';
-
-  if (y + height > viewportBottom - VIEWPORT_PADDING && anchorRect.top - height - POPOVER_GAP >= viewportTop + VIEWPORT_PADDING) {
-    y = anchorRect.top - height - POPOVER_GAP;
-    side = 'top';
-  }
-  x = Math.max(viewportLeft + VIEWPORT_PADDING, Math.min(x, viewportRight - width - VIEWPORT_PADDING));
-  y = Math.max(viewportTop + VIEWPORT_PADDING, Math.min(y, viewportBottom - height - VIEWPORT_PADDING));
-
-  menu.style.position = 'fixed';
-  menu.style.left = `${Math.round(x)}px`;
-  menu.style.top = `${Math.round(y)}px`;
-  menu.style.right = 'auto';
-  menu.style.bottom = 'auto';
-  menu.style.zIndex = '50';
-  menu.dataset.side = side;
-  menu.dataset.align = align;
+  return open || mounted;
 }
 
 export function useAnchoredMobilePopover({
@@ -120,46 +86,82 @@ export function useAnchoredMobilePopover({
   anchorSelector,
   menuRef,
   placement,
+  onDismiss,
 }: AnchoredPopoverOptions): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || !mobile) return;
     const anchorRoot = anchorRef.current;
-    const anchor = anchorSelector
+    const trigger = anchorSelector
       ? anchorRoot?.querySelector<HTMLElement>(anchorSelector)
       : anchorRoot;
     const menu = menuRef.current;
-    if (!anchor || !menu) return;
+    if (!anchorRoot || !trigger || !menu) return;
+    const placementRequest = new AbortController();
+    const { signal } = placementRequest;
+    const originScroll = window.scrollY;
+    const entry = () => menu.querySelector<HTMLElement>('[aria-selected="true"]')
+      ?? menu.querySelector<HTMLElement>('button:enabled');
+    const keyboardOpen = trigger.matches(':focus-visible');
     let frame = 0;
-    const update = () => placePopover(anchor, menu, placement);
+    const update = () => positionMenu(anchorRoot, menu, placement, { fixed: true, signal });
     const schedule = () => {
       if (frame) cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         frame = 0;
-        update();
+        void update();
       });
     };
 
-    update();
+    // Establish the positioned, closed style before entering, even when the
+    // portal was mounted on this commit. The frozen CSS owns all motion.
+    void update().then(() => {
+      if (signal.aborted) return;
+      if (menu.dataset.open !== 'false') menu.dataset.open = 'false';
+      void menu.offsetWidth;
+      menu.dataset.open = 'true';
+      if (keyboardOpen && document.activeElement === trigger) entry()?.focus({ preventScroll: true });
+    });
+    const scroll = () => {
+      if (!menu.contains(document.activeElement) && Math.abs(window.scrollY - originScroll) > 6) onDismiss();
+      else schedule();
+    };
+    const tab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || event.defaultPrevented) return;
+      const active = document.activeElement;
+      if (active === trigger) {
+        const first = entry();
+        if (event.shiftKey || !first) onDismiss();
+        else {
+          event.preventDefault();
+          first.focus({ preventScroll: true });
+        }
+      } else if (menu.contains(active)) {
+        const items = menu.querySelectorAll<HTMLElement>('button:enabled, input:enabled:not([tabindex="-1"])');
+        if (active !== items[event.shiftKey ? 0 : items.length - 1]) return;
+        onDismiss();
+        trigger.focus({ preventScroll: true });
+      }
+    };
+    const resize = new ResizeObserver(schedule);
+    resize.observe(anchorRoot);
+    resize.observe(menu);
     window.addEventListener('resize', schedule);
-    window.addEventListener('scroll', schedule, true);
+    window.addEventListener('scroll', scroll, true);
+    document.addEventListener('keydown', tab);
     window.visualViewport?.addEventListener('resize', schedule);
     window.visualViewport?.addEventListener('scroll', schedule);
     return () => {
+      placementRequest.abort();
+      menu.dataset.open = 'false';
+      resize.disconnect();
       if (frame) cancelAnimationFrame(frame);
       window.removeEventListener('resize', schedule);
-      window.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('scroll', scroll, true);
+      document.removeEventListener('keydown', tab);
       window.visualViewport?.removeEventListener('resize', schedule);
       window.visualViewport?.removeEventListener('scroll', schedule);
-      menu.style.removeProperty('position');
-      menu.style.removeProperty('left');
-      menu.style.removeProperty('top');
-      menu.style.removeProperty('right');
-      menu.style.removeProperty('bottom');
-      menu.style.removeProperty('z-index');
-      delete menu.dataset.side;
-      delete menu.dataset.align;
     };
-  }, [anchorRef, anchorSelector, menuRef, mobile, open, placement]);
+  }, [anchorRef, anchorSelector, menuRef, mobile, onDismiss, open, placement]);
 }
 
 export function MobilePopoverPortal({ children, visible, onDismiss }: MobilePopoverPortalProps) {
@@ -173,6 +175,8 @@ export function MobilePopoverPortal({ children, visible, onDismiss }: MobilePopo
   };
   const suppressNextClick = (): void => {
     clearSuppression();
+    // A new genuine press belongs to the next interaction, not to the swipe.
+    const release = (event: Event) => { if (event.isTrusted) clear(); };
     const consume = (event: MouseEvent): void => {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -182,10 +186,14 @@ export function MobilePopoverPortal({ children, visible, onDismiss }: MobilePopo
     function clear(): void {
       window.clearTimeout(timer);
       document.removeEventListener('click', consume, true);
+      document.removeEventListener('pointerdown', release, true);
+      document.removeEventListener('keydown', release, true);
       if (suppressionRef.current === clear) suppressionRef.current = null;
     }
     suppressionRef.current = clear;
     document.addEventListener('click', consume, true);
+    document.addEventListener('pointerdown', release, true);
+    document.addEventListener('keydown', release, true);
   };
 
   useEffect(() => () => {

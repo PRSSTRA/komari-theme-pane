@@ -6,7 +6,6 @@ import { formatNodeGroupsLabel } from '../../core/nodes';
 import { FlagBadge } from '../../data/flags';
 import { Icon } from '../../ui/icons';
 import { GlassSwitch } from '../../ui/primitives';
-import { TactileButton } from '../../ui/tactile';
 
 interface PinnedNodesListProps {
   readonly lang: LangCode;
@@ -40,9 +39,9 @@ export function PinnedNodesList({
           <span id="drawer-pinned-label" class="truncate">{bilingual(lang, '置顶服务器', 'Pinned Servers')}</span>
           <span id="drawer-pinned-count" class="mono-num shrink-0 text-[10.5px] font-normal text-(--sg-subtle-fg)">{pinnedSet.size || ''}</span>
         </div>
-        <TactileButton id="btn-clear-pinned" type="button" data-slot="button" data-variant="ghost" disabled={!pinnedSet.size} class="rounded-lg cursor-pointer transition-colors text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground inline-flex h-6 shrink-0 items-center px-1.5 text-[11px] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onChange([])}>
+        <button id="btn-clear-pinned" type="button" data-slot="button" data-variant="ghost" disabled={!pinnedSet.size} class="rounded-lg cursor-pointer transition-colors text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground inline-flex h-6 shrink-0 items-center px-1.5 text-[11px] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onChange([])}>
           {bilingual(lang, '清空', 'Clear')}
-        </TactileButton>
+        </button>
       </div>
       <label class="sr-only" for="input-pinned-search">{bilingual(lang, '筛选服务器', 'Filter servers')}</label>
       <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 items-center gap-2 px-2.5">
@@ -57,7 +56,7 @@ export function PinnedNodesList({
               <FlagBadge region={node.region} size="sm" />
               <span class="truncate text-xs text-foreground">{node.name}</span>
             </span>
-            <GlassSwitch data-pin-sw={node.uuid} checked={checked} aria-label={node.name} />
+            <GlassSwitch tactileRow data-pin-sw={node.uuid} checked={checked} aria-label={node.name} />
           </div>;
         })}
       </div>

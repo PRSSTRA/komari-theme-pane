@@ -1,4 +1,5 @@
-import { h, type ComponentChildren, type JSX } from 'preact';
+import { Fragment, h, type ComponentChildren, type JSX } from 'preact';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 
 const ERROR_PATTERN = [30, 50, 30, 50, 40];
 const CONTROL_SELECTOR = 'button[data-tactile]';
@@ -10,7 +11,7 @@ let activation: HTMLButtonElement | null = null;
 let activationTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingLabel: HTMLLabelElement | null = null;
 
-export type TactileKind = 'tap' | 'error';
+type TactileKind = 'tap' | 'error';
 
 function canVibrate(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
@@ -24,36 +25,6 @@ export function supportsNativeTactileSwitch(): boolean {
     navigator.maxTouchPoints > 0 &&
     'switch' in HTMLInputElement.prototype
   );
-}
-
-const SWITCH_MARKUP =
-  '<input class="sg-tactile-switch" type="checkbox" switch tabindex="-1" aria-hidden="true">';
-
-export const nativeTactileLabel = supportsNativeTactileSwitch()
-  ? `<label class="sg-tactile-label" aria-hidden="true"><span class="sg-tactile-hit"></span>${SWITCH_MARKUP}</label>`
-  : '';
-
-export function createNativeTactileLabel(): HTMLLabelElement | null {
-  if (!supportsNativeTactileSwitch()) return null;
-  const label = document.createElement('label');
-  label.className = 'sg-tactile-label';
-  label.setAttribute('aria-hidden', 'true');
-  const hit = document.createElement('span');
-  hit.className = 'sg-tactile-hit';
-  const input = document.createElement('input');
-  input.className = 'sg-tactile-switch';
-  input.type = 'checkbox';
-  input.setAttribute('switch', '');
-  input.tabIndex = -1;
-  input.setAttribute('aria-hidden', 'true');
-  label.append(hit, input);
-  return label;
-}
-
-export function renderTactileControl(buttonMarkup: string): string {
-  return supportsNativeTactileSwitch()
-    ? `<span class="sg-tactile-control">${buttonMarkup}${nativeTactileLabel}</span>`
-    : buttonMarkup;
 }
 
 export function vibrateTap(duration = 6): void {
@@ -131,7 +102,7 @@ function activateNativeLabel(
 ): void {
   event.stopPropagation();
   const sibling = label.previousElementSibling;
-  if (!(sibling instanceof HTMLButtonElement) || !event.isTrusted || sibling.disabled) {
+  if (!(sibling instanceof HTMLButtonElement) || !event.isTrusted || sibling.matches(':disabled')) {
     event.preventDefault();
   } else if (!isTouch || shouldPulse?.() === false) {
     event.preventDefault();
@@ -142,15 +113,7 @@ function activateNativeLabel(
   }
 }
 
-export function bindNativeTactileControl(
-  button: HTMLButtonElement,
-  shouldPulse?: () => boolean,
-): () => void {
-  if (!supportsNativeTactileSwitch()) return () => undefined;
-  const label = button.nextElementSibling;
-  if (!(label instanceof HTMLLabelElement) || !label.matches('.sg-tactile-label')) {
-    return () => undefined;
-  }
+function bindNativeTactileLabel(label: HTMLLabelElement, shouldPulse: () => boolean): () => void {
   locallyBoundLabels.add(label);
   const onClick = (event: MouseEvent): void => {
     activateNativeLabel(event, label, nativeTapClicks.has(event), shouldPulse);
@@ -176,20 +139,6 @@ function closestTarget(target: EventTarget | null): Element | null {
 }
 
 export function bindTactileControls(root: Document = document): () => void {
-  const wrapped: Array<{ host: HTMLSpanElement; button: HTMLButtonElement }> = [];
-  if (supportsNativeTactileSwitch()) {
-    for (const button of root.querySelectorAll<HTMLButtonElement>('button[data-tactile="tap"]')) {
-      if (button.parentElement?.matches('.sg-tactile-control')) continue;
-      const label = createNativeTactileLabel();
-      if (!label) continue;
-      const host = root.createElement('span');
-      host.className = 'sg-tactile-control';
-      button.before(host);
-      host.append(button, label);
-      wrapped.push({ host, button });
-    }
-  }
-
   let press: TouchPress | null = null;
   const moved = (event: PointerEvent): boolean => {
     return press !== null && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8;
@@ -223,7 +172,7 @@ export function bindTactileControls(root: Document = document): () => void {
     const label = input.parentElement;
     if (!(label instanceof HTMLLabelElement) || !label.matches('.sg-tactile-label')) return;
     event.stopPropagation();
-    if (event.type !== 'change' || pendingLabel !== label) return;
+    if (!event.isTrusted || event.type !== 'change' || pendingLabel !== label) return;
     pendingLabel = null;
     const button = label.previousElementSibling;
     if (!(button instanceof HTMLButtonElement)) return;
@@ -268,7 +217,7 @@ export function bindTactileControls(root: Document = document): () => void {
     const button = target?.matches(CONTROL_SELECTOR)
       ? target
       : target?.querySelector(CONTROL_SELECTOR);
-    if (!isTouch || !(button instanceof HTMLButtonElement) || button.disabled) return;
+    if (!isTouch || !(button instanceof HTMLButtonElement) || button.matches(':disabled')) return;
     rememberActivation(button);
     if (button.dataset.tactile === 'tap') vibrateTap();
   };
@@ -295,21 +244,18 @@ export function bindTactileControls(root: Document = document): () => void {
     pendingLabel = null;
     clearTimeout(activationTimer);
     activation = null;
-    for (const { host, button } of wrapped) {
-      if (!host.isConnected) continue;
-      host.before(button);
-      host.remove();
-    }
   };
 }
 
 export interface TactileButtonProps
   extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
   children?: ComponentChildren;
-  tactile?: TactileKind;
+  tactile: TactileKind;
+  nativePulse?: () => boolean;
+  tactileRow?: boolean;
 }
 
-function tactileLabelVNode() {
+function tactileLabelVNode(ref: { current: HTMLLabelElement | null }) {
   const switchProps: JSX.InputHTMLAttributes<HTMLInputElement> & { switch: boolean } = {
     class: 'sg-tactile-switch',
     type: 'checkbox',
@@ -319,7 +265,7 @@ function tactileLabelVNode() {
   };
   return h(
     'label',
-    { class: 'sg-tactile-label', 'aria-hidden': 'true' },
+    { ref, class: 'sg-tactile-label', 'aria-hidden': 'true' },
     h('span', { class: 'sg-tactile-hit' }),
     h('input', switchProps),
   );
@@ -327,11 +273,18 @@ function tactileLabelVNode() {
 
 export function TactileButton({
   children,
-  tactile = 'tap',
+  tactile,
+  nativePulse,
+  tactileRow,
   type = 'button',
   ...props
 }: TactileButtonProps) {
+  const label = useRef<HTMLLabelElement>(null);
+  useLayoutEffect(() => {
+    if (label.current && nativePulse) return bindNativeTactileLabel(label.current, nativePulse);
+  }, [nativePulse]);
   const button = h('button', { ...props, type, 'data-tactile': tactile }, children);
-  if (!supportsNativeTactileSwitch()) return button;
-  return h('span', { class: 'sg-tactile-control' }, button, tactileLabelVNode());
+  if (!supportsNativeTactileSwitch() || (tactile !== 'tap' && !nativePulse)) return button;
+  const proxy = tactileLabelVNode(label);
+  return tactileRow ? h(Fragment, null, button, proxy) : h('span', { class: 'sg-tactile-control' }, button, proxy);
 }

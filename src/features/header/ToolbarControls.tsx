@@ -70,6 +70,14 @@ function setBooleanPreference(key: BooleanPreference, value: boolean, hasTags: b
   setDisplayPreferences(changes);
 }
 
+function dismissViewOptions() {
+  if (activePopover.value === 'view-options') activePopover.value = null;
+}
+
+function dismissSort() {
+  if (activePopover.value === 'sort') activePopover.value = null;
+}
+
 export function ToolbarControls() {
   const viewRoot = useRef<HTMLDivElement>(null);
   const viewMenu = useRef<HTMLDivElement>(null);
@@ -87,20 +95,22 @@ export function ToolbarControls() {
   const selectedSort = sortOptions.find((option) => option.value === sortBy.value) ?? sortOptions[0]!;
 
   useAnchoredMobilePopover({
-    open: viewPortalMounted,
+    open: viewOpen,
     mobile,
     anchorRef: viewRoot,
     anchorSelector: '#btn-view-options',
     menuRef: viewMenu,
     placement: 'bottom-end',
+    onDismiss: dismissViewOptions,
   });
   useAnchoredMobilePopover({
-    open: sortPortalMounted,
+    open: sortOpen,
     mobile,
     anchorRef: sortRoot,
     anchorSelector: '#sort-select-trigger',
     menuRef: sortMenu,
     placement: 'bottom-end',
+    onDismiss: dismissSort,
   });
 
   useEffect(() => {
@@ -109,7 +119,7 @@ export function ToolbarControls() {
     const sortButton = sortRoot.current?.querySelector<HTMLButtonElement>('#sort-select-trigger') ?? null;
     if (!mobile && viewOpen) void positionMenu(viewButton, viewMenu.current, 'bottom-end');
     if (!mobile && sortOpen) void positionMenu(sortButton, sortMenu.current, 'bottom-end');
-    if (sortOpen && (!mobile || sortPortalMounted)) {
+    if (sortOpen && !mobile) {
       sortMenu.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
     }
     const closeOutside = (event: PointerEvent) => {
@@ -133,16 +143,17 @@ export function ToolbarControls() {
       document.removeEventListener('pointerdown', closeOutside);
       document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [mobile, sortOpen, sortPortalMounted, viewOpen]);
+  }, [mobile, sortOpen, viewOpen]);
 
   const selectView = (view: NodeViewMode) => setDisplayPreferences({ view });
   const closeSort = () => {
     activePopover.value = null;
     sortRoot.current?.querySelector<HTMLButtonElement>('#sort-select-trigger')?.focus({ preventScroll: true });
   };
-  const chooseSort = (value: SortKey) => {
+  const chooseSort = (value: SortKey, restoreFocus = true) => {
     sortBy.value = value;
-    closeSort();
+    if (restoreFocus) closeSort();
+    else dismissSort();
   };
   const handleSortKeyDown: JSX.KeyboardEventHandler<HTMLDivElement> = (event) => {
     const option = event.target instanceof Element
@@ -163,6 +174,8 @@ export function ToolbarControls() {
       return;
     }
     if (event.key === 'Tab') {
+      // The option owns Tab; the mobile portal must not re-enter from the trigger.
+      if (mobile) event.stopPropagation();
       closeSort();
       return;
     }
@@ -185,7 +198,7 @@ export function ToolbarControls() {
       id="view-options-menu"
       ref={viewMenu}
       data-slot="menubar-content"
-      data-open={viewOpen ? 'true' : 'false'}
+      data-open={mobile ? undefined : String(viewOpen)}
       role="dialog"
       aria-label={isZh ? '显示项设置' : 'Display options'}
       aria-hidden={viewOpen ? undefined : 'true'}
@@ -225,7 +238,7 @@ export function ToolbarControls() {
       id="sort-select-menu"
       ref={sortMenu}
       data-slot="menubar-content"
-      data-open={sortOpen ? 'true' : 'false'}
+      data-open={mobile ? undefined : String(sortOpen)}
       role="listbox"
       aria-label={isZh ? '排序' : 'Sort'}
       aria-hidden={sortOpen ? undefined : 'true'}
@@ -245,7 +258,7 @@ export function ToolbarControls() {
             aria-selected={selected ? 'true' : 'false'}
             tabIndex={selected ? 0 : -1}
             class={`flex w-full items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-foreground hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) ${selected ? 'glass-chosen' : ''}`}
-            onClick={() => chooseSort(option.value)}
+            onClick={(event) => chooseSort(option.value, !mobile || event.detail === 0)}
           >
             <span class="inline-flex items-center gap-2">
               <span data-sort-icon class={`inline-flex items-center ${selected ? 'text-foreground' : 'text-muted-foreground'}`}><Icon name={option.icon} class="h-3.5 w-3.5" /></span>
@@ -275,6 +288,7 @@ export function ToolbarControls() {
       <div class="sg-toolbar-actions flex max-w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 md:w-max">
         <TactileButton
           id="btn-online-only"
+          tactile="tap"
           data-slot="toggle"
           data-variant="outline"
           aria-pressed={onlyOnline.value ? 'true' : 'false'}
@@ -300,7 +314,8 @@ export function ToolbarControls() {
               </button>;
             })}
           </div>
-          <TactileButton
+          <button
+            type="button"
             id="btn-view-options"
             data-slot="button"
             data-variant="outline"
@@ -314,11 +329,12 @@ export function ToolbarControls() {
             onClick={() => togglePopover('view-options')}
           >
             <Icon name="list-check" class="h-3.5 w-3.5" />
-          </TactileButton>
+          </button>
           {!mobile && viewMenuNode}
         </div>
         <div ref={sortRoot} id="sort-select-root" class="relative flex shrink-0 items-center">
-          <TactileButton
+          <button
+            type="button"
             id="sort-select-trigger"
             data-slot="select-trigger"
             aria-haspopup="listbox"
@@ -332,17 +348,17 @@ export function ToolbarControls() {
               <span id="sort-select-label" class="sg-control-label">{isZh ? selectedSort.zh : selectedSort.en}</span>
             </span>
             <Icon name="chevron-down" class="sg-sort-chevron h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          </TactileButton>
+          </button>
           {!mobile && sortMenuNode}
         </div>
       </div>
       {mobile && viewPortalMounted && (
-        <MobilePopoverPortal visible={viewOpen} onDismiss={() => { activePopover.value = null; }}>
+        <MobilePopoverPortal visible={viewOpen} onDismiss={dismissViewOptions}>
           {viewMenuNode}
         </MobilePopoverPortal>
       )}
       {mobile && sortPortalMounted && (
-        <MobilePopoverPortal visible={sortOpen} onDismiss={closeSort}>
+        <MobilePopoverPortal visible={sortOpen} onDismiss={dismissSort}>
           {sortMenuNode}
         </MobilePopoverPortal>
       )}

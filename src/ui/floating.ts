@@ -9,13 +9,14 @@ import {
 
 export interface PositionMenuOptions {
   fixed?: boolean;
+  signal?: AbortSignal;
 }
 
 export async function positionMenu(
   anchor: Element | null,
   menu: HTMLElement | null,
   placement: Placement = 'bottom-end',
-  { fixed = false }: PositionMenuOptions = {},
+  { fixed = false, signal }: PositionMenuOptions = {},
 ): Promise<void> {
   if (!anchor || !menu) return;
 
@@ -25,6 +26,7 @@ export async function positionMenu(
       strategy: 'fixed',
       middleware: [offset(8), flip({ padding: 12 }), shift({ padding: 12 })],
     });
+    if (signal?.aborted) return;
     menu.style.left = `${Math.round(result.x)}px`;
     menu.style.top = `${Math.round(result.y)}px`;
     menu.style.right = 'auto';

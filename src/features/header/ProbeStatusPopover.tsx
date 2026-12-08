@@ -18,7 +18,7 @@ import type { ConnectionStatus } from '../../core/types';
 import { positionMenu } from '../../ui/floating';
 import { Icon } from '../../ui/icons';
 import { SegmentedTabs } from '../../ui/primitives';
-import { TactileButton } from '../../ui/tactile';
+import { clearTactileError, showTactileError, tactileActivation, TactileButton, vibrateTap } from '../../ui/tactile';
 import {
   MobilePopoverPortal,
   useAnchoredMobilePopover,
@@ -29,6 +29,15 @@ import {
 const FEEDBACK_MS = 1_800;
 
 const PROBE_BUTTON = 'rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
+
+function dismissProbe() {
+  if (activePopover.value === 'probe') activePopover.value = null;
+}
+
+function parseCustomSeconds(raw: string): number | null {
+  const seconds = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  return Number.isInteger(seconds) && seconds >= 1 && seconds <= 60 ? seconds : null;
+}
 
 function statusCopy(status: ConnectionStatus, isZh: boolean): string {
   const copy: Record<ConnectionStatus, readonly [string, string]> = {
@@ -52,6 +61,7 @@ function statusColor(status: ConnectionStatus, online: number, total: number): s
 export function ProbeStatusPopover() {
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const customInputRef = useRef<HTMLInputElement>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>();
   const spinTimer = useRef<ReturnType<typeof setTimeout>>();
   const interval = effectiveSettings.value.refresh_interval;
@@ -80,12 +90,13 @@ export function ProbeStatusPopover() {
   }
 
   useAnchoredMobilePopover({
-    open: portalMounted,
+    open: open && !privateSite.value,
     mobile,
     anchorRef: rootRef,
     anchorSelector: '#probe-status-trigger',
     menuRef,
     placement: 'bottom-start',
+    onDismiss: dismissProbe,
   });
 
   useEffect(() => () => {
@@ -123,6 +134,8 @@ export function ProbeStatusPopover() {
   const clearFeedback = () => {
     if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
     feedbackTimer.current = undefined;
+    const group = customInputRef.current?.parentElement;
+    if (group) clearTactileError(group);
     setFeedback('');
     setApplied(false);
   };
@@ -135,15 +148,20 @@ export function ProbeStatusPopover() {
   const applyCustom = (event: SubmitEvent) => {
     event.preventDefault();
     clearFeedback();
-    const raw = customSeconds.trim();
-    const seconds = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-    if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60) {
+    const input = customInputRef.current!;
+    const raw = input.value.trim();
+    const seconds = parseCustomSeconds(raw);
+    const touch = tactileActivation(event.submitter instanceof HTMLButtonElement ? event.submitter : null);
+    if (seconds === null) {
       setError(raw
         ? bilingual(lang.value, '仅支持 1–60 秒的整数', 'Use an integer between 1 and 60 seconds')
         : bilingual(lang.value, '请输入 1–60 之间的整数秒数', 'Enter a whole number between 1 and 60'));
+      input.focus();
+      showTactileError(input.parentElement!, touch);
       return;
     }
     if (!setRefreshInterval(seconds)) return;
+    if (touch) vibrateTap();
     setError('');
     setApplied(true);
     setFeedback(bilingual(lang.value, '刷新频率已应用', 'Refresh interval applied'));
@@ -178,7 +196,7 @@ export function ProbeStatusPopover() {
       id="probe-status-menu"
       ref={menuRef}
       data-slot="menubar-content"
-      data-open={open ? 'true' : 'false'}
+      data-open={mobile ? undefined : String(open)}
       role="dialog"
       aria-labelledby="probe-menu-title"
       aria-hidden={open ? undefined : 'true'}
@@ -195,6 +213,7 @@ export function ProbeStatusPopover() {
           <span id="probe-last-sync" class="mono-num shrink-0 text-[11px] text-muted-foreground">{lastSync}</span>
         </div>
         <TactileButton id="probe-refresh-now" data-slot="button" data-variant="ghost"
+          tactile="tap"
           class={`${PROBE_BUTTON} inline-flex h-6 shrink-0 items-center gap-1 px-1.5 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground`}
           onClick={manualRefresh}>
           <Icon
@@ -238,6 +257,7 @@ export function ProbeStatusPopover() {
           <div class="flex items-center gap-1.5">
             <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 flex-1 items-center gap-1.5 px-2.5">
               <input
+                ref={customInputRef}
                 id="probe-custom-seconds"
                 name="seconds"
                 type="text"
@@ -264,6 +284,7 @@ export function ProbeStatusPopover() {
               data-variant="outline"
               type="submit"
               tactile="error"
+              nativePulse={() => parseCustomSeconds(customInputRef.current!.value.trim()) !== null}
               data-applied={applied ? '' : undefined}
               class={`sg-probe-apply ${PROBE_BUTTON} border border-transparent inline-grid h-8 shrink-0 place-items-center px-2.5 text-[11px] font-medium`}
             >
@@ -282,7 +303,8 @@ export function ProbeStatusPopover() {
 
   return (
     <div id="probe-status-root" ref={rootRef} class="relative shrink-0">
-      <TactileButton
+      <button
+        type="button"
         id="probe-status-trigger"
         data-slot="button"
         data-variant="outline"
@@ -304,10 +326,10 @@ export function ProbeStatusPopover() {
         </>}</span>
         <span id="probe-status-rate" class="mono-num sg-probe-verbose" hidden={connecting || disconnected || (paused && total === 0)}>{rate}</span>
         <Icon name="chevron-down" class="sg-probe-chevron h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      </TactileButton>
+      </button>
       {!mobile && menu}
       {mobile && portalMounted && (
-        <MobilePopoverPortal visible={open} onDismiss={() => { activePopover.value = null; }}>
+        <MobilePopoverPortal visible={open} onDismiss={dismissProbe}>
           {menu}
         </MobilePopoverPortal>
       )}

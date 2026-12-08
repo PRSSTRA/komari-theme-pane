@@ -1,7 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import type { MobileTab } from '../../core/types';
 import { Icon, type IconName } from '../../ui/icons';
-import { vibrateTap } from '../../ui/tactile';
 import type { MobileOverviewMode } from './mobileShell';
 
 export interface MobileDockLabels {
@@ -68,9 +67,6 @@ function DockButton({
       aria-current={active ? 'page' : undefined}
       aria-haspopup={controls ? 'dialog' : undefined}
       aria-controls={controls}
-      onPointerUp={(event) => {
-        if (event.pointerType === 'touch') vibrateTap();
-      }}
       onClick={(event) => onClick(event.currentTarget)}
     >
       <Icon name={icon} class="h-4 w-4 shrink-0" />
@@ -86,7 +82,7 @@ function DockLink({ id, href, icon, children }: {
   children: ComponentChildren;
 }) {
   return (
-    <a id={id} class="sg-dock-item" href={href} data-tactile-row>
+    <a id={id} class="sg-dock-item" href={href}>
       <Icon name={icon} class="h-4 w-4 shrink-0" />
       <span class="sg-dock-label">{children}</span>
     </a>

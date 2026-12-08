@@ -17,6 +17,7 @@ import { ProbeStatusPopover } from '../src/features/header/ProbeStatusPopover';
 import { prepareSiteNotice, SiteNotice } from '../src/features/header/SiteNotice';
 import { ToolbarControls } from '../src/features/header/ToolbarControls';
 import { MobilePopoverPortal } from '../src/features/header/popoverPortal';
+import { bindTactileControls } from '../src/ui/tactile';
 
 class ResizeObserverStub implements ResizeObserver {
   static disconnect = vi.fn();
@@ -77,6 +78,21 @@ function dispatchTouch(
   return event;
 }
 
+function touchPress(target: Element, { drag = false, compatibleClick = false } = {}) {
+  for (const type of ['pointerdown', ...(drag ? ['pointermove'] : []), 'pointerup', 'click']) {
+    const event = new MouseEvent(type, {
+      bubbles: true, cancelable: true, clientX: type === 'pointermove' ? 28 : 10,
+      clientY: 10, detail: type === 'click' ? 1 : 0,
+    });
+    Object.defineProperties(event, {
+      isTrusted: { value: true },
+      pointerId: { value: 1 },
+      pointerType: { value: compatibleClick && type === 'click' ? undefined : 'touch' },
+    });
+    fireEvent(target, event);
+  }
+}
+
 beforeEach(() => {
   resetStoreForTest();
   ResizeObserverStub.disconnect.mockClear();
@@ -116,6 +132,43 @@ describe('probe refresh controls', () => {
     expect(input.hasAttribute('aria-invalid')).toBe(false);
   });
 
+  it('pulses only feedback-enabled controls and waits for the custom submit result', () => {
+    const vibrate = vi.fn();
+    vi.stubGlobal('navigator', { maxTouchPoints: 1, vibrate });
+    const release = bindTactileControls();
+    try {
+      render(<><ProbeStatusPopover /><ToolbarControls /></>);
+      const find = (id: string) => document.getElementById(id)!;
+      touchPress(find('probe-status-trigger'));
+      touchPress(document.querySelector('[data-probe-interval="5"]')!);
+      expect(vibrate).not.toHaveBeenCalled();
+
+      touchPress(find('probe-refresh-now'), { compatibleClick: true });
+      expect(vibrate.mock.calls).toEqual([[6]]);
+      touchPress(find('probe-refresh-now'), { drag: true });
+      fireEvent.click(find('probe-refresh-now'));
+      expect(vibrate.mock.calls).toEqual([[6]]);
+
+      const apply = find('probe-custom-apply');
+      const input = find('probe-custom-seconds');
+      fireEvent.input(input, { target: { value: '61' } });
+      touchPress(apply);
+      expect(document.activeElement).toBe(input);
+      expect(vibrate.mock.calls).toEqual([[6], [[30, 50, 30, 50, 40]]]);
+      fireEvent.input(input, { target: { value: '7' } });
+      touchPress(apply);
+      expect(displayOverrides.value.refresh_interval).toBe(7);
+
+      touchPress(find('btn-view-options'));
+      touchPress(document.querySelector('[data-vo-sw="show_tags"]')!);
+      touchPress(document.querySelector('[data-vo-sw="show_offline_first"]')!);
+      touchPress(find('sort-select-trigger'));
+      touchPress(document.querySelector('[data-sort-val="cpu"]')!);
+      expect(sortBy.value).toBe('cpu');
+      expect(vibrate.mock.calls).toEqual([[6], [[30, 50, 30, 50, 40]], [6], [6]]);
+    } finally { release(); }
+  });
+
   it('applies every preset including pause', () => {
     render(<ProbeStatusPopover />);
     fireEvent.click(screen.getByRole('button', { name: /探针状态/ }));
@@ -151,7 +204,7 @@ describe('probe refresh controls', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('portals mobile popovers inside the stage, tracks visual viewport changes, and keeps exits inert', () => {
+  it('positions the portaled menu from layout dimensions before opening and retains its exit geometry', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);
@@ -181,24 +234,41 @@ describe('probe refresh controls', () => {
 
     const view = render(<><ProbeStatusPopover /><ToolbarControls /></>, { container: stage });
     const trigger = screen.getByRole('button', { name: /探针状态/ });
-    const anchorRect = vi.spyOn(trigger, 'getBoundingClientRect');
+    const root = document.getElementById('probe-status-root')!;
+    const anchorRect = vi.spyOn(root, 'getBoundingClientRect');
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.id === 'probe-status-menu' ? 304 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.id === 'probe-status-menu' ? 236 : 0;
+    });
     anchorRect.mockReturnValue(rect(24, 40, 120, 36));
     fireEvent.click(trigger);
+    const opening = document.querySelector<HTMLElement>('#probe-status-menu')!;
+    expect(opening.dataset.open).not.toBe('true');
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
     const menu = document.querySelector<HTMLElement>('#probe-status-menu');
     expect(menu?.parentElement).toBe(stage);
     expect(menu?.style.left).toBe('24px');
     expect(menu?.style.top).toBe('84px');
+    expect(menu?.dataset.open).toBe('true');
 
     anchorRect.mockReturnValue(rect(72, 120, 120, 36));
     visualViewport.dispatchEvent(new Event('resize'));
-    act(() => { frames.at(-1)?.(performance.now()); });
+    await act(async () => {
+      frames.at(-1)?.(performance.now());
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(menu?.style.left).toBe('72px');
     expect(menu?.style.top).toBe('164px');
 
     anchorRect.mockReturnValue(rect(48, 180, 120, 36));
     visualViewport.dispatchEvent(new Event('scroll'));
-    act(() => { frames.at(-1)?.(performance.now()); });
+    await act(async () => {
+      frames.at(-1)?.(performance.now());
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(menu?.style.left).toBe('48px');
     expect(menu?.style.top).toBe('224px');
     bodyClick.mockClear();
@@ -210,13 +280,23 @@ describe('probe refresh controls', () => {
     expect(menu?.getAttribute('data-open')).toBe('false');
     expect(menu?.hasAttribute('inert')).toBe(true);
     expect(menu?.hasAttribute('hidden')).toBe(false);
+    expect(menu?.style.left).toBe('48px');
+    expect(menu?.style.top).toBe('224px');
+    expect(menu?.dataset.side).toBe('bottom');
 
     fireEvent.click(trigger);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     act(() => { vi.advanceTimersByTime(180); });
     expect(menu?.getAttribute('data-open')).toBe('true');
     const sortTrigger = document.querySelector<HTMLButtonElement>('#sort-select-trigger')!;
     fireEvent.click(sortTrigger);
     expect(document.querySelector('#sort-select-menu')?.parentElement).toBe(stage);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(menu?.dataset.open).toBe('false');
+    expect(menu?.style.top).toBe('224px');
+    act(() => { vi.advanceTimersByTime(180); });
+    expect(menu?.isConnected).toBe(false);
+    expect(document.querySelector('#sort-select-menu')?.getAttribute('data-open')).toBe('true');
 
     view.unmount();
     expect(viewportRemove.mock.calls.filter(([type]) => type === 'resize')).toHaveLength(
@@ -356,6 +436,35 @@ describe('sort listbox keyboard navigation', () => {
       expect(activePopover.value).toBeNull();
       expect(document.activeElement).toBe(trigger);
     }
+  });
+
+  it.each([false, true])('closes the mobile sort listbox without canceling Tab (Shift: %s)', async (shiftKey) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('innerWidth', 390);
+    sortBy.value = 'ram';
+    render(<ToolbarControls />);
+    const trigger = document.querySelector<HTMLButtonElement>('#sort-select-trigger')!;
+    fireEvent.click(trigger);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const menu = screen.getByRole('listbox');
+
+    // Tab from the trigger intentionally enters the portaled listbox.
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Tab' });
+    expect(document.activeElement).toBe(menu.querySelector('[data-sort-val="ram"]'));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(menu.querySelector('[data-sort-val="net"]'));
+
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+    act(() => { document.activeElement!.dispatchEvent(tab); });
+    expect(tab.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(menu.inert).toBe(true);
+    expect(menu.isConnected).toBe(true);
+    act(() => { vi.advanceTimersByTime(180); });
+    expect(menu.isConnected).toBe(false);
+    expect(document.activeElement).toBe(trigger);
   });
 });
 

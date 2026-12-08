@@ -218,7 +218,7 @@ describe('floating and tactile bridges', () => {
   });
 
   it('renders a semantic tactile button', () => {
-    render(<TactileButton aria-label="Refresh">Refresh</TactileButton>);
+    render(<TactileButton tactile="tap" aria-label="Refresh">Refresh</TactileButton>);
     const button = screen.getByRole('button', { name: 'Refresh' });
     expect(button.getAttribute('data-tactile')).toBe('tap');
     expect(button.getAttribute('type')).toBe('button');
@@ -237,7 +237,7 @@ describe('floating and tactile bridges', () => {
     });
     vi.stubGlobal('navigator', { maxTouchPoints: 1, vibrate: undefined });
 
-    const { container } = render(<TactileButton aria-label="Refresh">Refresh</TactileButton>);
+    const { container } = render(<TactileButton tactile="tap" aria-label="Refresh">Refresh</TactileButton>);
     const button = screen.getByRole('button', { name: 'Refresh' });
     const input = container.querySelector<HTMLInputElement>('.sg-tactile-switch');
     expect(input?.hasAttribute('switch')).toBe(true);

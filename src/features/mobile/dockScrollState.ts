@@ -5,12 +5,12 @@ interface ScrollBounds {
 }
 
 interface IOSBarState {
-  readonly collapsible: boolean;
-  readonly collapsed: boolean;
+  readonly collapsed: boolean | null;
+  readonly offset: number;
 }
 
 interface IOSBarReader {
-  readonly read: () => IOSBarState;
+  readonly read: (viewport: VisualViewport | null) => IOSBarState;
   readonly dispose: () => void;
 }
 
@@ -24,7 +24,6 @@ export interface DockScrollOptions {
   readonly dock: HTMLElement | null;
   readonly mobile: () => boolean;
   readonly iOSSafari: boolean;
-  readonly initialDockTransform: string;
   readonly dockHidden: () => boolean;
   readonly setDockHidden: (hidden: boolean, options?: DockVisibilityOptions) => void;
 }
@@ -35,9 +34,8 @@ export interface DockScrollController {
   readonly onTouchStart: (event: TouchEvent) => void;
   readonly onTouchMove: (event: TouchEvent) => void;
   readonly resetBottomTouch: () => void;
-  readonly onVisualViewportChange: () => void;
-  readonly syncVisualViewport: (updateVisibility?: boolean) => void;
-  readonly syncIOSSafariBarDock: (instant?: boolean) => boolean;
+  readonly onViewportChange: () => void;
+  readonly syncViewport: () => void;
   readonly reset: () => void;
   readonly dispose: () => void;
 }
@@ -53,38 +51,50 @@ function isAtPageBottom(bounds: ScrollBounds): boolean {
   return bounds.maxScrollY > 40 && bounds.y >= bounds.maxScrollY - 20;
 }
 
-function createIOSBarReader(target: Window): IOSBarReader {
-  const makeProbe = (unit: 'svh' | 'lvh' | 'dvh'): HTMLElement => {
+function createIOSBarReader(target: Window, onChange: () => void): IOSBarReader {
+  const makeProbe = (geometry: string): HTMLElement => {
     const probe = target.document.createElement('div');
     probe.setAttribute('aria-hidden', 'true');
-    probe.style.cssText = `position:fixed;top:0;left:0;width:0;height:100${unit};pointer-events:none;visibility:hidden;contain:strict;`;
+    probe.style.cssText = `position:fixed;left:0;width:0;pointer-events:none;visibility:hidden;contain:strict;${geometry}`;
     target.document.body.append(probe);
     return probe;
   };
-  const probes = { svh: makeProbe('svh'), lvh: makeProbe('lvh'), dvh: makeProbe('dvh') };
-  const read = (): IOSBarState => {
-    const svh = probes.svh.getBoundingClientRect().height;
-    const lvh = probes.lvh.getBoundingClientRect().height;
-    const dvh = probes.dvh.getBoundingClientRect().height;
-    const span = lvh - svh;
-    if (span >= 12) {
-      const currentHeight = Math.max(target.innerHeight || 0, dvh);
-      return { collapsible: true, collapsed: currentHeight > svh + Math.min(8, span * 0.2) };
-    }
-    const currentHeight = Math.max(target.innerHeight || 0, target.visualViewport?.height ?? 0);
-    const screenHeight = target.screen?.height ?? currentHeight;
-    const gap = screenHeight - currentHeight;
-    return {
-      collapsible: gap >= 12,
-      collapsed: gap >= 12 && gap <= Math.min(96, screenHeight * 0.12),
-    };
-  };
+  const small = makeProbe('top:0;height:100svh');
+  const large = makeProbe('top:0;height:100lvh');
+  const dynamic = makeProbe('top:0;height:100dvh');
+  const fixedBottom = makeProbe('bottom:0;height:0');
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(onChange) : null;
+  observer?.observe(dynamic);
+  let lastVisualHeight: number | null = null;
+  let lastDynamicHeight = 0;
+  let toolbarHeight = 0;
   return {
-    read,
-    dispose: () => {
-      probes.svh.remove();
-      probes.lvh.remove();
-      probes.dvh.remove();
+    read(viewport) {
+      const svh = small.getBoundingClientRect().height;
+      const lvh = large.getBoundingClientRect().height;
+      const span = lvh - svh;
+      const height = viewport?.height ?? 0;
+      const dvh = dynamic.getBoundingClientRect().height;
+      const visualHeight = height > 0 && height >= svh - 1 && height <= lvh + 1 ? height : null;
+      // Either signal can lead. Keep the last moving height when neither changes;
+      // when both change in one frame, prefer the in-range visual height.
+      if (visualHeight === null) toolbarHeight = dvh;
+      else if (visualHeight !== lastVisualHeight) toolbarHeight = visualHeight;
+      else if (dvh !== lastDynamicHeight) toolbarHeight = dvh;
+      lastVisualHeight = visualHeight;
+      lastDynamicHeight = dvh;
+      // Safari can already move fixed elements with its bars. Correct only the gap it hasn't applied.
+      const offset = height > 0 && viewport
+        ? Math.max(0, Math.round(fixedBottom.getBoundingClientRect().bottom - (viewport.offsetTop + height)))
+        : 0;
+      return { collapsed: span >= 12 ? toolbarHeight > svh + Math.min(8, span * 0.2) : null, offset };
+    },
+    dispose() {
+      observer?.disconnect();
+      small.remove();
+      large.remove();
+      dynamic.remove();
+      fixedBottom.remove();
     },
   };
 }
@@ -95,12 +105,13 @@ export function createDockScrollState(options: DockScrollOptions): DockScrollCon
     dock,
     mobile,
     iOSSafari,
-    initialDockTransform,
     dockHidden,
     setDockHidden,
   } = options;
-  const iosBarReader = iOSSafari ? createIOSBarReader(target) : null;
-  let scrollFrame: number | null = null;
+  const initialMargin = dock?.style.marginBottom ?? '';
+  let frame: number | null = null;
+  let scrolled = false;
+  let viewportChanged = false;
   let lastScrollY = Math.max(0, target.scrollY || 0);
   let lastViewportHeight = target.innerHeight || 0;
   let lastVisualViewportHeight = target.visualViewport?.height ?? lastViewportHeight;
@@ -111,78 +122,107 @@ export function createDockScrollState(options: DockScrollOptions): DockScrollCon
   let bottomTouchY = 0;
   let disposed = false;
 
-  const syncIOSSafariBarDock = (instant = false): boolean => {
-    if (!mobile() || !iosBarReader) return false;
-    const bar = iosBarReader.read();
-    if (!bar.collapsible) return false;
+  const reconcile = (didScroll: boolean, didResize: boolean, instant = false): void => {
+    if (!dock) return;
+    const viewport = target.visualViewport;
+    const zoomed = viewport && viewport.scale !== 1;
+    const bar = mobile() && !zoomed ? iosBarReader?.read(viewport) : undefined;
+    // The outer fixed anchor moves; the inner surface keeps its own CSS transform/opacity animation.
+    const margin = bar?.offset ? `${bar.offset}px` : initialMargin;
+    if (dock.style.marginBottom !== margin) dock.style.marginBottom = margin;
+    if (!mobile() || (iOSSafari && zoomed)) return;
+
     const bounds = readScrollBounds(target);
-    const { y, maxScrollY } = bounds;
-    const atBottom = isAtPageBottom(bounds);
-    if (!atBottom && y < maxScrollY - 48) bottomPullRevealed = false;
-    const hidden = maxScrollY <= 40
-      ? false
-      : bar.collapsed
-        ? !(atBottom && bottomPullRevealed)
-        : atBottom && dockHidden() && !bottomPullRevealed;
-    if (dockHidden() !== hidden || instant && hidden) {
-      setDockHidden(hidden, { fast: !hidden && y <= 40, instant });
+    const { rawY, y, maxScrollY } = bounds;
+    const delta = didScroll ? y - lastScrollY : 0;
+    if (didScroll || instant) lastScrollY = y;
+    if (maxScrollY <= 40) {
+      bottomPullRevealed = false;
+      scrollAccum = 0;
+      setDockHidden(false);
+      return;
     }
-    return true;
+
+    const atBottom = isAtPageBottom(bounds);
+    if (y < maxScrollY - 48) bottomPullRevealed = false;
+    if (bar && bar.collapsed !== null) {
+      scrollAccum = 0;
+      const hidden = !(atBottom && bottomPullRevealed)
+        && (bar.collapsed || atBottom && (delta > 0 || dockHidden()));
+      setDockHidden(hidden, { fast: !hidden && y <= 40, instant });
+      return;
+    }
+
+    const viewportHeight = target.innerHeight || 0;
+    if (!iOSSafari && didResize) {
+      const height = viewport?.height ?? viewportHeight;
+      const previousHeight = lastVisualViewportHeight;
+      lastVisualViewportHeight = height;
+      if (Math.abs(height - previousHeight) > 10) {
+        scrollAccum = 0;
+        lastScrollY = y;
+        const hidden = atBottom ? !bottomPullRevealed && (delta > 0 || dockHidden())
+          : y > 40 && height > previousHeight;
+        setDockHidden(hidden, { fast: !hidden });
+        return;
+      }
+    }
+    if (!didScroll) return;
+    if (Math.abs(viewportHeight - lastViewportHeight) > 10) {
+      lastViewportHeight = viewportHeight;
+      scrollAccum = 0;
+      if (y <= 40 && !atBottom) setDockHidden(false, { fast: true });
+      if (!atBottom) return;
+    }
+    if (atBottom) {
+      scrollAccum = 0;
+      if (delta > 0 && !bottomPullRevealed) setDockHidden(true);
+      return;
+    }
+    if (y <= 40) {
+      scrollAccum = 0;
+      setDockHidden(false, { fast: true });
+      return;
+    }
+    if (rawY < 0 || rawY > maxScrollY) {
+      scrollAccum = 0;
+      return;
+    }
+    if (delta > 0 && scrollAccum < 0 || delta < 0 && scrollAccum > 0) scrollAccum = 0;
+    scrollAccum += delta;
+    if (scrollAccum > 18 && y > 56) {
+      scrollAccum = 0;
+      setDockHidden(true);
+    } else if (scrollAccum < -14) {
+      scrollAccum = 0;
+      setDockHidden(false);
+    }
   };
-  const onScroll = (): void => {
-    if (!mobile() || scrollFrame !== null || disposed) return;
-    scrollFrame = target.requestAnimationFrame(() => {
-      scrollFrame = null;
-      const bounds = readScrollBounds(target);
-      const { rawY, y, maxScrollY } = bounds;
-      const viewportHeight = target.innerHeight || 0;
-      const delta = y - lastScrollY;
-      lastScrollY = y;
-      if (maxScrollY <= 40) {
-        bottomPullRevealed = false;
-        scrollAccum = 0;
-        setDockHidden(false);
-        return;
-      }
-      const atBottom = isAtPageBottom(bounds);
-      if (!atBottom && y < maxScrollY - 48) bottomPullRevealed = false;
-      if (iOSSafari && iosBarReader?.read().collapsible) {
-        scrollAccum = 0;
-        if (atBottom && delta > 0 && !bottomPullRevealed && !dockHidden()) setDockHidden(true);
-        else syncIOSSafariBarDock();
-        return;
-      }
-      if (Math.abs(viewportHeight - lastViewportHeight) > 10) {
-        lastViewportHeight = viewportHeight;
-        scrollAccum = 0;
-        if (y <= 40) setDockHidden(false, { fast: true });
-        return;
-      }
-      if (atBottom) {
-        scrollAccum = 0;
-        if (delta > 0 && !bottomPullRevealed && !dockHidden()) setDockHidden(true);
-        return;
-      }
-      if (y <= 40) {
-        scrollAccum = 0;
-        setDockHidden(false, { fast: true });
-        return;
-      }
-      if (rawY < 0 || rawY > maxScrollY) {
-        scrollAccum = 0;
-        return;
-      }
-      if (delta > 0 && scrollAccum < 0 || delta < 0 && scrollAccum > 0) scrollAccum = 0;
-      scrollAccum += delta;
-      if (scrollAccum > 18 && y > 56) {
-        scrollAccum = 0;
-        setDockHidden(true);
-      } else if (scrollAccum < -14) {
-        scrollAccum = 0;
-        setDockHidden(false);
-      }
+  const queue = (): void => {
+    if (frame !== null || disposed) return;
+    frame = target.requestAnimationFrame(() => {
+      frame = null;
+      const didScroll = scrolled;
+      const didResize = viewportChanged;
+      scrolled = viewportChanged = false;
+      reconcile(didScroll, didResize);
     });
   };
+  const onScroll = (): void => {
+    if (!mobile()) return;
+    scrolled = true;
+    queue();
+  };
+  const onViewportChange = (): void => {
+    viewportChanged = true;
+    queue();
+  };
+  const syncViewport = (): void => {
+    lastViewportHeight = target.innerHeight;
+    lastVisualViewportHeight = target.visualViewport?.height ?? lastViewportHeight;
+    reconcile(false, false, true);
+  };
+  const iosBarReader = iOSSafari && dock ? createIOSBarReader(target, onViewportChange) : null;
   const onWheel = (event: WheelEvent): void => {
     if (mobile() && dockHidden() && event.deltaY > 0 && isAtPageBottom(readScrollBounds(target))) {
       bottomPullRevealed = true;
@@ -218,31 +258,6 @@ export function createDockScrollState(options: DockScrollOptions): DockScrollCon
       setDockHidden(false, { fast: true });
     }
   };
-  const syncVisualViewport = (updateVisibility = true): void => {
-    if (!dock) return;
-    const viewport = target.visualViewport;
-    const height = viewport?.height ?? target.innerHeight;
-    const offset = mobile() && iOSSafari && viewport
-      ? Math.max(0, Math.round(target.innerHeight - viewport.height - viewport.offsetTop))
-      : 0;
-    dock.style.setProperty('--sg-dock-viewport-offset', `${offset}px`);
-    dock.style.transform = offset > 0
-      ? `${initialDockTransform} translate3d(0, -${offset}px, 0)`.trim()
-      : initialDockTransform;
-    const previousHeight = lastVisualViewportHeight;
-    lastVisualViewportHeight = height;
-    if (!updateVisibility || !mobile() || Math.abs(height - previousHeight) <= 10) return;
-    scrollAccum = 0;
-    const { y, maxScrollY } = readScrollBounds(target);
-    lastScrollY = y;
-    if (iOSSafari && syncIOSSafariBarDock()) return;
-    if (maxScrollY <= 40 || y <= 40 || height < previousHeight) {
-      setDockHidden(false, { fast: true });
-    } else {
-      setDockHidden(true);
-    }
-  };
-  const onVisualViewportChange = (): void => syncVisualViewport();
   const reset = (): void => {
     scrollAccum = 0;
     bottomPullRevealed = false;
@@ -250,8 +265,8 @@ export function createDockScrollState(options: DockScrollOptions): DockScrollCon
   };
   const dispose = (): void => {
     disposed = true;
-    if (scrollFrame !== null) target.cancelAnimationFrame(scrollFrame);
-    scrollFrame = null;
+    if (frame !== null) target.cancelAnimationFrame(frame);
+    if (dock) dock.style.marginBottom = initialMargin;
     iosBarReader?.dispose();
   };
 
@@ -261,9 +276,8 @@ export function createDockScrollState(options: DockScrollOptions): DockScrollCon
     onTouchStart,
     onTouchMove,
     resetBottomTouch,
-    onVisualViewportChange,
-    syncVisualViewport,
-    syncIOSSafariBarDock,
+    onViewportChange,
+    syncViewport,
     reset,
     dispose,
   };

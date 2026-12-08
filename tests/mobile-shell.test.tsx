@@ -66,6 +66,56 @@ function sheetHarness(
   return { modal, panel, handle, content, onDismiss, controller };
 }
 
+function safariDockHarness(overrides: Partial<{
+  height: number; offsetTop: number; scale: number; svh: number; lvh: number; dvh: number;
+  fixed: number; scrollY: number; scrollHeight: number; innerHeight: number;
+}> = {}, withVisualViewport = true) {
+  vi.useFakeTimers();
+  const geometry = {
+    height: 695, offsetTop: 0, scale: 1, svh: 695, lvh: 735, dvh: 695,
+    fixed: 695, scrollY: 0, scrollHeight: 1_600, innerHeight: 695,
+    ...overrides,
+  };
+  const stage = document.createElement('div');
+  const dock = document.createElement('nav');
+  dock.append(Object.assign(document.createElement('div'), { className: 'sg-mobile-dock-surface' }));
+  stage.append(dock);
+  document.body.append(stage);
+  const viewport = new EventTarget();
+  Object.defineProperties(viewport, {
+    height: { get: () => geometry.height },
+    offsetTop: { get: () => geometry.offsetTop },
+    scale: { get: () => geometry.scale },
+  });
+  vi.stubGlobal('visualViewport', withVisualViewport ? viewport : null);
+  Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => geometry.innerHeight });
+  Object.defineProperty(window, 'scrollY', { configurable: true, get: () => geometry.scrollY });
+  Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, get: () => geometry.scrollHeight });
+  const media = Object.assign(new EventTarget(), { matches: true }) as MediaQueryList;
+  // Happy DOM drops dynamic viewport units, so supply the measured rects of the three height probes.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.style.bottom === '0px') return new DOMRect(0, geometry.fixed, 0, 0);
+    const probes = document.body.querySelectorAll(':scope > [aria-hidden="true"]');
+    const index = Array.prototype.indexOf.call(probes, this);
+    return new DOMRect(0, 0, 0, [geometry.svh, geometry.lvh, geometry.dvh][index] ?? 0);
+  });
+  let resized: (() => void) | undefined;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resized = callback; }
+    observe() {}
+    disconnect() { resized = undefined; }
+  });
+  const dispatch = (target: EventTarget, type: string) => {
+    target.dispatchEvent(new Event(type));
+    vi.advanceTimersToNextFrame();
+  };
+  return {
+    dock, geometry, viewport, dispatch,
+    mount: () => createMobileShell({ stage, dock, mediaQuery: media, isIOSSafari: true }),
+    resizeDynamic: () => { resized?.(); vi.advanceTimersToNextFrame(); },
+  };
+}
+
 describe('MobileDock', () => {
   it('switches the stage contract for inline, split, and missing-overview modes', () => {
     const stage = document.createElement('div');
@@ -487,7 +537,7 @@ describe('mobile shell lifecycle', () => {
     expect(frame).toBeUndefined();
   });
 
-  it('keeps a 10px short page dock visible on non-iOS and initially-collapsed iOS Safari', () => {
+  it('keeps a 10px short page dock visible on non-iOS', () => {
     const media = new EventTarget() as MediaQueryList;
     Object.defineProperties(media, {
       matches: { value: true },
@@ -511,24 +561,6 @@ describe('mobile shell lifecycle', () => {
     frame?.(0);
     expect(dock.dataset.dockHidden).toBe('false');
     shell.dispose();
-
-    document.body.replaceChildren();
-    const viewport = new EventTarget() as VisualViewport;
-    Object.defineProperties(viewport, {
-      height: { value: 780 },
-      offsetTop: { value: 0 },
-    });
-    vi.stubGlobal('visualViewport', viewport);
-    vi.stubGlobal('screen', { height: 844 });
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 780 });
-    scrollY = 10;
-    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 790 });
-    const iosStage = document.createElement('div');
-    const iosDock = document.createElement('nav');
-    document.body.append(iosStage, iosDock);
-    const iosShell = createMobileShell({ stage: iosStage, dock: iosDock, mediaQuery: media, isIOSSafari: true });
-    expect(iosDock.dataset.dockHidden).toBe('false');
-    iosShell.dispose();
   });
 
   it('hides at a 52px page bottom before a second wheel pull reveals the dock', () => {
@@ -585,67 +617,160 @@ describe('mobile shell lifecycle', () => {
     shell.dispose();
   });
 
-  it('syncs an iOS dock with visualViewport changes and removes both viewport listeners', () => {
-    const stage = document.createElement('div');
-    const dock = document.createElement('nav');
-    const surface = document.createElement('div');
-    surface.className = 'sg-mobile-dock-surface';
-    dock.append(surface);
-    document.body.append(stage, dock);
-    let viewportHeight = 600;
-    const viewport = new EventTarget() as VisualViewport;
-    Object.defineProperties(viewport, {
-      height: { get: () => viewportHeight },
-      offsetTop: { value: 0 },
+  it('tracks each visual toolbar frame without replacing the animated surface transform', () => {
+    const { dock, geometry, viewport, dispatch, mount } = safariDockHarness({
+      fixed: 735, offsetTop: 13, innerHeight: 735, dvh: 735, scrollY: 300,
     });
-    vi.stubGlobal('visualViewport', viewport);
-    const removeListener = vi.spyOn(viewport, 'removeEventListener');
-    const media = new EventTarget() as MediaQueryList;
-    Object.defineProperties(media, {
-      matches: { value: true },
-      media: { value: '(test)' },
-    });
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
-    Object.defineProperty(window, 'scrollY', { configurable: true, value: 300 });
-    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 1_600 });
-    const shell = createMobileShell({ stage, dock, mediaQuery: media, isIOSSafari: true });
-    shell.setDockHidden(true);
-    viewportHeight = 500;
-    viewport.dispatchEvent(new Event('resize'));
+    dock.style.marginBottom = '2px';
+    const shell = mount();
+    expect(dock.dataset.dockHidden).toBe('false'); // The layout and dvh still say "collapsed".
+    expect(dock.style.marginBottom).toBe('27px');
+    geometry.height = 700;
+    dispatch(viewport, 'resize');
+    expect(dock.style.marginBottom).toBe('22px');
     expect(dock.dataset.dockHidden).toBe('false');
-    expect(dock.style.getPropertyValue('--sg-dock-viewport-offset')).toBe('100px');
-    expect(dock.style.transform).toContain('-100px');
+    geometry.height = 705; // No single resize changes by more than 5px.
+    dispatch(viewport, 'resize');
+    expect(dock.dataset.dockHidden).toBe('true');
+    geometry.offsetTop = 18;
+    dispatch(viewport, 'scroll');
+    expect(dock.style.marginBottom).toBe('12px');
+    expect(dock.style.transform).toBe('');
+    expect(dock.firstElementChild?.getAttribute('style')).toBeNull();
+
+    Object.assign(geometry, { height: 365, offsetTop: 75, scale: 2 });
+    dispatch(viewport, 'resize');
+    expect(dock.dataset.dockHidden).toBe('true');
+    expect(dock.style.marginBottom).toBe('2px');
+    Object.assign(geometry, { height: 698, offsetTop: 12, scale: 1 });
+    dispatch(viewport, 'resize');
+    expect(dock.dataset.dockHidden).toBe('false');
+    expect(dock.dataset.dockRevealed).toBe('true');
+    expect(dock.style.marginBottom).toBe('25px');
     shell.dispose();
-    expect(removeListener).toHaveBeenCalledWith('resize', expect.any(Function));
-    expect(removeListener).toHaveBeenCalledWith('scroll', expect.any(Function));
-    expect(dock.style.getPropertyValue('--sg-dock-viewport-offset')).toBe('');
+    expect(dock.style.marginBottom).toBe('2px');
+    expect(document.querySelector('div[aria-hidden="true"]')).toBeNull();
+    dispatch(viewport, 'resize');
+    dispatch(viewport, 'scroll');
+    expect(dock.style.marginBottom).toBe('2px');
   });
 
-  it('starts hidden when iOS Safari mounts with its address bar already collapsed', () => {
-    const stage = document.createElement('div');
-    const dock = document.createElement('nav');
-    const surface = document.createElement('div');
-    surface.className = 'sg-mobile-dock-surface';
-    dock.append(surface);
-    document.body.append(stage, dock);
-    const viewport = new EventTarget() as VisualViewport;
-    Object.defineProperties(viewport, {
-      height: { value: 780 },
-      offsetTop: { value: 0 },
-    });
-    vi.stubGlobal('visualViewport', viewport);
-    vi.stubGlobal('screen', { height: 844 });
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 780 });
-    Object.defineProperty(window, 'scrollY', { configurable: true, value: 100 });
-    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 1_200 });
-    const media = new EventTarget() as MediaQueryList;
-    Object.defineProperties(media, {
-      matches: { value: true },
-      media: { value: '(test)' },
-    });
-    const shell = createMobileShell({ stage, dock, mediaQuery: media, isIOSSafari: true });
+  it.each(['dynamic', 'visual'] as const)('follows the %s height when it leads a toolbar transition', (first) => {
+    const { dock, geometry, viewport, dispatch, mount, resizeDynamic } = safariDockHarness({ fixed: 735 });
+    const shell = mount();
+    const update = {
+      dynamic(height: number) {
+        geometry.dvh = height;
+        resizeDynamic();
+      },
+      visual(height: number) {
+        geometry.height = height;
+        dispatch(viewport, 'resize');
+      },
+    };
+    const second = first === 'dynamic' ? 'visual' : 'dynamic';
+    expect(dock.dataset.dockHidden).toBe('false');
+    update[first](700);
+    expect(dock.dataset.dockHidden).toBe('false');
+    update[first](705);
+    expect(dock.dataset.dockHidden).toBe('true');
+    geometry.offsetTop = 5;
+    dispatch(viewport, 'scroll');
+    expect(dock.style.marginBottom).toBe(first === 'dynamic' ? '35px' : '25px');
+    expect(dock.dataset.dockHidden).toBe('true');
+    update[second](705);
+    expect(dock.dataset.dockHidden).toBe('true');
+
+    update[second](700); // The other source leads the reverse transition.
+    expect(dock.dataset.dockHidden).toBe('false');
+    resizeDynamic(); // No new height: an observer callback must not reapply the stale sample.
+    expect(dock.dataset.dockHidden).toBe('false');
+    update[first](700);
+    expect(dock.dataset.dockHidden).toBe('false');
+    shell.dispose();
+  });
+
+  it('prefers the visual height if both toolbar heights change in one frame', () => {
+    const { dock, geometry, resizeDynamic, mount } = safariDockHarness();
+    const shell = mount();
+    Object.assign(geometry, { height: 700, dvh: 735 });
+    resizeDynamic();
+    expect(dock.dataset.dockHidden).toBe('false');
+    Object.assign(geometry, { height: 705, dvh: 695 });
+    resizeDynamic();
+    expect(dock.dataset.dockHidden).toBe('true');
+    shell.dispose();
+  });
+
+  it('starts collapsed without a flash and re-syncs when restored from bfcache', () => {
+    const { dock, geometry, mount } = safariDockHarness({ height: 735, fixed: 735, scrollY: 100 });
+    const shell = mount();
     expect(dock.dataset.dockHidden).toBe('true');
     expect(dock.dataset.dockSettledHidden).toBe('true');
+    expect(dock.style.marginBottom).toBe('');
+    Object.assign(geometry, { height: 695, fixed: 695 });
+    const persisted = () => Object.assign(new Event('pageshow'), { persisted: true });
+    window.dispatchEvent(persisted());
+    expect(dock.dataset.dockHidden).toBe('false');
+    expect(dock.dataset.dockSettledHidden).toBeUndefined();
+    expect(dock.style.marginBottom).toBe('');
+    shell.dispose();
+    geometry.height = 735;
+    window.dispatchEvent(persisted());
+    expect(dock.dataset.dockHidden).toBeUndefined();
+  });
+
+  it('uses dynamic viewport and window resize when the visual viewport is unavailable', () => {
+    const { dock, geometry, dispatch, mount, resizeDynamic } = safariDockHarness({}, false);
+    const shell = mount();
+    geometry.dvh = 705;
+    resizeDynamic();
+    expect(dock.dataset.dockHidden).toBe('true');
+    geometry.dvh = 700;
+    dispatch(window, 'resize');
+    expect(dock.dataset.dockHidden).toBe('false');
+    shell.dispose();
+    geometry.dvh = 735;
+    resizeDynamic();
+    expect(dock.dataset.dockHidden).toBeUndefined();
+  });
+
+  it('keeps the first arrival hidden, reveals on a second upward swipe, and never hides a 40px page', () => {
+    const { dock, geometry, viewport, dispatch, mount } = safariDockHarness({ scrollHeight: 747 });
+    const shell = mount();
+    dispatchTouch(window, 'touchstart', [touch(1, 20, 500, window)]);
+    geometry.scrollY = 52;
+    dispatch(window, 'scroll');
+    expect(dock.dataset.dockHidden).toBe('true');
+    dispatchTouch(window, 'touchmove', [touch(1, 20, 455, window)]);
+    expect(dock.dataset.dockHidden).toBe('true');
+    dispatchTouch(window, 'touchend', []);
+    dispatchTouch(window, 'touchstart', [touch(2, 20, 500, window)]);
+    dispatchTouch(window, 'touchmove', [touch(2, 21, 460, window)]);
+    expect(dock.dataset.dockHidden).toBe('false');
+    geometry.height = 735;
+    dispatch(viewport, 'resize');
+    expect(dock.dataset.dockHidden).toBe('false');
+    geometry.scrollHeight = 900;
+    dispatch(window, 'scroll');
+    expect(dock.dataset.dockHidden).toBe('true');
+    geometry.scrollHeight = 735;
+    dispatch(viewport, 'resize');
+    expect(dock.dataset.dockHidden).toBe('false');
+    shell.dispose();
+  });
+
+  it('uses scroll direction when Safari has no collapsible span despite a screen-height gap', () => {
+    vi.stubGlobal('screen', { height: 759 });
+    const { dock, geometry, dispatch, mount } = safariDockHarness({ lvh: 695, scrollY: 90 });
+    const shell = mount();
+    expect(dock.dataset.dockHidden).toBe('false');
+    geometry.scrollY = 120;
+    dispatch(window, 'scroll');
+    expect(dock.dataset.dockHidden).toBe('true');
+    geometry.scrollY = 95;
+    dispatch(window, 'scroll');
+    expect(dock.dataset.dockHidden).toBe('false');
     shell.dispose();
   });
 });

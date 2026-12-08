@@ -34,7 +34,7 @@ export interface NodeBadgeProps {
   class?: string;
   tone?: string;
   spanProps?: Omit<JSX.HTMLAttributes<HTMLSpanElement>, 'children' | 'class'>;
-  buttonProps?: Omit<TactileButtonProps, 'children' | 'class' | 'tactile'>;
+  buttonProps?: Omit<TactileButtonProps, 'children' | 'class' | 'tactile' | 'nativePulse' | 'tactileRow'>;
 }
 
 export function NodeBadge({
@@ -188,7 +188,7 @@ export function DetailWellCard({
 export interface GlassSwitchProps
   extends Omit<
     TactileButtonProps,
-    'aria-checked' | 'children' | 'class' | 'data-checked' | 'role' | 'tactile' | 'type'
+    'aria-checked' | 'children' | 'class' | 'data-checked' | 'role' | 'tactile' | 'nativePulse' | 'type'
   > {
   checked: boolean;
   class?: string;

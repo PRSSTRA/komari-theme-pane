@@ -13,7 +13,6 @@ import {
 import type { DisplayPreferences, LoadingEffect, MapOverlapMode, RawThemeSettings } from '../../core/types';
 import { Icon, type IconName } from '../../ui/icons';
 import { GlassSwitch, SegmentedTabs } from '../../ui/primitives';
-import { TactileButton } from '../../ui/tactile';
 import { PinnedNodesList } from './PinnedNodesList';
 import { HERO_REPLAY_EVENT } from '../header/HeroWordmark';
 import { createDialogLifecycle, type DialogLifecycleController } from '../mobile/dialogLifecycle';
@@ -127,9 +126,9 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
             <Icon name="sliders" class="h-3.5 w-3.5 shrink-0" />
             <span>{text('主题配置', 'Theme Settings')}</span>
           </h1>
-          <TactileButton id="btn-drawer-close" type="button" data-slot="button" data-variant="ghost" class={`sg-touch-close ${BUTTON} text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 items-center justify-center`} aria-label={text('关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
+          <button id="btn-drawer-close" type="button" data-slot="button" data-variant="ghost" class={`sg-touch-close ${BUTTON} text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 items-center justify-center`} aria-label={text('关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
             <Icon name="close" class="h-4 w-4" />
-          </TactileButton>
+          </button>
         </div>
         <div class="sg-scroll-thin flex-1 space-y-3 overflow-y-auto px-4 py-4 text-xs">
           <div id="hero-title-field" class={CARD}>
@@ -144,9 +143,9 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
                   onInput={(event) => setTitle(event.currentTarget.value)}
                   onKeyDown={(event) => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); replayHero(); } }} />
               </div>
-              <TactileButton id="btn-replay-hero" type="button" data-slot="button" data-variant="outline"
+              <button id="btn-replay-hero" type="button" data-slot="button" data-variant="outline"
                 class={`${BUTTON} border border-transparent inline-flex h-8 shrink-0 items-center whitespace-nowrap px-2.5 text-[11px] font-medium`}
-                data-tooltip={text('重播顶部标语动画', 'Replay wordmark animation')} onClick={replayHero}>{text('重播入场', 'Replay')}</TactileButton>
+                data-tooltip={text('重播顶部标语动画', 'Replay wordmark animation')} onClick={replayHero}>{text('重播入场', 'Replay')}</button>
             </div>}
           </div>
 
@@ -226,10 +225,10 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
             </div>
           </div>
 
-          <TactileButton id="btn-reset-display" type="button" data-slot="button" data-variant="outline" class={`${BUTTON} flex h-9 w-full items-center justify-center gap-1.5 border border-transparent px-3 text-xs font-medium text-muted-foreground hover:text-foreground`} onClick={reset}>
+          <button id="btn-reset-display" type="button" data-slot="button" data-variant="outline" class={`${BUTTON} flex h-9 w-full items-center justify-center gap-1.5 border border-transparent px-3 text-xs font-medium text-muted-foreground hover:text-foreground`} onClick={reset}>
             <Icon name="reset" class="h-3.5 w-3.5 shrink-0" />
             <span id="btn-reset-display-label">{text('恢复站点默认', 'Restore site defaults')}</span>
-          </TactileButton>
+          </button>
           <p id="settings-status" role="status" class="empty:hidden text-(--sg-danger)">{admin && (saveFailed || pinSaveFailure.value === 'drawer') ? text('未能保存主题配置', 'Theme settings could not be saved') : ''}</p>
         </div>
       </aside>

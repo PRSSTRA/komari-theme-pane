@@ -68,8 +68,6 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
   const initialDockRevealed = dock?.getAttribute('data-dock-revealed') ?? null;
   const initialDockEdge = dock?.getAttribute('data-dock-edge') ?? null;
   const initialIOSSafari = stage.getAttribute('data-ios-safari');
-  const initialDockTransform = dock?.style.transform ?? '';
-  const initialDockViewportOffset = dock?.style.getPropertyValue('--sg-dock-viewport-offset') ?? '';
   const sheets = new Map<HTMLDialogElement, SheetRecord>();
   let mobile = media?.matches ?? target.innerWidth <= 767;
   let tab: MobileTab = options.tab ?? 'nodes';
@@ -108,7 +106,10 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
       dockScroll.reset();
       setDockHidden(false, { fast: true });
     }
-    if (changed) options.onModeChange?.(next);
+    if (changed) {
+      dockScroll.syncViewport();
+      options.onModeChange?.(next);
+    }
   };
   const setTab = (next: MobileTab): void => {
     const resolved = next === 'overview' && overviewMode === 'tab' && hasHero ? 'overview' : 'nodes';
@@ -129,6 +130,7 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
   const syncMode = (): void => setMode(media?.matches ?? target.innerWidth <= 767);
   const onMediaChange = (): void => syncMode();
   const onResize = (): void => {
+    if (iOSSafari) dockScroll.onViewportChange();
     if (resizeFrame !== null) return;
     resizeFrame = target.requestAnimationFrame(() => {
       resizeFrame = null;
@@ -138,8 +140,9 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
 
   const setDockHidden = (hidden: boolean, visibility: DockVisibilityOptions = {}): void => {
     if (!dock || !dockSurface || disposed) return;
-    clearSettle();
     const changed = dockHidden !== hidden || dock.dataset.dockHidden !== String(hidden);
+    if (!changed && !(visibility.instant && hidden)) return;
+    clearSettle();
     dockHidden = hidden;
     if (visibility.instant && hidden) {
       dock.dataset.dockRevealed = 'true';
@@ -152,7 +155,7 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
       delete dock.dataset.dockSettledHidden;
       void dockSurface.offsetWidth;
     }
-    if (changed && dock.dataset.dockRevealed !== 'true') {
+    if (dock.dataset.dockRevealed !== 'true') {
       dock.dataset.dockRevealed = 'true';
       void dockSurface.offsetWidth;
     }
@@ -165,13 +168,17 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
     dock,
     mobile: () => mobile,
     iOSSafari,
-    initialDockTransform,
     dockHidden: () => dockHidden,
     setDockHidden,
   });
 
+  const onPageShow = (event: PageTransitionEvent): void => {
+    if (event.persisted) dockScroll.syncViewport();
+  };
   const onAnimationEnd = (event: AnimationEvent): void => {
-    if (event.animationName === 'sg-dock-reveal-in' && dock) dock.dataset.dockRevealed = 'true';
+    if (event.target === dockSurface && event.animationName === 'sg-dock-reveal-in' && dock) {
+      dock.dataset.dockRevealed = 'true';
+    }
   };
   const onTransitionEnd = (event: TransitionEvent): void => {
     if (!dock || event.target !== dockSurface) return;
@@ -226,16 +233,16 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
   target.addEventListener('touchmove', dockScroll.onTouchMove, { passive: true });
   target.addEventListener('touchend', dockScroll.resetBottomTouch, { passive: true });
   target.addEventListener('touchcancel', dockScroll.resetBottomTouch, { passive: true });
-  target.visualViewport?.addEventListener('resize', dockScroll.onVisualViewportChange, { passive: true });
-  target.visualViewport?.addEventListener('scroll', dockScroll.onVisualViewportChange, { passive: true });
+  target.addEventListener('pageshow', onPageShow);
+  target.visualViewport?.addEventListener('resize', dockScroll.onViewportChange, { passive: true });
+  target.visualViewport?.addEventListener('scroll', dockScroll.onViewportChange, { passive: true });
   dock?.addEventListener('animationend', onAnimationEnd);
   dock?.addEventListener('transitionend', onTransitionEnd);
   stage.dataset.mobileApp = String(mobile);
   stage.dataset.iosSafari = String(iOSSafari);
   syncStageContract();
   if (dock && !dock.hasAttribute('data-dock-hidden')) dock.dataset.dockHidden = 'false';
-  dockScroll.syncVisualViewport(false);
-  if (iOSSafari) dockScroll.syncIOSSafariBarDock(true);
+  dockScroll.syncViewport();
   options.onModeChange?.(mobile);
 
   const dispose = (): void => {
@@ -249,8 +256,9 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
     target.removeEventListener('touchmove', dockScroll.onTouchMove);
     target.removeEventListener('touchend', dockScroll.resetBottomTouch);
     target.removeEventListener('touchcancel', dockScroll.resetBottomTouch);
-    target.visualViewport?.removeEventListener('resize', dockScroll.onVisualViewportChange);
-    target.visualViewport?.removeEventListener('scroll', dockScroll.onVisualViewportChange);
+    target.removeEventListener('pageshow', onPageShow);
+    target.visualViewport?.removeEventListener('resize', dockScroll.onViewportChange);
+    target.visualViewport?.removeEventListener('scroll', dockScroll.onViewportChange);
     dock?.removeEventListener('animationend', onAnimationEnd);
     dock?.removeEventListener('transitionend', onTransitionEnd);
     dockScroll.dispose();
@@ -270,12 +278,6 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
       restoreAttribute(dock, 'data-dock-settled-hidden', initialDockSettled);
       restoreAttribute(dock, 'data-dock-revealed', initialDockRevealed);
       restoreAttribute(dock, 'data-dock-edge', initialDockEdge);
-      dock.style.transform = initialDockTransform;
-      if (initialDockViewportOffset) {
-        dock.style.setProperty('--sg-dock-viewport-offset', initialDockViewportOffset);
-      } else {
-        dock.style.removeProperty('--sg-dock-viewport-offset');
-      }
     }
   };
 
