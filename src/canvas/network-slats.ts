@@ -24,7 +24,7 @@ export interface NetworkSlatsOptions {
   readonly windowFrames?: number;
   readonly nodeId?: string | null;
   readonly detail?: boolean;
-  readonly hover?: NetworkSlatsHover;
+  readonly hover?: NetworkSlatsHover | ((meta: NetworkSlatsMeta) => NetworkSlatsHover);
 }
 
 export interface NetworkSlatsMeta extends LiveNetworkSamples {
@@ -222,7 +222,8 @@ export function drawNetworkSlats(ctx: CanvasRenderingContext2D, options: Network
   const dark = options.theme === 'dark';
   const radius = Math.max(0.6, 0.25 * Math.min(SLAT_WIDTH * 0.5, SLAT_HEIGHT * 0.5));
   const barRows = meta.upBaseRow - Math.round((meta.upBarTopY - meta.originY) / meta.pitchY) + 1;
-  const hover = options.hover ?? { direction: null, column: -1 };
+  const hover = (typeof options.hover === 'function' ? options.hover(meta) : options.hover)
+    ?? { direction: null, column: -1 };
   for (let column = 0; column < meta.columns; column += 1) {
     const plotted = column < meta.plotColumns;
     const up = plotted ? meta.upSamples[column] : null;

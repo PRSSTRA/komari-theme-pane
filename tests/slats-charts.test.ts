@@ -175,6 +175,18 @@ describe('network and detail chart geometry', () => {
     expect(hitNetworkSlats(validX, meta.downBarTopY, meta)).toEqual({ direction: 'down', column: 3 });
   });
 
+  it('uses the current network layout to highlight the column being painted', () => {
+    const options = { width: 320, height: 320, topClearY: 50, theme: 'dark', frames: [], detail: true } as const;
+    const rest: string[] = [], stationary: string[] = [], fixed: string[] = [];
+    drawNetworkSlats(recordingContext(rest), options);
+    drawNetworkSlats(recordingContext(stationary), {
+      ...options, hover: (meta) => hitNetworkSlats(8.5, meta.upBarTopY, meta),
+    });
+    drawNetworkSlats(recordingContext(fixed), { ...options, hover: { direction: 'up', column: 1 } });
+    expect(stationary).toEqual(fixed);
+    expect(stationary).not.toEqual(rest);
+  });
+
   it.each([false, true])('keeps both live time rows outside the lit bands (detail=%s)', (detail) => {
     const meta = networkMeta(detail);
     const up = networkTimeAxis(meta, 'up');

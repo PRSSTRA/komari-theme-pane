@@ -109,7 +109,7 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
     const fromDialog = (current ? panel?.offsetHeight : from.dialog) ?? 0;
     const oldDrawing = current?.drawing ?? old;
     const fadeOut = switching && target.status === 'loading' && oldDrawing.valid;
-    const reserve = fadeOut && oldDrawing.tab === 'ping' && target.tab === 'ping' && target.expansion > 0;
+    const reserve = fadeOut && oldDrawing.tab === 'ping' && target.tab === 'ping';
     const clear = (): void => {
       legend.style.removeProperty('height');
       panel?.style.removeProperty('height');

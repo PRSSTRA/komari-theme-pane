@@ -5,8 +5,9 @@ import type * as DetailSlatsModule from '../src/canvas/detail-load-ping';
 import type { NetworkSlatsMeta, NetworkSlatsOptions } from '../src/canvas/network-slats';
 import type * as NetworkSlatsModule from '../src/canvas/network-slats';
 import type { LoadHistory, PingHistory, PingSeriesSample } from '../src/core/history';
+import { sampleLiveNetworkWindow } from '../src/core/live-network';
 import { clearPingCapabilities } from '../src/core/ping-capability';
-import type { NormalizedNode } from '../src/core/types';
+import type { LiveNetworkFrame, NormalizedNode } from '../src/core/types';
 import { DetailModal, type DetailHistoryFetcher } from '../src/features/detail/DetailModal';
 import { buildLoadReadout, buildPingReadout } from '../src/features/detail/detailReadout';
 
@@ -20,7 +21,8 @@ vi.mock('../src/canvas/detail-load-ping', async (importOriginal) => {
   return {
     ...actual,
     drawDetailSlats: controls.drawDetail.mockImplementation(
-      (_context: CanvasRenderingContext2D, options: DetailSlatsOptions): DetailSlatsMeta => {
+      (_context: CanvasRenderingContext2D, options: DetailSlatsOptions): DetailSlatsMeta | null => {
+        if (options.dormant) return null;
         let trackCount = 2;
         if (options.mode === 'ping') {
           const focused = options.focusIndex !== undefined && options.focusIndex >= 0;
@@ -54,38 +56,43 @@ vi.mock('../src/canvas/network-slats', async (importOriginal) => {
     ...actual,
     resizeNetworkCanvas: vi.fn(() => ({ setTransform: vi.fn() } as unknown as CanvasRenderingContext2D)),
     drawNetworkSlats: controls.networkDraw.mockImplementation(
-      (_context: CanvasRenderingContext2D, options: NetworkSlatsOptions): NetworkSlatsMeta => ({
-        width: options.width,
-        height: options.height,
-        columns: 40,
-        plotColumns: 32,
-        rows: 44,
-        originX: 2,
-        originY: 0,
-        hitOriginX: 0,
-        pitchX: 8,
-        pitchY: 7,
-        slatWidth: 5.5,
-        upBaseRow: 18,
-        downBaseRow: 40,
-        splitRow: 21,
-        upBarTopY: 74,
-        upBarMidY: 101,
-        upBaseLineY: 128,
-        downHeaderY: 151,
-        downBarTopY: 190,
-        downBarMidY: 223,
-        downBaseLineY: 256,
-        guideEndX: 258,
-        upSamples: Array(32).fill(4),
-        downSamples: Array(32).fill(8),
-        upTimes: Array(32).fill('10:00'),
-        downTimes: Array(32).fill('10:05'),
-        upMax: 8,
-        downMax: 16,
-        startLabel: '10:00',
-        endLabel: '10:05',
-      }),
+      (_context: CanvasRenderingContext2D, options: NetworkSlatsOptions): NetworkSlatsMeta => {
+        const series = options.frames.length ? sampleLiveNetworkWindow(options.frames, 32, 32, options.nodeId) : null;
+        const meta = {
+          width: options.width,
+          height: options.height,
+          columns: 40,
+          plotColumns: 32,
+          rows: 44,
+          originX: 2,
+          originY: 0,
+          hitOriginX: 0,
+          pitchX: 8,
+          pitchY: 7,
+          slatWidth: 5.5,
+          upBaseRow: 18,
+          downBaseRow: 40,
+          splitRow: 21,
+          upBarTopY: 74,
+          upBarMidY: 101,
+          upBaseLineY: 131.5,
+          downHeaderY: 151,
+          downBarTopY: 190,
+          downBarMidY: 223,
+          downBaseLineY: 256,
+          guideEndX: 258,
+          upSamples: series?.upSamples ?? Array(32).fill(4),
+          downSamples: series?.downSamples ?? Array(32).fill(8),
+          upTimes: series?.upTimes ?? Array(32).fill('10:00'),
+          downTimes: series?.downTimes ?? Array(32).fill('10:05'),
+          upMax: 8,
+          downMax: 16,
+          startLabel: '10:00',
+          endLabel: '10:05',
+        };
+        if (typeof options.hover === 'function') options.hover(meta);
+        return meta;
+      },
     ),
   };
 });
@@ -147,14 +154,14 @@ function buckets(count = 16) {
   };
 }
 
-function loadHistory(marker = 21): LoadHistory {
+function loadHistory(marker: number | null = 21): LoadHistory {
   return {
-    empty: false,
+    empty: marker === null,
     startTime: 0,
     endTime: 16_000,
     sample: (count) => ({
       buckets: buckets(count), usesCurrentRamCapacity: false,
-      cpu: Array(count).fill(marker), ram: Array(count).fill(45),
+      cpu: Array(count).fill(marker), ram: Array(count).fill(marker === null ? null : 45),
       up: Array(count).fill(1), down: Array(count).fill(2),
     }),
   };
@@ -165,6 +172,7 @@ interface PingFixture {
   readonly value: number | null;
   readonly loss?: number | null;
   readonly recordTimesOnly?: boolean;
+  readonly missing?: boolean;
 }
 
 function pingSeries(id: number, fixture: PingFixture, count: number): PingSeriesSample {
@@ -172,7 +180,7 @@ function pingSeries(id: number, fixture: PingFixture, count: number): PingSeries
   return {
     id,
     name: fixture.name,
-    latest: { time: 16_000, value: fixture.value, loss: loss ?? 0 },
+    latest: fixture.missing ? null : { time: 16_000, value: fixture.value, loss: loss ?? 0 },
     recordTimesOnly: fixture.recordTimesOnly ?? false,
     avgLoss: loss,
     maxLatency: fixture.value,
@@ -200,6 +208,10 @@ function pingHistory(fixtures: readonly PingFixture[]): PingHistory {
 
 function routes(names: readonly string[]): PingHistory {
   return pingHistory(names.map((name, index) => ({ name, value: 20 + index })));
+}
+
+function missingRoutes(names: readonly string[]): PingHistory {
+  return pingHistory(names.map((name) => ({ name, value: null, loss: null, missing: true })));
 }
 
 function deferred<T>() {
@@ -370,6 +382,49 @@ describe('DetailModal', () => {
     expect(screen.getByRole('button', { name: 'Ping Latency', pressed: true })).not.toBeNull();
     expect(screen.queryByRole('button', { name: /Configured Route/ })).toBeNull();
     expect(screen.getByText(/record times only/i)).not.toBeNull();
+  });
+
+  it.each([2, 4])('plots %i configured Ping routes without observations and reads missing columns', async (count) => {
+    const names = ['Route A', 'Route B', 'Route C', 'Route D'].slice(0, count);
+    const fetchHistory: DetailHistoryFetcher = async (_uuid, _hours, tab) => tab === 'ping' ? missingRoutes(names) : loadHistory();
+    const { container } = render(<DetailModal open node={node()} loggedIn={false} lang="en" initialTab="ping" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
+    await screen.findByText(/Route B/);
+    flushAllRafs();
+    const labels = (selector: string) => [...container.querySelectorAll(selector)].map((item) => item.textContent);
+    expect(labels('.sg-legend-chip')).toEqual(names.map((name) => `${name} · — · —`));
+    expect(labels('#detail-yticks > span')).toEqual(['120ms', '0', '120ms', '0']);
+    expect(labels('#detail-xticks > span').at(-1)).toBe('Now');
+    expect(screen.queryByText('No history records')).toBeNull();
+    const canvas = container.querySelector<HTMLCanvasElement>('#detail-slats-canvas')!;
+    const tip = container.querySelector('#detail-slats-tip')!;
+    hoverHistoryCanvas(canvas);
+    expect(tip.textContent).toMatch(/^\d\d:\d\d:\d\d\|Route A —·Route B —$/);
+    const expand = screen.queryByRole('button', { name: 'Show all 4' });
+    if (count === 2) expect(expand).toBeNull();
+    else {
+      fireEvent.click(expand!);
+      flushAllRafs();
+      expect(labels('#detail-yticks > span')).toEqual(Array.from({ length: 4 }, () => ['120ms', '0']).flat());
+      hoverHistoryCanvas(canvas);
+      expect(tip.textContent).toContain('Route D —');
+    }
+  });
+
+  it('inspects an empty successful Load plot without dropping its notice or leaking hover into exit', async () => {
+    const fetchHistory: DetailHistoryFetcher = async (_uuid, _hours, tab) => tab === 'load' ? loadHistory(null) : routes([]);
+    const props = { node: node(), loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory };
+    const view = render(<DetailModal {...props} open />);
+    const notice = await screen.findByText('No history records');
+    flushAllRafs();
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#detail-slats-canvas')!;
+    const tip = view.container.querySelector('#detail-slats-tip')!;
+    hoverHistoryCanvas(canvas);
+    expect(tip.textContent).toMatch(/^\d\d:\d\d:\d\d\|CPU —·RAM —$/);
+    expect(notice.textContent).toBe('No history records');
+    expect(view.container.querySelector('#detail-load-legend')?.textContent).toContain('42.5%');
+    view.rerender(<DetailModal {...props} open={false} />);
+    hoverHistoryCanvas(canvas, 20);
+    expect(tip.textContent).toBe('');
   });
 
   it('latches Ping capability across a later range with no samples', async () => {
@@ -689,13 +744,15 @@ describe('DetailModal', () => {
     expect(tip.textContent).toContain('Route A');
   });
 
-  it.each(['empty', 'failed', 'four tracks'] as const)(
-    'holds only the measured expanded Ping layout until a pending range settles to %s',
-    async (result) => {
+  it.each([
+    ['empty', true], ['failed', true], ['four tracks', true], ['four tracks', false],
+  ] as const)(
+    'holds only the measured Ping layout until a pending range settles to %s (expanded=%s)',
+    async (result, expanded) => {
       vi.mocked(matchMedia).mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
       const pending = deferred<PingHistory>();
       const fetchHistory: DetailHistoryFetcher = async (_uuid, hours, tab) => tab === 'load' ? loadHistory()
-        : hours === 24 ? pending.promise : routes(['Old A', 'Old B', 'Old C', 'Old D']);
+        : hours === 24 ? pending.promise : missingRoutes(['Old A', 'Old B', 'Old C', 'Old D']);
       const { container } = render(<DetailModal open node={node()} loggedIn={false} lang="en" hasPing initialTab="ping" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
       const legend = container.querySelector<HTMLElement>('#detail-legend-slot')!;
       const plot = container.querySelector<HTMLElement>('#detail-plot-area')!;
@@ -705,9 +762,10 @@ describe('DetailModal', () => {
       Object.defineProperty(plot, 'offsetHeight', { get: () => parseFloat(plot.style.height) || 0 });
       const expand = await screen.findByRole('button', { name: 'Show all 4' });
       flushAllRafs();
-      fireEvent.click(expand);
+      if (expanded) fireEvent.click(expand);
       flushAllRafs();
-      expect([plot.offsetHeight, legend.offsetHeight]).toEqual([359, 51]);
+      const heldHeight = expanded ? 359 : 212;
+      expect([plot.offsetHeight, legend.offsetHeight]).toEqual([heldHeight, 51]);
       hoverHistoryCanvas(canvas);
       expect(tip.textContent).toContain('Old A');
 
@@ -717,7 +775,7 @@ describe('DetailModal', () => {
       fireEvent.click(screen.getByRole('button', { name: '24h' }));
       for (let t = 0; t < 500; t += 10) {
         advance(10);
-        expect([plot.offsetHeight, legend.offsetHeight]).toEqual([359, 51]);
+        expect([plot.offsetHeight, legend.offsetHeight]).toEqual([heldHeight, 51]);
       }
       expect(legend.childElementCount).toBe(0);
       expect(container.querySelector('#btn-detail-ping-expand')).toBeNull();
@@ -736,11 +794,11 @@ describe('DetailModal', () => {
         advance(16);
         heights.push(plot.offsetHeight);
       }
-      expect(heights[0]).toBe(359);
+      expect(heights[0]).toBe(heldHeight);
       if (result === 'four tracks') {
-        expect(heights.every((height) => height === 359)).toBe(true);
+        expect(heights.every((height) => height === heldHeight)).toBe(true);
         expect(legend.textContent).toContain('New A');
-        expect(screen.getByRole('button', { name: 'Collapse' }).getAttribute('aria-expanded')).toBe('true');
+        expect(screen.getByRole('button', { name: expanded ? 'Collapse' : 'Show all 4' }).getAttribute('aria-expanded')).toBe(String(expanded));
       } else {
         expect(heights.at(-1)).toBe(212);
         expect(heights.slice(1).every((height, i) => height <= heights[i]!)).toBe(true);
@@ -816,6 +874,54 @@ describe('DetailModal', () => {
     expect(panel.scrollTop).toBe(88);
     expect(document.activeElement).toBe(copy);
     expect(TestResizeObserver.instances).toEqual(observers);
+  });
+
+  it('updates a stationary live-network hit from missing to zero and live, re-hits on scroll, and clears on exit', async () => {
+    const props = { open: true, node: node(), loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
+    const frame = (time: string, rates?: { up: number; down: number }): LiveNetworkFrame => ({
+      time, up: rates?.up ?? 9, down: rates?.down ?? 10, byNode: new Map(rates ? [['node-a', rates]] : []),
+    });
+    const other = frame('10:00:01');
+    const zero = frame('10:00:02', { up: 0, down: 0 });
+    const live = frame('10:00:03', { up: 4, down: 8 });
+    const view = render(<DetailModal {...props} frames={[other]} />);
+    await act(async () => { await Promise.resolve(); });
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#detail-net-canvas')!;
+    const tip = view.container.querySelector<HTMLElement>('#dnet-tip')!;
+    vi.spyOn(document, 'elementFromPoint').mockReturnValue(canvas);
+    const bounds = vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 320));
+    Object.defineProperty(tip, 'offsetWidth', { get: () => tip.textContent!.includes('B/s') ? 98 : 54 });
+    const hoverAt = (clientX: number, clientY: number) => {
+      fireEvent.mouseMove(canvas, { clientX, clientY });
+      flushAllRafs();
+    };
+    hoverAt(254, 132); // Last upload row: after the slat, before the next pitch.
+    expect(tip.textContent).toBe('— · ↑ —');
+    expect([tip.style.left, tip.style.top]).toEqual(['193px', '70px']);
+    view.rerender(<DetailModal {...props} frames={[other, zero]} />);
+    flushAllRafs();
+    expect(tip.textContent).toBe('10:00:02 · ↑ 0 B/s');
+    expect(tip.style.left).toBe('149px');
+    view.rerender(<DetailModal {...props} frames={[other, zero, live]} />);
+    flushAllRafs();
+    expect(tip.textContent).toBe('10:00:03 · ↑ 4.0 MB/s');
+    hoverAt(254, 230);
+    expect(tip.textContent).toBe('10:00:03 · ↓ 8.0 MB/s');
+    expect(tip.style.top).toBe('186px');
+    bounds.mockReturnValue(new DOMRect(8, 0, 320, 320));
+    fireEvent.scroll(view.container.querySelector('#detail-dialog')!);
+    flushAllRafs();
+    expect(tip.textContent).toBe('10:00:02 · ↓ 0 B/s');
+    view.rerender(<DetailModal {...props} node={node({ online: false })} frames={[other, zero, live, frame('10:00:04')]} />);
+    flushAllRafs();
+    expect(tip.textContent).toBe('10:00:03 · ↓ 8.0 MB/s');
+    fireEvent.mouseLeave(canvas);
+    expect(tip.textContent).toBe('');
+    hoverAt(254, 230);
+    expect(tip.textContent).not.toBe('');
+    view.rerender(<DetailModal {...props} open={false} />);
+    hoverAt(254, 230);
+    expect(tip.textContent).toBe('');
   });
 
   it('stops concrete RAF, observer, whisper, media, and canvas-listener resources on close', async () => {

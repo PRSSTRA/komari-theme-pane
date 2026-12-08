@@ -118,12 +118,12 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   const [hoverColumn, setHoverColumn] = useState(-1);
   const [tip, setTip] = useState<HoverTip | null>(null);
   const [drawnAxis, setAxis] = useState<HistoryAxis | null>(null);
-  const ping = history && !isLoadHistory(history) ? history : undefined;
-  const valid = status === 'ready' && history !== undefined
-    && (isLoadHistory(history) ? !history.empty : history.series.some(({ latest }) => latest !== null));
-  const series = valid && tab === 'ping' ? ping?.series : undefined;
+  const isLoad = history !== undefined && isLoadHistory(history);
+  const series = status === 'ready' && tab === 'ping' && history && !isLoad && history.series.length
+    ? history.series : undefined;
+  const valid = status === 'ready' && (tab === 'load' ? isLoad : series !== undefined);
   const plotHeight = detailPlotHeight(tab, series?.length ?? 0, expanded, focus >= 0);
-  const empty = status === 'ready' && !valid;
+  const empty = status === 'ready' && (!valid || (isLoad && history.empty));
   const statusText = status === 'error' ? bilingual(lang, '读取记录失败', 'Could not load records')
     : empty ? bilingual(lang, '暂无历史记录', 'No history records') : '';
   const layer = { tab, hours, status, history, focus, height: plotHeight, notice: statusText, valid, series,

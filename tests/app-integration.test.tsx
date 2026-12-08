@@ -229,7 +229,7 @@ describe('App integration', () => {
         }
         if (searchParams.get('hours') === '24') return pendingEmpty;
         if (searchParams.get('hours') === '1') return new Response(null, { status: 503 });
-        return pingData('node-a');
+        return ok({ tasks, records: [] });
       }
       throw new Error(`Unexpected request: ${url}`);
     });
@@ -251,6 +251,8 @@ describe('App integration', () => {
     await waitFor(() => expect(button('[data-dtab="ping"]')).not.toBeNull());
     fireEvent.click(button('[data-dtab="ping"]'));
     await screen.findByRole('button', { name: /Route 4/ });
+    expect(screen.getByRole('button', { name: /Route 4/ }).textContent).toBe('Route 4 · — · —');
+    expect(container.querySelector('#detail-history-status')?.textContent).toBe('');
     if (catalog === 'late-empty') {
       await act(async () => { sendCatalog(ok([])); });
       expect(button('[data-dtab="ping"]').getAttribute('aria-pressed')).toBe('true');

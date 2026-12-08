@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { drawNetworkSlats, hitNetworkSlats, resizeNetworkCanvas, type NetworkSlatsMeta } from '../../canvas/network-slats';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { drawNetworkSlats, networkColumnAtX, resizeNetworkCanvas, type NetworkSlatsHover, type NetworkSlatsMeta } from '../../canvas/network-slats';
 import { formatRate, formatRateParts, formatTrafficGB } from '../../core/format';
 import { bilingual } from '../../core/i18n';
 import type { LangCode, LiveNetworkFrame, NormalizedNode, ResolvedTheme } from '../../core/types';
@@ -14,7 +14,8 @@ export interface DetailLiveNetCardProps {
   readonly lang: LangCode;
 }
 
-interface HoverReadout { readonly left: number; readonly top: number; readonly text: string }
+interface HoverReadout { readonly anchor: number; readonly width: number; readonly top: number; readonly text: string }
+const NO_HIT: NetworkSlatsHover = { direction: null, column: -1 };
 interface NetworkAxis {
   readonly signature: string;
   readonly upMax: string;
@@ -70,16 +71,26 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const topHeaderRef = useRef<HTMLDivElement>(null);
   const downHeaderRef = useRef<HTMLDivElement>(null);
-  const metaRef = useRef<NetworkSlatsMeta | null>(null);
-  const modelRef = useRef({ frames, theme, lang });
+  const tipRef = useRef<HTMLDivElement>(null);
+  const modelRef = useRef({ frames, theme });
   const latestRef = useRef(frames.at(-1)?.byNode.get(node.uuid));
   const scheduleRef = useRef<(() => void) | null>(null);
   const [hover, setHover] = useState<HoverReadout | null>(null);
   const [axis, setAxis] = useState<NetworkAxis | null>(null);
-  modelRef.current = { frames, theme, lang };
+  modelRef.current = { frames, theme };
   if (active) latestRef.current = frames.at(-1)?.byNode.get(node.uuid);
   const upParts = formatRateParts(node.online ? (latestRef.current?.up ?? node.netOut) : 0);
   const downParts = formatRateParts(node.online ? (latestRef.current?.down ?? node.netIn) : 0);
+  const visibleHover = active ? hover : null;
+
+  useLayoutEffect(() => {
+    const tip = tipRef.current;
+    if (!tip || !visibleHover) return;
+    const { anchor, width } = visibleHover;
+    const tipWidth = tip.offsetWidth;
+    const left = anchor > width * 0.58 ? anchor - tipWidth - 6 : anchor + 6;
+    tip.style.left = `${Math.round(Math.max(8, Math.min(width - tipWidth - 8, left)))}px`;
+  }, [visibleHover]);
 
   useEffect(() => {
     if (!active) return;
@@ -91,7 +102,24 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
     const downHeader = downHeaderRef.current;
     if (!host || !canvas || !topHeader || !downHeader) return;
     let frame = 0;
-    let hovered: { direction: 'up' | 'down' | null; column: number } = { direction: null, column: -1 };
+    let clientX: number | null = null;
+    let clientY = 0;
+    let hit = NO_HIT;
+    const resolveHover = (meta: NetworkSlatsMeta): NetworkSlatsHover => {
+      if (clientX === null || canvas.ownerDocument.elementFromPoint(clientX, clientY) !== canvas) return NO_HIT;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return NO_HIT;
+      const x = (clientX - rect.left) * meta.width / rect.width;
+      const y = (clientY - rect.top) * meta.height / rect.height;
+      const column = networkColumnAtX(x, meta);
+      if (column < 0) return NO_HIT;
+      // The last visible row owns its entire pitch, including the gap below the slat.
+      const row = Math.floor((y - meta.originY) / meta.pitchY);
+      if (row >= 0 && row <= meta.upBaseRow) return { direction: 'up', column };
+      if (row > meta.splitRow && row <= meta.downBaseRow) return { direction: 'down', column };
+      return NO_HIT;
+    };
+    const resolveDrawHover = (meta: NetworkSlatsMeta): NetworkSlatsHover => (hit = resolveHover(meta));
     const draw = (): void => {
       frame = 0;
       const width = host.offsetWidth || 320;
@@ -100,61 +128,60 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
       if (!context) return;
       const model = modelRef.current;
       const topClearY = topHeader.offsetTop + topHeader.offsetHeight + 4;
+      hit = NO_HIT;
       const meta = drawNetworkSlats(context, {
         width, height, topClearY, frames: model.frames, theme: model.theme,
         windowFrames: liveNetworkWindowForLayout(host.ownerDocument, width),
-        nodeId: node.uuid, detail: true, hover: hovered,
+        nodeId: node.uuid, detail: true, hover: resolveDrawHover,
       });
-      metaRef.current = meta;
+      if (!meta || hit.direction === null) setHover(null);
+      else {
+        const { column } = hit;
+        const up = hit.direction === 'up';
+        const sample = (up ? meta.upSamples : meta.downSamples)[column];
+        const time = (up ? meta.upTimes : meta.downTimes)[column];
+        const anchor = meta.originX + column * meta.pitchX + meta.slatWidth * 0.5;
+        const top = up ? Math.max(46, Math.round(meta.upBarTopY - 4))
+          : Math.max(meta.downHeaderY + 20, Math.round(meta.downBarTopY - 4));
+        const text = `${time || '—'} · ${up ? '↑' : '↓'} ${sample == null ? '—' : formatRate(sample)}`;
+        setHover((current) => current?.text === text && current.top === top && current.anchor === anchor
+          && current.width === width ? current : { anchor, width, top, text });
+      }
       const nextAxis = meta ? buildAxis(meta, topClearY, downHeader.offsetHeight) : null;
       setAxis((current) => current?.signature === nextAxis?.signature ? current : nextAxis);
     };
     const schedule = (): void => { if (!frame) frame = requestAnimationFrame(draw); };
     scheduleRef.current = schedule;
     const move = (event: MouseEvent): void => {
-      const meta = metaRef.current;
-      const rect = canvas.getBoundingClientRect();
-      if (!meta || rect.width < 1 || rect.height < 1) return;
-      const x = (event.clientX - rect.left) * meta.width / rect.width;
-      const y = (event.clientY - rect.top) * meta.height / rect.height;
-      const next = hitNetworkSlats(x, y, meta);
-      hovered = next;
-      if (next.direction === null || next.column < 0) setHover(null);
-      else {
-        const sample = next.direction === 'up' ? meta.upSamples[next.column] : meta.downSamples[next.column];
-        const time = next.direction === 'up' ? meta.upTimes[next.column] : meta.downTimes[next.column];
-        const label = next.direction === 'up' ? bilingual(modelRef.current.lang, '上行', 'Upload') : bilingual(modelRef.current.lang, '下行', 'Download');
-        setHover({
-          left: Math.max(8, Math.min(meta.width - 150, x + 8)),
-          top: Math.max(54, y - 24),
-          text: `${time || '—'} · ${label} ${sample == null ? '—' : formatRate(sample)}`,
-        });
-      }
+      clientX = event.clientX;
+      clientY = event.clientY;
       schedule();
     };
     const leave = (): void => {
-      hovered = { direction: null, column: -1 };
+      clientX = null;
       setHover(null);
       schedule();
     };
+    const scroll = (): void => { if (clientX !== null) schedule(); };
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
     observer?.observe(host);
     const stopObservingLayout = observeLiveNetworkLayout(host, observer, schedule);
     canvas.addEventListener('mousemove', move);
     canvas.addEventListener('mouseleave', leave);
+    canvas.ownerDocument.addEventListener('scroll', scroll, true);
     schedule();
     return () => {
       stopObservingLayout();
       observer?.disconnect();
       canvas.removeEventListener('mousemove', move);
       canvas.removeEventListener('mouseleave', leave);
+      canvas.ownerDocument.removeEventListener('scroll', scroll, true);
       if (frame) cancelAnimationFrame(frame);
       scheduleRef.current = null;
-      metaRef.current = null;
     };
   }, [active, node.uuid]);
 
-  useEffect(() => { if (active) scheduleRef.current?.(); });
+  useEffect(() => { if (active) scheduleRef.current?.(); }, [active, frames, node, theme, lang]);
 
   return (
     <div ref={hostRef} id="detail-net-cell" class="glass-panel relative flex min-h-[320px] flex-col overflow-hidden rounded-lg [html[data-density=roomy]_&]:min-h-[344px]">
@@ -182,7 +209,7 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
       <div id="dnet-down-ymax-row" data-axis="download-value" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight text-(--sg-tick-fg)" style={{ top: axis?.downMaxTop, textShadow: 'var(--sg-tick-shadow)' }}><span id="dnet-down-ymax">{axis?.downMax}</span></div>
       <div id="dnet-down-ymid-row" data-axis="download-value" class="pointer-events-none absolute inset-x-0 z-10 px-3.5 text-right mono-num text-[9px] leading-tight text-(--sg-tick-fg)" style={{ top: axis?.downMidTop, textShadow: 'var(--sg-tick-shadow)' }}><span id="dnet-down-ymid">{axis?.downMid}</span></div>
       <div id="dnet-down-x-row" data-axis="download-time" class="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-between pl-3.5 mono-num text-[9px] leading-none text-(--sg-subtle-fg)" style={{ top: axis?.downTimeTop, insetInlineEnd: axis?.rightInset, textShadow: 'var(--sg-tick-shadow)' }}><span id="dnet-down-xstart">{axis?.start}</span><span id="dnet-down-xend">{axis?.end}</span></div>
-      <div id="dnet-tip" class={`bg-popover pointer-events-none absolute z-20 rounded-sm px-1.5 py-0.5 mono-num text-[9.5px] whitespace-nowrap ${hover ? '' : 'hidden'}`} style={{ left: hover?.left, top: hover?.top }}>{hover?.text}</div>
+      <div ref={tipRef} id="dnet-tip" class={`bg-popover pointer-events-none absolute z-20 rounded-sm px-1.5 py-0.5 mono-num text-[9.5px] whitespace-nowrap ${visibleHover ? '' : 'hidden'}`} style={{ top: visibleHover?.top }}>{visibleHover?.text}</div>
     </div>
   );
 }
