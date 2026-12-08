@@ -1,4 +1,4 @@
-import { Fragment, h, type ComponentChildren, type JSX } from 'preact';
+import { Fragment, h, type ComponentChildren, type JSX, type Ref } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
 
 const ERROR_PATTERN = [30, 50, 30, 50, 40];
@@ -11,7 +11,7 @@ let activation: HTMLButtonElement | null = null;
 let activationTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingLabel: HTMLLabelElement | null = null;
 
-type TactileKind = 'tap' | 'error';
+type TactileKind = 'tap' | 'error' | 'result';
 
 function canVibrate(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
@@ -248,6 +248,7 @@ export function bindTactileControls(root: Document = document): () => void {
 export interface TactileButtonProps
   extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
   children?: ComponentChildren;
+  buttonRef?: Ref<HTMLButtonElement>;
   tactile: TactileKind;
   nativePulse?: () => boolean;
   tactileRow?: boolean;
@@ -271,6 +272,7 @@ function tactileLabelVNode(ref: { current: HTMLLabelElement | null }) {
 
 export function TactileButton({
   children,
+  buttonRef,
   tactile,
   nativePulse,
   tactileRow,
@@ -281,7 +283,7 @@ export function TactileButton({
   useLayoutEffect(() => {
     if (label.current && nativePulse) return bindNativeTactileLabel(label.current, nativePulse);
   }, [nativePulse]);
-  const button = h('button', { ...props, type, 'data-tactile': tactile }, children);
+  const button = h('button', { ...props, ref: buttonRef, type, 'data-tactile': tactile }, children);
   if (!supportsNativeTactileSwitch() || (tactile !== 'tap' && !nativePulse)) return button;
   const proxy = tactileLabelVNode(label);
   return tactileRow ? h(Fragment, null, button, proxy) : h('span', { class: 'sg-tactile-control' }, button, proxy);

@@ -9,7 +9,7 @@ import type { LangCode, NormalizedNode } from '../../core/types';
 import { FlagBadge } from '../../data/flags';
 import { Icon } from '../../ui/icons';
 import { NodeBadge } from '../../ui/primitives';
-import { clearTactileError, showTactileError, tactileActivation, vibrateTap } from '../../ui/tactile';
+import { clearTactileError, showTactileError, tactileActivation, TactileButton, vibrateTap } from '../../ui/tactile';
 
 export interface DetailHeaderProps {
   readonly open: boolean;
@@ -153,7 +153,7 @@ export function DetailHeader({
           {node.public_remark && <div class="mt-0.5 truncate text-[11px] text-(--sg-subtle-fg)">{node.public_remark}</div>}
         </div>
         <div class="sg-detail-head-actions flex shrink-0 items-center gap-1">
-          <button ref={buttonRef} type="button" data-tactile="result"
+          <TactileButton buttonRef={buttonRef} tactile="result" nativePulse={() => openRef.current}
             id="btn-copy-detail"
             data-slot="button"
             data-variant="ghost"
@@ -172,7 +172,7 @@ export function DetailHeader({
             </span>
             <span class="sg-copy-label">{copyLabel}</span>
             <span class="sg-copy-feedback" aria-hidden="true">{copyState === 'failed' ? bilingual(lang, '失败', 'Failed') : bilingual(lang, '已复制', 'Copied')}</span>
-          </button>
+          </TactileButton>
           <span id="detail-copy-status" role="status" class="sr-only">{announcement}</span>
           {!mobileAppMode.value && <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" autofocus class="sg-touch-close inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={onClose}>
             <Icon name="close" class="h-4 w-4" />
