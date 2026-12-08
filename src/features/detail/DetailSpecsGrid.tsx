@@ -56,7 +56,7 @@ export function DetailKpis({ node, lang }: ReadoutProps) {
   );
 }
 
-export function DetailSystemCard({ node, lang }: ReadoutProps) {
+export function DetailSystemCard({ node, lang, temperatureRow }: ReadoutProps & { readonly temperatureRow: boolean }) {
   const cores = node.physicalCores > 0
     ? bilingual(lang, `${node.cores} 逻辑 / ${node.physicalCores} 物理`, `${node.cores} Logical / ${node.physicalCores} Physical`)
     : bilingual(lang, `${node.cores} 核`, `${node.cores} Cores`);
@@ -65,12 +65,21 @@ export function DetailSystemCard({ node, lang }: ReadoutProps) {
   const load = node.online ? `${node.load.toFixed(2)} / ${node.load5.toFixed(2)} / ${node.load15.toFixed(2)}` : '—';
   const memory = node.ramTotal > 0 ? `${formatCapacity(node.ramTotal)} GB` : '—';
   const swap = node.swapTotalGB > 0 ? ` / ${formatCapacity(node.swapTotalGB)} GB` : '';
+  const temperatureLabel = bilingual(lang, '温度', 'Temp');
+  const temperature = node.online && node.temp > 0 ? `${node.temp.toFixed(1)}°C` : '—';
+  // A sensor discovered after bootstrap stays visible without adding a row to the paired grid.
+  const lateTemperature = !temperatureRow && node.temp > 0;
   return (
     <DetailWellCard
       class="sg-detail-system"
       title={bilingual(lang, '系统信息', 'System Info')}
       icon={<Icon name="cpu" class="sg-panel-title-icon" stroke-width={1.85} />}
-      meta={node.arch && <span class="mono-num text-[10px] text-(--sg-subtle-fg)">{node.arch}</span>}
+      meta={lateTemperature ? (
+        <span class="flex flex-wrap justify-end gap-x-2 text-[10px] text-(--sg-subtle-fg)">
+          {node.arch && <span class="mono-num">{node.arch}</span>}
+          <span class="whitespace-nowrap">{temperatureLabel} <span class="mono-num text-foreground">{temperature}</span></span>
+        </span>
+      ) : node.arch && <span class="mono-num text-[10px] text-(--sg-subtle-fg)">{node.arch}</span>}
       bodyClass="flex-1 space-y-0.5 p-1.5"
     >
       {node.cpu_name && <SpecRow label={bilingual(lang, '处理器', 'Processor')} value={<span class="block truncate" title={node.cpu_name}>{node.cpu_name}</span>} />}
@@ -81,7 +90,7 @@ export function DetailSystemCard({ node, lang }: ReadoutProps) {
       {node.gpuName && node.gpuName !== 'None' && <SpecRow label="GPU" value={<span class="mono-num">{node.gpuName}</span>} />}
       <SpecRow label={swap ? bilingual(lang, '内存 / 交换', 'RAM / Swap') : bilingual(lang, '内存', 'RAM')} value={<span class="mono-num">{memory}{swap}</span>} />
       <SpecRow label={bilingual(lang, '负载 1m / 5m / 15m', 'Load 1m / 5m / 15m')} value={<span class="mono-num">{load}</span>} />
-      {node.temp > 0 && <SpecRow label={bilingual(lang, '温度', 'Temp')} value={<span class="mono-num">{node.online ? `${node.temp.toFixed(1)}°C` : '—'}</span>} />}
+      {temperatureRow && <SpecRow label={temperatureLabel} value={<span class="mono-num">{temperature}</span>} />}
       <SpecRow
         label={node.tags.length ? bilingual(lang, '分组 / 标签', 'Group / Tags') : bilingual(lang, '分组', 'Group')}
         value={<span class="inline-flex flex-wrap items-center justify-end gap-1"><span>{formatNodeGroupsLabel(node, lang)}</span>{node.tags.map((tag) => <Tag key={tag}>{tag}</Tag>)}</span>}

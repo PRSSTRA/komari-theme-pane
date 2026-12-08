@@ -87,8 +87,8 @@ vi.mock('../src/canvas/network-slats', async (importOriginal) => {
           downTimes: series?.downTimes ?? Array(32).fill('10:05'),
           upMax: 8,
           downMax: 16,
-          startLabel: '10:00',
-          endLabel: '10:05',
+          startLabel: series?.startLabel ?? '10:00',
+          endLabel: series?.endLabel ?? '10:05',
         };
         if (typeof options.hover === 'function') options.hover(meta);
         return meta;
@@ -874,6 +874,42 @@ describe('DetailModal', () => {
     expect(panel.scrollTop).toBe(88);
     expect(document.activeElement).toBe(copy);
     expect(TestResizeObserver.instances).toEqual(observers);
+  });
+
+  it.each([true, false])('uses bootstrap layout only when temperature was in the first snapshot (target first=%s)', async (targetFirst) => {
+    const props = { open: true, loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
+    const unknown = node({ temp: 0, online: null, hasTelemetry: false });
+    const view = render(<DetailModal {...props} node={unknown} />);
+    const system = view.container.querySelector<HTMLElement>('.sg-detail-system')!;
+    const chart = view.container.querySelector<HTMLElement>('#detail-net-cell')!;
+    const canvas = chart.querySelector('canvas')!;
+    const frame = (time: string, up: number, forTarget = true): LiveNetworkFrame => ({
+      time, up, down: up, byNode: new Map(forTarget ? [['node-a', { up, down: up }]] : []),
+    });
+    const first = frame('10:00:01', 2, targetFirst);
+    const second = frame('10:00:02', 0);
+    const drawnHeight = () => (controls.networkDraw.mock.lastCall?.[1] as NetworkSlatsOptions | undefined)?.height;
+    const temperatures = () => [...system.querySelectorAll('.sg-spec-row')].filter((row) => row.firstElementChild?.textContent === 'Temp');
+    Object.defineProperty(chart, 'offsetHeight', { get: () => temperatures().length ? 348 : 320 });
+    await act(async () => { await Promise.resolve(); });
+    flushAllRafs();
+    expect(drawnHeight()).toBe(320);
+    view.rerender(<DetailModal {...props} node={targetFirst ? node() : { ...unknown, online: true }} frames={[first]} />);
+    flushAllRafs();
+    expect(chart.offsetHeight).toBe(targetFirst ? 348 : 320);
+    expect(drawnHeight()).toBe(320);
+    expect(chart.querySelector('#dnet-up-xend')?.textContent).toBe('10:00:01');
+    view.rerender(<DetailModal {...props} node={node({ temp: 51, load: 2.45 })} frames={[first, second]} />);
+    flushAllRafs();
+    expect(drawnHeight()).toBe(targetFirst ? 348 : 320);
+    expect(temperatures()).toHaveLength(targetFirst ? 1 : 0);
+    expect(within(system).getByText('51.0°C')).not.toBeNull();
+    expect(within(system).getByText('2.45 / 0.70 / 0.60')).not.toBeNull();
+    expect(chart.querySelector('#dnet-up-xend')?.textContent).toBe('10:00:02');
+    expect(chart.querySelector('canvas')).toBe(canvas);
+    view.rerender(<DetailModal {...props} open={false} node={null} frames={[first, second]} />);
+    view.rerender(<DetailModal {...props} node={node({ temp: 52 })} frames={[first, second]} />);
+    expect(within(view.container.querySelector<HTMLElement>('.sg-detail-system')!).getByText('52.0°C').closest('.sg-spec-row')).not.toBeNull();
   });
 
   it('updates a stationary live-network hit from missing to zero and live, re-hits on scroll, and clears on exit', async () => {

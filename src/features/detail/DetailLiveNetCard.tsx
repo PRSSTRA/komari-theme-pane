@@ -12,6 +12,7 @@ export interface DetailLiveNetCardProps {
   readonly frames: readonly LiveNetworkFrame[];
   readonly theme: ResolvedTheme;
   readonly lang: LangCode;
+  readonly keepBootstrapHeight?: boolean;
 }
 
 interface HoverReadout { readonly anchor: number; readonly width: number; readonly top: number; readonly text: string }
@@ -66,18 +67,18 @@ function buildAxis(meta: NetworkSlatsMeta, topClearY: number, downHeaderHeight: 
   return { ...axis, signature: Object.values(axis).join(':') };
 }
 
-export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailLiveNetCardProps) {
+export function DetailLiveNetCard({ active, node, frames, theme, lang, keepBootstrapHeight }: DetailLiveNetCardProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const topHeaderRef = useRef<HTMLDivElement>(null);
   const downHeaderRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
-  const modelRef = useRef({ frames, theme });
+  const modelRef = useRef({ frames, theme, lang, keepBootstrapHeight });
   const latestRef = useRef(frames.at(-1)?.byNode.get(node.uuid));
   const scheduleRef = useRef<(() => void) | null>(null);
   const [hover, setHover] = useState<HoverReadout | null>(null);
   const [axis, setAxis] = useState<NetworkAxis | null>(null);
-  modelRef.current = { frames, theme };
+  modelRef.current = { frames, theme, lang, keepBootstrapHeight };
   if (active) latestRef.current = frames.at(-1)?.byNode.get(node.uuid);
   const upParts = formatRateParts(node.online ? (latestRef.current?.up ?? node.netOut) : 0);
   const downParts = formatRateParts(node.online ? (latestRef.current?.down ?? node.netIn) : 0);
@@ -105,6 +106,7 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
     let clientX: number | null = null;
     let clientY = 0;
     let hit = NO_HIT;
+    let layout: { width: number; height: number; density?: string; lang: LangCode } | undefined;
     const resolveHover = (meta: NetworkSlatsMeta): NetworkSlatsHover => {
       if (clientX === null || canvas.ownerDocument.elementFromPoint(clientX, clientY) !== canvas) return NO_HIT;
       const rect = canvas.getBoundingClientRect();
@@ -123,10 +125,17 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
     const draw = (): void => {
       frame = 0;
       const width = host.offsetWidth || 320;
-      const height = host.offsetHeight || 320;
+      const model = modelRef.current;
+      const density = host.ownerDocument.documentElement.dataset.density;
+      // The bootstrap readout can grow its grid row after the first network frame is painted.
+      // A resize or the next frame uses the live card size rather than carrying that geometry forward.
+      const height = model.keepBootstrapHeight && layout && layout.width === width && layout.density === density && layout.lang === model.lang
+        ? layout.height : host.offsetHeight || 320;
+      if (!layout || layout.width !== width || layout.height !== height || layout.density !== density || layout.lang !== model.lang) {
+        layout = { width, height, density, lang: model.lang };
+      }
       const context = resizeNetworkCanvas(canvas, width, height);
       if (!context) return;
-      const model = modelRef.current;
       const topClearY = topHeader.offsetTop + topHeader.offsetHeight + 4;
       hit = NO_HIT;
       const meta = drawNetworkSlats(context, {
@@ -181,7 +190,7 @@ export function DetailLiveNetCard({ active, node, frames, theme, lang }: DetailL
     };
   }, [active, node.uuid]);
 
-  useEffect(() => { if (active) scheduleRef.current?.(); }, [active, frames, node, theme, lang]);
+  useEffect(() => { if (active) scheduleRef.current?.(); }, [active, frames, node, theme, lang, keepBootstrapHeight]);
 
   return (
     <div ref={hostRef} id="detail-net-cell" class="glass-panel relative flex min-h-[320px] flex-col overflow-hidden rounded-lg [html[data-density=roomy]_&]:min-h-[344px]">

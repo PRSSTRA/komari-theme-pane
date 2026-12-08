@@ -93,6 +93,22 @@ export function DetailModal({
   const loggedInRef = useRef(loggedIn);
   const [presentationId, setPresentationId] = useState(0);
   const displayedPinned = useRef(pinned);
+  const systemLayout = useRef<{
+    uuid: string; temperatureRow: boolean; waitingForBootstrap: boolean; bootstrapFrame?: LiveNetworkFrame;
+  }>();
+  if (open && node) {
+    const layout = systemLayout.current;
+    if (!openRef.current || layout?.uuid !== node.uuid) {
+      systemLayout.current = { uuid: node.uuid, temperatureRow: node.temp > 0, waitingForBootstrap: frames.length === 0 };
+    } else if (layout.waitingForBootstrap && frames.length > 0) {
+      layout.waitingForBootstrap = false;
+      if (!layout.temperatureRow && node.temp > 0) {
+        layout.temperatureRow = true;
+        layout.bootstrapFrame = frames[0];
+      }
+    }
+  }
+  const keepBootstrapHeight = frames.length === 1 && systemLayout.current?.bootstrapFrame === frames[0];
   onOpenChangeRef.current = onOpenChange;
   initialPingRef.current = requestedTab === 'ping' && !pingAvailable && !tabTouchedRef.current;
   openRef.current = open;
@@ -235,8 +251,8 @@ export function DetailModal({
             <DetailKpis node={renderedNode} lang={lang} />
             <DetailHistoryCard key={renderedNode.uuid} active={open} node={renderedNode} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} onTabChange={changeTab} onHoursChange={changeHours} />
             <div class="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-[1.06fr_1.18fr]">
-              <DetailLiveNetCard active={open} node={renderedNode} frames={frames} theme={theme} lang={lang} />
-              <DetailSystemCard node={renderedNode} lang={lang} />
+              <DetailLiveNetCard active={open} node={renderedNode} frames={frames} theme={theme} lang={lang} keepBootstrapHeight={keepBootstrapHeight} />
+              <DetailSystemCard node={renderedNode} lang={lang} temperatureRow={systemLayout.current?.temperatureRow ?? false} />
             </div>
             {loggedIn === true && <DetailBillingCard node={renderedNode} lang={lang} />}
           </div>
