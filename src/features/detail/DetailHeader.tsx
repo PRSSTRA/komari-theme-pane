@@ -85,9 +85,9 @@ export function DetailHeader({
     const message = copied ? bilingual(lang, '已复制', 'Copied') : bilingual(lang, '复制失败', 'Copy failed');
     void button.offsetWidth;
     setFeedback({ state: copied ? 'copied' : 'failed', presentationId: session });
-    if (touch && button.closest('dialog')?.dataset.open === 'true') {
-      if (copied) vibrateTap(10);
-      else showTactileError(button, true);
+    if (button.closest('dialog')?.dataset.open === 'true') {
+      if (!copied) showTactileError(button, touch);
+      else if (touch) vibrateTap(10);
     }
     announceFrame.current = requestAnimationFrame(() => {
       announceFrame.current = 0;

@@ -1221,6 +1221,25 @@ describe('DetailModal', () => {
     await waitFor(() => expect(document.activeElement).toBe(invoker));
   });
 
+  it.each([false, true])('reports keyboard copy failure without vibration (reduced motion: %s)', async (reducedMotion) => {
+    vi.mocked(matchMedia).mockReturnValue({ ...matchMedia('(prefers-reduced-motion: reduce)'), matches: reducedMotion });
+    const vibrate = vi.fn();
+    vi.stubGlobal('navigator', { vibrate });
+    const { container } = render(<DetailModal open node={node()} lang="en" loggedIn={false} onOpenChange={vi.fn()}
+      fetchHistory={resolvedFetcher} copyLink={async () => false} />);
+    flushAllRafs();
+    const button = screen.getByRole('button', { name: 'Copy link' });
+    button.focus();
+    // Keyboard activation produces a click with detail 0.
+    fireEvent.click(button, { detail: 0 });
+    await waitFor(() => expect(button.textContent).toContain('Copy failed'));
+    flushAllRafs();
+    expect(container.querySelector('#detail-copy-status')?.textContent).toBe('Copy failed');
+    expect(document.activeElement).toBe(button);
+    expect(button.classList.contains('sg-tactile-error')).toBe(!reducedMotion);
+    expect(vibrate).not.toHaveBeenCalled();
+  });
+
   it('ignores a copy result from a closed presentation when the same node reopens', async () => {
     const pendingCopy = deferred<boolean>();
     const timeout = vi.spyOn(globalThis, 'setTimeout');
