@@ -1,3 +1,4 @@
+import { effect } from '@preact/signals';
 import { LOADING_INDICATOR_DELAY_MS, type GlobalLoader } from '../canvas/loading-controller';
 import type {
   DevPreviewBridge,
@@ -8,6 +9,7 @@ import type {
   ResolvedTheme,
 } from '../core/types';
 import { parseInstancePath } from '../core/route';
+import { activeModal, mobileAppMode } from '../core/store';
 
 const PREVIEW_NODE_ID = 'preview-node-1';
 const EFFECTS = [
@@ -320,7 +322,12 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
     return buildPreviewDetailHistory(hours)[tab];
   };
   bridge.injectVirtualNodes([createPreviewNode()]);
-  bridge.setHistoryOverride(history(true));
+  const timedHistory = history(true);
+  bridge.setHistoryOverride(timedHistory);
+  const releasePreview = effect(() => {
+    if (activeModal.value !== 'detail') bridge.setHistoryOverride(timedHistory);
+    dock.style.inset = mobileAppMode.value ? '4.75rem auto auto 50%' : '';
+  });
   showLoader(true);
 
   for (const element of effectButtons) listen(element, 'click', () => {
@@ -360,7 +367,7 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
     sequence += 1;
     bridge.setEmbeddedActive(false);
     void globalLoader.hide({ immediate: true });
-    bridge.setHistoryOverride(history(transition));
+    bridge.setHistoryOverride(transition ? timedHistory : history(false));
     if (transition) bridge.openDetailTransitionPreview();
     else bridge.openDetailLoadingPreview();
     sync();
@@ -374,6 +381,7 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
     if (destroyed) return;
     destroyed = true;
     sequence += 1;
+    releasePreview();
     lifetime.abort();
     for (const cleanup of listeners) cleanup.element.removeEventListener(cleanup.type, cleanup.listener);
     listeners.length = 0;

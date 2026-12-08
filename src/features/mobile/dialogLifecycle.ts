@@ -109,6 +109,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
   const { dialog, panel } = options;
   const view = dialog.ownerDocument.defaultView ?? window;
   let currentSession = 0;
+  let closedSession = 0;
   let closingSession: number | null = null;
   let invoker: HTMLElement | null = null;
   let closeTimer: number | null = null;
@@ -185,6 +186,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     options.onRequestClose?.();
   };
   const completeClose = (entry: PendingClose): void => {
+    closedSession = entry.sessionId;
     if (entry.sessionId !== currentSession || dialog.open) return;
     closingSession = null;
     releaseSwipe();
@@ -240,6 +242,9 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
 
   const present = (nextInvoker?: HTMLElement | null): number => {
     if (disposed) return currentSession;
+    if (!dialog.open && closedSession !== currentSession && pendingClose.at(-1)?.sessionId !== currentSession) {
+      pendingClose.push({ sessionId: currentSession, managed: false });
+    }
     currentSession += 1;
     closingSession = null;
     closeRequestedSession = null;

@@ -216,6 +216,7 @@ export function attachSheetSwipeDismiss(
       scheduleSettle(duration);
     } else {
       panel.style.transition = '';
+      panel.style.transform = '';
     }
     currentY = 0;
     samples = [];

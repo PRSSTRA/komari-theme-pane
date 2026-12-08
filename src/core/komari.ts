@@ -1,5 +1,6 @@
 import manifest from '../../komari-theme.json' with { type: 'json' };
 import countryLabelPoints from '../data/country-label-points';
+import { devPreviewBridge } from '../dev/preview-session';
 import type { ConnectionStatus, LoginResultStatus, NormalizedNode, RawNode, RawPingTask,
   RawPublicSettings, RawTelemetryReport, RawThemeSettings, TelemetrySnapshot } from './types';
 const MiB = 1024 ** 2, GiB = 1024 ** 3, TiB = 1024 ** 4, DAY_MS = 86_400_000;
@@ -86,11 +87,10 @@ export async function loadDashboard(signal?: AbortSignal): Promise<{
   if (!Array.isArray(nodes)) throw new Error('/api/nodes: Expected a node array');
   return { nodes, settings, loggedIn, publicSettings };
 }
-export async function login(credentials: {
-  username: string;
-  password: string;
-  twoFactorCode?: string;
-}): Promise<{ status: LoginResultStatus }> {
+export async function login(
+  credentials: { username: string; password: string; twoFactorCode?: string },
+): Promise<{ status: LoginResultStatus }> {
+  if (import.meta.env.DEV && devPreviewBridge.peek()) return { status: 'success' };
   try {
     return await fetchKomari('/api/login', {
       ...postJson({
@@ -130,6 +130,7 @@ export async function login(credentials: {
   }
 }
 export async function saveThemeSettings(changes: RawThemeSettings): Promise<void> {
+  if (import.meta.env.DEV && devPreviewBridge.peek()) return;
   const publicSettings = await requestData<RawPublicSettings>('/api/public');
   const settings = readThemeSettings(publicSettings);
   if (publicSettings.theme !== manifest.short) throw new Error('Pane is no longer the active theme');

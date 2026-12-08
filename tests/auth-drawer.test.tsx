@@ -269,7 +269,7 @@ describe('AuthModal', () => {
   });
 
   for (const status of ['invalid_credentials', '2fa_required', 'success'] as const) {
-    it(`drops a stale ${status} response after close and reopen`, async () => {
+    it.each([false, true])(`drops a stale ${status} response across a new presentation (native close first: %s)`, async (native) => {
       const pending = deferredValue<{ status: typeof status }>();
       const authenticate = vi.fn(() => pending.promise);
       const onOpenChange = vi.fn();
@@ -278,8 +278,14 @@ describe('AuthModal', () => {
       fireEvent.input(screen.getByLabelText('Username'), { target: { value: 'admin' } });
       fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } });
       fireEvent.submit(view.container.querySelector<HTMLFormElement>('#auth-dialog') as HTMLFormElement);
-      view.rerender(<AuthModal open={false} lang="en" onOpenChange={onOpenChange} onAuthenticated={onAuthenticated} authenticate={authenticate} />);
-      view.rerender(<AuthModal open lang="en" onOpenChange={onOpenChange} onAuthenticated={onAuthenticated} authenticate={authenticate} />);
+      const dialog = view.container.querySelector<HTMLDialogElement>('#auth-modal')!;
+      if (native) {
+        vi.spyOn(dialog, 'close').mockImplementationOnce(() => dialog.removeAttribute('open'));
+        dialog.close();
+      }
+      if (!native) view.rerender(<AuthModal open={false} lang="en" onOpenChange={onOpenChange} onAuthenticated={onAuthenticated} authenticate={authenticate} />);
+      view.rerender(<AuthModal open lang="en" presentation={{ invoker: null }} onOpenChange={onOpenChange} onAuthenticated={onAuthenticated} authenticate={authenticate} />);
+      if (native) await act(async () => { dialog.dispatchEvent(new Event('close')); });
       await act(async () => { pending.resolve({ status }); });
       expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('');
       expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');

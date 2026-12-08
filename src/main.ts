@@ -3,22 +3,8 @@ import '@fontsource-variable/geist-mono';
 import { h, render } from 'preact';
 import App, { type AppRuntime } from './App';
 import { AppErrorBoundary } from './app/AppErrorBoundary';
-import { readStoredAppearance, readStoredLanguage } from './core/preferences';
-import { registerDevPreviewBridge } from './core/store';
+import { initializeRuntime, registerDevPreviewBridge } from './core/store';
 import './pane.css';
-
-function initializeDocument(): void {
-  const root = document.documentElement;
-  const appearance = readStoredAppearance();
-  const language = readStoredLanguage();
-  const dark = appearance === 'system'
-    ? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true)
-    : appearance === 'dark';
-  root.dataset.appearance = appearance;
-  root.lang = language;
-  root.classList.toggle('dark', dark);
-  root.style.colorScheme = dark ? 'dark' : 'light';
-}
 
 function mount(host: HTMLElement): void {
   if (import.meta.env.DEV && new URLSearchParams(location.search).get('loader') === 'preview') {
@@ -29,7 +15,7 @@ function mount(host: HTMLElement): void {
         if (controller) return controller.destroy;
         releaseBridge();
       };
-      render(h(AppErrorBoundary, null, h(App, { bootstrapApp: async () => false, onRuntimeReady })), host);
+      render(h(AppErrorBoundary, null, h(App, { bootstrapApp: async () => { initializeRuntime(); return false; }, onRuntimeReady })), host);
     }).catch(showStartupFailure);
   } else {
     render(h(AppErrorBoundary, null, h(App, null)), host);
@@ -57,7 +43,6 @@ function showStartupFailure(error: unknown): void {
 }
 
 try {
-  initializeDocument();
   const host = document.getElementById('app');
   if (!host) throw new Error('Missing #app mount point');
   mount(host);

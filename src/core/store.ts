@@ -6,6 +6,8 @@ import { clearPingCapabilities, readPingTaskOrder, refreshPingCapabilities } fro
 import { PREFERENCES_KEY, cacheLoadingEffect, createDefaultSiteSettings, mergeDisplayPreferences, normalizeLoadingEffect, normalizeRefreshInterval, pickDisplayPreferences, readSiteDisplayDefaults, readSiteMobileWordmarkDefault, readStoredAppearance, readStoredDisplayOverrides, readStoredLanguage, writePreferences, type DisplayPreferenceOverrides, type PreferenceStorage } from './preferences';
 import { createInstanceRouter, type InstanceRouter } from './route';
 import type { ActiveModal, ActivePopover, AppearanceMode, ConnectionStatus, DetailTab, DevPreviewBridge, DisplayPreferences, EventFilter, HistoryHours, LangCode, LiveNetworkFrame, LoadingEffect, NormalizedNode, RawNode, RawThemeSettings, ResolvedTheme, SiteManagedSettings, SortKey, TelemetryEventItem, TelemetrySnapshot } from './types';
+import { devPreviewBridge } from '../dev/preview-session';
+export { devPreviewBridge };
 export interface SummaryStats {
   total: number; online: number; offline: number; highCpu: number; up: number; down: number; totalTrafficGB: number;
 }
@@ -34,7 +36,6 @@ export const siteDisplayDefaults = signal<DisplayPreferenceOverrides>({});
 export const displayOverrides = signal<DisplayPreferenceOverrides>({});
 export const mobileAppMode = signal(false), systemDark = signal(true);
 export const historyOverride = signal<HistoryOverride>(null);
-export const devPreviewBridge = signal<DevPreviewBridge | null>(null);
 let currentRawSettings: RawThemeSettings = {};
 export const effectiveSettings = computed<SiteManagedSettings & DisplayPreferences>(() => ({
   ...siteSettings.value,
@@ -63,11 +64,8 @@ export const visibleEvents = computed(() => events.value.filter((item) =>
   (loggedIn.value || item.type !== 'expiring') && (eventFilter.value === 'all' || item.isAlert)));
 let rawNodes: readonly RawNode[] = [], sourceNodes: readonly NormalizedNode[] = [];
 let eventState = createTelemetryEventState(), telemetryWatcher: TelemetryWatcher | null = null;
-let router: InstanceRouter | null = null, runtimeTarget: Window | null = null;
-let runtimeStorage: PreferenceStorage | null = null, mediaQuery: MediaQueryList | null = null;
-let mediaListener: ((event: MediaQueryListEvent) => void) | null = null;
-let storageListener: ((event: StorageEvent) => void) | null = null;
-let surfaceEffectDispose: (() => void) | null = null;
+let router: InstanceRouter | null = null, runtimeStorage: PreferenceStorage | null = null;
+let releaseRuntime: (() => void) | undefined;
 let telemetryFactory: typeof startTelemetryWatcher = startTelemetryWatcher;
 let bootstrapOptions: StoreBootstrapOptions | null = null, bootstrapController: AbortController | null = null;
 let loadVersion = 0, nodesReady = false, siteRequiresAuth = false, receivedSnapshot = false;
@@ -128,7 +126,7 @@ function applySurface(target: Window): void {
 }
 function syncRoute(nodeId: string | null | undefined): void {
   detailRouteMissing.value = false;
-  if (nodeId !== null && (!nodesReady || privateSite.value)) return;
+  if (nodeId !== null && (privateSite.value || !nodesReady && !(import.meta.env.DEV && devPreviewBridge.peek()))) return;
   if (typeof nodeId === 'string' && nodes.value.some((node) => node.uuid === nodeId)) {
     if (selectedNodeId.peek() !== nodeId) detailTab.value = 'load';
     activePopover.value = null; selectedNodeId.value = nodeId; activeModal.value = 'detail';
@@ -138,23 +136,39 @@ function syncRoute(nodeId: string | null | undefined): void {
   selectedNodeId.value = null;
   if (nodeId !== null) { router?.replace(null); detailRouteMissing.value = true; }
 }
-function installRuntime(target: Window | null, basePath: string): void {
-  runtimeTarget = target;
+export function initializeRuntime(options: StoreBootstrapOptions = {}): void {
+  const target = options.target === undefined ? globalThis.window : options.target;
+  runtimeStorage = options.storage === undefined ? browserStorage(target) : options.storage;
+  mobileAppMode.value = options.mobileAppMode ?? false;
+  batch(() => {
+    appearance.value = readStoredAppearance(runtimeStorage); lang.value = readStoredLanguage(runtimeStorage);
+    displayOverrides.value = readStoredDisplayOverrides(runtimeStorage);
+    siteSettings.value = createDefaultSiteSettings(runtimeStorage);
+    loading.value = true; loadingStage.value = 'connecting'; connection.value = 'connecting';
+  });
   if (!target) return;
-  mediaQuery = target.matchMedia?.('(prefers-color-scheme: dark)') ?? null;
-  systemDark.value = mediaQuery?.matches ?? true;
-  mediaListener = (event) => { systemDark.value = event.matches; };
-  mediaQuery?.addEventListener('change', mediaListener);
-  storageListener = (event) => {
+  const media = target.matchMedia?.('(prefers-color-scheme: dark)');
+  systemDark.value = media?.matches ?? true;
+  const onMedia = (event: MediaQueryListEvent) => { systemDark.value = event.matches; };
+  const onStorage = (event: StorageEvent) => {
     if (event.key !== null && ![PREFERENCES_KEY, 'appearance', 'language'].includes(event.key)) return;
     batch(() => {
       appearance.value = readStoredAppearance(runtimeStorage); lang.value = readStoredLanguage(runtimeStorage);
       displayOverrides.value = readStoredDisplayOverrides(runtimeStorage);
     });
   };
-  target.addEventListener('storage', storageListener);
-  router = createInstanceRouter({ target, basePath, onChange: syncRoute });
-  surfaceEffectDispose = effect(() => { applySurface(target); });
+  media?.addEventListener('change', onMedia);
+  target.addEventListener('storage', onStorage);
+  const instanceRouter = createInstanceRouter({ target, basePath: options.basePath ?? '/', onChange: syncRoute });
+  router = instanceRouter;
+  const releaseSurface = effect(() => { applySurface(target); });
+  releaseRuntime = () => {
+    media?.removeEventListener('change', onMedia);
+    target.removeEventListener('storage', onStorage);
+    instanceRouter.dispose();
+    releaseSurface();
+    router = null;
+  };
 }
 function appendNetworkFrame(at: number): void {
   const frame: LiveNetworkFrame = { time: formatEventTime(at), up: 0, down: 0, byNode: new Map() };
@@ -189,16 +203,8 @@ export async function bootstrap(options: StoreBootstrapOptions = {}): Promise<bo
   selectedNodeId.value = null; activeModal.value = null;
   const version = ++loadVersion, controller = new AbortController();
   bootstrapController = controller;
-  runtimeStorage = options.storage === undefined ? browserStorage(options.target) : options.storage;
+  initializeRuntime(options);
   telemetryFactory = options.watchTelemetry ?? startTelemetryWatcher;
-  mobileAppMode.value = options.mobileAppMode ?? false;
-  batch(() => {
-    appearance.value = readStoredAppearance(runtimeStorage); lang.value = readStoredLanguage(runtimeStorage);
-    displayOverrides.value = readStoredDisplayOverrides(runtimeStorage);
-    siteSettings.value = createDefaultSiteSettings(runtimeStorage);
-    loading.value = true; loadingStage.value = 'connecting'; connection.value = 'connecting';
-  });
-  installRuntime(options.target === undefined ? browserWindow() : options.target, options.basePath ?? '/');
   try {
     const dashboard = await (options.loadDashboard ?? loadKomariDashboard)(controller.signal);
     if (version !== loadVersion) return false;
@@ -248,6 +254,11 @@ export function setLanguage(value: LangCode, persist = true): void {
   if (persist) writePreferences({ lang: value }, runtimeStorage);
 }
 export function setLoggedIn(value: boolean): void {
+  const preview = import.meta.env.DEV && devPreviewBridge.peek();
+  if (preview) {
+    if (loggedIn.peek() !== value) preview.toggleLoggedIn();
+    return;
+  }
   // Refresh authenticated node metadata and rebuild events from the first authenticated snapshot.
   if (value && !loggedIn.value && (bootstrapOptions || privateSite.value)) {
     if (bootstrapOptions) void bootstrap({ ...bootstrapOptions, mobileAppMode: mobileAppMode.value }).catch(() => undefined);
@@ -312,7 +323,7 @@ export function createDevPreviewBridge(extensions: DevPreviewExtensions = {}): D
       };
     },
     toggleLang: () => { rememberDevPreviewState(); setLanguage(lang.value === 'zh-CN' ? 'en' : 'zh-CN', false); },
-    toggleLoggedIn: () => { rememberDevPreviewState(); loggedIn.value = !loggedIn.value; },
+    toggleLoggedIn: () => { rememberDevPreviewState(); loggedIn.value = !loggedIn.value; publishNodes(); },
     setEffect: (value: LoadingEffect) => {
       rememberDevPreviewState();
       siteSettings.value = { ...siteSettings.value, loading_effect: value };
@@ -357,16 +368,12 @@ export function dispose(): void {
   loadVersion++; bootstrapController?.abort();
   bootstrapController = null; bootstrapOptions = null; stopTelemetry();
   clearPingCapabilities();
-  router?.dispose(); router = null; detailRouteMissing.value = false;
-  if (mediaQuery && mediaListener) mediaQuery.removeEventListener('change', mediaListener);
-  if (runtimeTarget && storageListener) runtimeTarget.removeEventListener('storage', storageListener);
-  surfaceEffectDispose?.();
-  surfaceEffectDispose = null; mediaQuery = null; mediaListener = null;
-  storageListener = null; runtimeTarget = null;
-  devPreviewBridge.value = null; historyOverride.value = null;
-  restoreDevPreviewState();
-  if (devRestoreNodes !== null) { sourceNodes = devRestoreNodes; publishNodes(); }
-  devRestoreNodes = null;
+  releaseRuntime?.(); releaseRuntime = undefined; detailRouteMissing.value = false;
+  if (import.meta.env.DEV) {
+    devPreviewBridge.value = null; historyOverride.value = null; restoreDevPreviewState();
+    if (devRestoreNodes !== null) { sourceNodes = devRestoreNodes; publishNodes(); }
+    devRestoreNodes = null;
+  }
 }
 export function resetStoreForTest(): void {
   dispose();
@@ -386,10 +393,7 @@ export function resetStoreForTest(): void {
     displayOverrides.value = {}; mobileAppMode.value = false; systemDark.value = true;
   });
 }
-function browserWindow(): Window | null {
-  return typeof window === 'undefined' ? null : window;
-}
 function browserStorage(target?: Window | null): PreferenceStorage | null {
-  try { return target?.localStorage ?? browserWindow()?.localStorage ?? null; }
+  try { return target?.localStorage ?? globalThis.window?.localStorage ?? null; }
   catch { return null; }
 }

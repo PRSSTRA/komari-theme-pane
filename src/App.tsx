@@ -84,7 +84,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
   const finishRevealRef = useRef<(animate: boolean) => void>();
   const [globalLoader, setGlobalLoader] = useState<GlobalLoader | null>(null);
   const [startupError, setStartupError] = useState<Error | null>(null);
-  const [authInvoker, setAuthInvoker] = useState<HTMLElement | null>(null);
+  const [authPresentation, setAuthPresentation] = useState<{ invoker: HTMLElement | null }>();
   const [drawerInvoker, setDrawerInvoker] = useState<HTMLElement | null>(null);
   const [detailInvoker, setDetailInvoker] = useState<HTMLElement | null>(null);
   const [mobileTab, setMobileTab] = useState<'nodes' | 'overview'>('nodes');
@@ -110,7 +110,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     if (activeModal.value === name) toggleModal(name);
   }, []);
   const openAuth = useCallback((invoker?: HTMLElement | null) => {
-    setAuthInvoker(invoker ?? null);
+    setAuthPresentation({ invoker: invoker ?? null });
     if (activeModal.value !== 'auth') toggleModal('auth');
   }, []);
   const openDrawer = useCallback((invoker?: HTMLElement | null) => {
@@ -368,7 +368,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       </Suspense>
       <AuthModal
         open={modal === 'auth'}
-        invoker={authInvoker}
+        presentation={authPresentation}
         lang={lang.value}
         onOpenChange={(open) => { if (!open) closeModal('auth'); }}
         onAuthenticated={() => { setLoggedIn(true); }}

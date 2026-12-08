@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { bilingual } from '../../core/i18n';
 import { login as loginKomari } from '../../core/komari';
 import type { LangCode } from '../../core/types';
@@ -20,6 +20,7 @@ import { createDialogLifecycle, type DialogLifecycleController } from '../mobile
 export interface AuthModalProps {
   readonly open: boolean;
   readonly invoker?: HTMLElement | null;
+  readonly presentation?: { readonly invoker: HTMLElement | null };
   readonly lang?: LangCode;
   readonly secure?: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -32,6 +33,7 @@ const INPUT_CLASS = 'rounded-lg border transition-colors h-9 w-full px-3 text-xs
 export function AuthModal({
   open,
   invoker,
+  presentation,
   lang = 'zh-CN',
   secure = typeof window === 'undefined' || window.isSecureContext !== false,
   onOpenChange,
@@ -51,7 +53,7 @@ export function AuthModal({
 
   onOpenChangeRef.current = onOpenChange;
   openRef.current = open;
-  invokerRef.current = invoker;
+  invokerRef.current = presentation ? presentation.invoker : invoker;
   const replaceState = (next: LoginMachineState): void => {
     stateRef.current = next;
     setState(next);
@@ -61,7 +63,7 @@ export function AuthModal({
   };
 
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     const form = formRef.current;
     if (!dialog || !form) return;
@@ -83,12 +85,13 @@ export function AuthModal({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     const lifecycle = lifecycleRef.current;
     if (!dialog || !lifecycle) return;
     if (open) {
-      if (dialog.open) replaceState(createLoginState());
+      clearTactileError(fieldsRef.current ?? dialog);
+      replaceState(createLoginState());
       const mobile = dialog.closest<HTMLElement>('#sg-stage')?.dataset.mobileApp === 'true';
       formRef.current?.querySelector('#auth-user')?.toggleAttribute('autofocus', !mobile);
       formRef.current?.querySelector('#btn-auth-close')?.toggleAttribute('autofocus', mobile);
@@ -98,7 +101,7 @@ export function AuthModal({
       clearTactileError(fieldsRef.current ?? dialog);
     }
     wasOpenRef.current = open;
-  }, [open]);
+  }, [open, presentation]);
 
   useEffect(() => {
     const field = state.focusIntent;
@@ -125,25 +128,20 @@ export function AuthModal({
     const ticket = attempt.ticket;
     const dialogSessionId = lifecycleRef.current?.sessionId;
     const { status } = await authenticate(attempt.credentials);
-    const active = openRef.current && stateRef.current.presentationId === presentationId
-      && stateRef.current.submissionId === ticket;
+    const isCurrent = () => openRef.current && dialogRef.current?.open
+      && lifecycleRef.current?.sessionId === dialogSessionId
+      && stateRef.current.presentationId === presentationId;
+    const current = isCurrent() && stateRef.current.submissionId === ticket;
     if (status === 'success') {
-      if (active) {
+      if (current) {
         replaceState(resolveLoginSubmission(stateRef.current, ticket, status));
         if (touched) vibrateTap();
       }
       await onAuthenticated?.();
-      if (
-        active
-        && openRef.current
-        && stateRef.current.presentationId === presentationId
-        && lifecycleRef.current?.sessionId === dialogSessionId
-      ) {
-        onOpenChangeRef.current(false);
-      }
+      if (current && isCurrent()) onOpenChangeRef.current(false);
       return;
     }
-    if (!active) return;
+    if (!current) return;
     const settled = resolveLoginSubmission(stateRef.current, ticket, status);
     replaceState(settled);
     if (settled.result === status && status !== '2fa_required') {

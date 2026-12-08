@@ -12,6 +12,7 @@ interface ChartTarget {
   readonly height: number;
   readonly expansion: number;
   readonly legendKey: unknown;
+  readonly valid: boolean;
 }
 
 interface HistoryMotion<T> {
@@ -40,8 +41,6 @@ type ChartElements = {
 export function useHistoryMotion<T extends ChartTarget>(active: boolean, target: T, elements: ChartElements) {
   const controller = useRef<DetailTransitionController>();
   const previous = useRef<T>();
-  const latest = useRef(target);
-  latest.current = target;
   const isActive = useRef(active);
   isActive.current = active;
   const [frame, setFrame] = useState<HistoryMotion<T>>();
@@ -85,76 +84,84 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
       top: plot.offsetTop, card: card.offsetHeight, dialog: panel?.offsetHeight });
     const old = previous.current;
     const from = measured.current;
+    const current = rendered.current;
+    // Keep the outgoing DOM intact until the fade commits its handoff.
+    if (current?.fadeOut) return;
     previous.current = target;
     if (!old || !from) { measured.current = measure(); return; }
-    const current = rendered.current;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      motion.cancel();
+      measured.current = measure();
+      setFrame(undefined);
+      return;
+    }
     const switching = old.tab !== target.tab || old.hours !== target.hours;
     const hasGeometry = old.height !== target.height || old.expansion !== target.expansion;
     const stateChanged = old.status !== target.status;
     const focusChanged = old.focus !== target.focus;
-    if (!switching && !hasGeometry && !stateChanged && !focusChanged && old.legendKey === target.legendKey) return;
-    // The outgoing data belongs only to this fade. A fast response waits behind it, never replacing its axes early.
-    if (!switching && !focusChanged && current?.fadeOut) return;
-    const style = legend.style;
-    const savedHeight = style.height;
-    style.height = '';
-    const toLegend = legend.offsetHeight;
-    style.height = savedHeight;
+    if (!switching && !hasGeometry && !stateChanged && !focusChanged && old.legendKey === target.legendKey) {
+      if (!current) measured.current = measure();
+      return;
+    }
     const fromPlot = current?.height ?? from.plot;
-    const fromLegend = from.legend;
-    const fromDialog = panel?.offsetHeight ?? from.dialog ?? 0;
-    const delta = target.height - fromPlot + toLegend - fromLegend;
-    const toDialog = Math.min(Math.floor(window.innerHeight * 0.88), Math.max(0, (panel?.scrollHeight ?? fromDialog) + delta));
-    const syncDialog = panel && !mobile && fromDialog > 0 && Math.abs(toDialog - fromDialog) >= 0.75;
+    const fromDialog = (current ? panel?.offsetHeight : from.dialog) ?? 0;
+    const fadeOut = switching && target.status === 'loading' && (current?.drawing ?? old).valid;
     const clear = (): void => {
-      style.removeProperty('height');
-      if (syncDialog) panel.style.removeProperty('height');
+      legend.style.removeProperty('height');
+      panel?.style.removeProperty('height');
     };
-    const fadeOut = switching && target.status === 'loading' && (current?.drawing ?? old).status === 'ready';
+    motion.cancel();
+    // Measure the committed incoming legend with the target plot and no previous height locks.
+    const plotHeight = plot.style.height;
+    clear();
+    plot.style.height = `${target.height}px`;
+    const to = fadeOut ? from : measure();
+    plot.style.height = plotHeight;
+    const toDialog = to.dialog ?? fromDialog;
+    const syncDialog = panel && !mobile && fromDialog > 0 && Math.abs(toDialog - fromDialog) >= 0.75;
     const expanding = !switching && !stateChanged && hasGeometry;
     const settled = old.status === 'loading' && target.status !== 'loading';
-    const oldDrawing = current?.drawing.status === 'ready' ? current.drawing : old;
+    const oldDrawing = current?.drawing ?? old;
     const fromExpansion = current?.expansion ?? old.expansion;
     const start = (model: T, outgoing = false, reveal = false, entering = false): void => {
       const drawing = outgoing ? oldDrawing : model;
       const fromReveal = outgoing ? current?.reveal ?? 1 : reveal ? 0 : 1;
       const toReveal = outgoing ? 0 : 1;
-      const toHeight = model.height;
-      const fadeLegend = !expanding && model.tab === 'ping';
+      const toHeight = outgoing ? fromPlot : model.height;
+      const fadeLegend = !expanding && drawing.tab === 'ping';
       const whisper = elements.status.current?.querySelector<HTMLElement>('.sg-detail-loading-whisper');
       const status = entering && whisper && Number(getComputedStyle(whisper).opacity) > 0.01
         ? { from: whisper.textContent ?? '', to: model.notice } : undefined;
       const update = (value: Pick<DetailTransitionFrame, 'channels' | 'reveal' | 'pingExpandProgress' | 'statusText' | 'statusOpacity' | 'statusTranslateY'>): void => {
-        style.height = fromLegend === toLegend ? '' : `${value.channels.legend}px`;
+        legend.style.height = from.legend === to.legend ? '' : `${value.channels.legend}px`;
         if (syncDialog) panel.style.height = `${value.channels.dialog}px`;
         setFrame({ drawing, height: value.channels.plot!, expansion: value.pingExpandProgress,
           reveal: value.reveal, statusOpacity: value.statusOpacity, statusTranslateY: value.statusTranslateY,
           statusText: value.statusText, fadingLegend: fadeLegend, fadeOut: outgoing,
-          anchorTop: outgoing ? from.top : expanding && !focusChanged ? undefined : from.top + toLegend - fromLegend,
-          anchorHeight: outgoing ? fromPlot : expanding && !focusChanged ? undefined : toHeight,
-          minimumHeight: from.card + Math.max(0, toHeight - fromPlot + toLegend - fromLegend), chevron: expanding });
+          anchorTop: outgoing ? from.top : expanding && !focusChanged ? undefined : to.top,
+          anchorHeight: outgoing || !expanding || focusChanged ? toHeight : undefined,
+          minimumHeight: Math.max(from.card, to.card), chevron: expanding });
       };
       const request = { fromReveal, toReveal, fromPingExpand: fromExpansion,
         toPingExpand: outgoing ? fromExpansion : model.expansion, status,
-        channels: { plot: { from: fromPlot, to: toHeight }, legend: { from: fromLegend, to: toLegend },
+        channels: { plot: { from: fromPlot, to: toHeight }, legend: { from: from.legend, to: to.legend },
           dialog: { from: fromDialog, to: toDialog } },
         onFrame: update, onCancel: () => { if (isActive.current) clear(); }, onComplete: () => {
           clear();
-          measured.current = { ...measure(), plot: latest.current.height };
-          if (outgoing && latest.current.status !== 'loading') start(latest.current, false, true, true);
-          else setFrame(undefined);
+          measured.current = outgoing ? { ...from, plot: fromPlot, dialog: fromDialog } : to;
+          setFrame(undefined);
         } };
-      motion.cancel();
+      if (outgoing) previous.current = { ...model, height: fromPlot };
       if (entering || outgoing) motion.fadeState(outgoing ? 'loading' : 'ready', request);
       else if (expanding) motion.setPingExpanded(model.expansion > 0, request);
       else if (old.hours !== model.hours) motion.switchRange(model.hours, request);
       else motion.switchTab(model.tab, request);
-      if (motion.running) update({ channels: { plot: fromPlot, legend: fromLegend, dialog: fromDialog },
+      if (motion.running) update({ channels: { plot: fromPlot, legend: from.legend, dialog: fromDialog },
         reveal: fromReveal, pingExpandProgress: fromExpansion, statusText: status?.from, statusOpacity: status ? 1 : undefined });
     };
     if (switching || hasGeometry || settled || focusChanged) start(target, fadeOut, settled || switching && !fadeOut || focusChanged, settled);
     else measured.current = measure();
-  }, [active, target.tab, target.hours, target.height, target.expansion, target.focus, target.status, target.legendKey]);
+  }, [active, target.tab, target.hours, target.height, target.expansion, target.focus, target.status, target.legendKey, frame?.fadeOut]);
 
   return frame;
 }

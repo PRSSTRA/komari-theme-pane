@@ -3,15 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { AppErrorBoundary } from '../src/app/AppErrorBoundary';
 import { DEFAULT_PREFERENCES } from '../src/core/preferences';
-import { buildPreviewDetailHistory } from '../src/dev/loader-preview';
+import { buildPreviewDetailHistory, mountLoaderPreview } from '../src/dev/loader-preview';
 import {
   bootstrap,
   detailRouteMissing,
   displayOverrides,
   historyOverride,
+  initializeRuntime,
   lang,
   loading,
   nodes,
+  registerDevPreviewBridge,
   resetStoreForTest,
   setLoggedIn,
   siteSettings,
@@ -85,6 +87,60 @@ afterEach(() => {
 });
 
 describe('App integration', () => {
+  it('initializes a preview deep link and confines real login, save and pin controls to the preview', async () => {
+    const fetcher = vi.fn();
+    const socket = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    vi.stubGlobal('WebSocket', socket);
+    window.history.replaceState({}, '', '/instance/preview-node-1');
+    const { container } = render(<App bootstrapApp={async () => { initializeRuntime(); return false; }}
+      onRuntimeReady={(runtime) => mountLoaderPreview({
+        ...runtime, search: '?loader=preview', releaseBridge: registerDevPreviewBridge(runtime.bridge),
+      })?.destroy} />);
+    const element = (selector: string) => container.querySelector<HTMLElement>(selector)!;
+    await waitFor(() => expect(element('#detail-title')?.textContent).toBe('Preview Edge · Tokyo'));
+    fireEvent.click(element('#btn-close-detail'));
+    await waitFor(() => expect(element('#detail-modal').hasAttribute('open')).toBe(false));
+    expect(location.pathname).toBe('/');
+    fireEvent.click(element('[data-preview-theme="light"]'));
+    fireEvent.click(element('[data-preview-lang]'));
+    expect(document.documentElement.lang).toBe('en');
+    fireEvent.click(element('[data-preview-lang]'));
+    fireEvent.click(element('[data-preview-detail-transition]'));
+    await waitFor(() => expect(document.documentElement.classList.contains('dark')).toBe(false));
+    expect(element('#sg-stage').dataset.theme).toBe('light');
+    fireEvent.click(element('#btn-close-detail'));
+    await waitFor(() => expect(element('#detail-modal').hasAttribute('open')).toBe(false));
+    fireEvent.click(element('#btn-auth'));
+    fireEvent.input(element('#auth-user'), { target: { value: 'preview' } });
+    fireEvent.input(element('#auth-pass'), { target: { value: 'preview' } });
+    fireEvent.submit(element('#auth-dialog'));
+    await waitFor(() => expect(element('#auth-modal').hasAttribute('open')).toBe(false));
+    fireEvent.click(element('#btn-managed'));
+    const save = await screen.findByRole('button', { name: '保存主题配置' });
+    fireEvent.input(element('#input-hero-title'), { target: { value: 'Virtual Fleet' } });
+    fireEvent.click(save);
+    await screen.findByText('主题配置已保存。');
+    expect(element('#hero-wordmark').textContent?.replace(/\s/g, ' ')).toContain('Virtual Fleet');
+    fireEvent.click(element('#btn-drawer-close'));
+    await waitFor(() => expect(element('#managed-drawer').hasAttribute('open')).toBe(false));
+    fireEvent.click(element('[data-preview-detail]'));
+    await waitFor(() => expect(element('#detail-title')?.textContent).toBe('Preview Edge · Tokyo'));
+    const staticSource = historyOverride.peek();
+    fireEvent.click(element('#btn-close-detail'));
+    await waitFor(() => expect(element('#detail-modal').hasAttribute('open')).toBe(false));
+    expect(historyOverride.peek()).not.toBe(staticSource);
+    fireEvent.click(element('[data-node="preview-node-1"]'));
+    await waitFor(() => expect(element('#detail-title')?.textContent).toBe('Preview Edge · Tokyo'));
+    fireEvent.click(element('#detail-dialog .sg-pin-btn'));
+    expect(element('#detail-pin-label').textContent).toBe('取消置顶');
+    await waitFor(() => expect(element('#detail-history-status').textContent).toBe(''));
+    fireEvent.click(element('[data-dtab="ping"]'));
+    await waitFor(() => expect(container.querySelectorAll('#detail-legend-slot [data-ping-focus]')).toHaveLength(5));
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(socket).not.toHaveBeenCalled();
+  });
+
   it('renders the complete Komari shell and restores each real modal invoker', async () => {
     const runtimeCleanup = vi.fn();
     const view = render(
@@ -210,8 +266,8 @@ describe('App integration', () => {
     await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.includes('/api/records/ping?uuid=node-a&hours=24'))).toBe(true));
     expect(button('[data-dhours="24"]').getAttribute('aria-pressed')).toBe('true');
     expect(button('[data-dtab="ping"]').getAttribute('aria-pressed')).toBe('true');
-    expect(expanded()).toBe('true');
-    expect(button('#detail-plot-area').style.height).toBe(plotHeight);
+    expect(button('#btn-detail-ping-expand')).toBeNull();
+    expect(button('#detail-plot-area').style.height).toBe('212px');
     expect(button('[data-ping-focus="1"]')).toBeNull();
 
     sendEmpty(ok({ records: [], tasks: [] }));

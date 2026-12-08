@@ -79,11 +79,7 @@ function PingLegend({ series, focus, lang, onFocus }: Omit<LegendProps, 'node' |
 }
 
 export function DetailHistoryLegend({ node, tab, series, focus, lang, onFocus }: LegendProps) {
-  return (
-    <div id="detail-legend-slot" class="sg-detail-legend-slot">
-      {tab === 'load' ? <LoadLegend node={node} /> : <PingLegend series={series} focus={focus} lang={lang} onFocus={onFocus} />}
-    </div>
-  );
+  return tab === 'load' ? <LoadLegend node={node} /> : <PingLegend series={series} focus={focus} lang={lang} onFocus={onFocus} />;
 }
 
 export function DetailPingExpand({ count, expanded, lang, onClick, chevron, reveal, inert }: {

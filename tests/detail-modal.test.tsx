@@ -632,6 +632,63 @@ describe('DetailModal', () => {
     expect(document.querySelector('[data-axis="download-time"]')?.textContent).toContain('10:05');
   });
 
+  it('hands off the valid Ping frame, clears hover, and keeps later empty and failed plots at 212px', async () => {
+    vi.mocked(matchMedia).mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
+    const empty = deferred<PingHistory>();
+    const failed = deferred<PingHistory>();
+    const fetchHistory: DetailHistoryFetcher = async (_uuid, hours, tab) =>
+      tab === 'load' ? loadHistory() : hours === 24 ? empty.promise : hours === 1 ? failed.promise
+        : routes(['Route A', 'Route B', 'Route C', 'Route D']);
+    const { container } = render(<DetailModal open node={node()} loggedIn={false} lang="en" hasPing initialTab="ping" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
+    const plot = container.querySelector<HTMLElement>('#detail-plot-area')!;
+    const canvas = container.querySelector<HTMLCanvasElement>('#detail-slats-canvas')!;
+    const tip = container.querySelector<HTMLElement>('#detail-slats-tip')!;
+    fireEvent.click(await screen.findByRole('button', { name: /Show all/ }));
+    flushAllRafs();
+    expect(plot.style.height).toBe('359px');
+    hoverHistoryCanvas(canvas);
+    expect(tip.textContent).toContain('Route A');
+
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    expect(container.querySelector('#detail-legend-slot')?.hasAttribute('inert')).toBe(true);
+    hoverHistoryCanvas(canvas);
+    expect(tip.textContent).toBe('');
+    flushAllRafs();
+    await act(async () => { empty.resolve(routes([])); });
+    await waitFor(() => {
+      flushAllRafs();
+      expect(container.querySelector('#detail-history-status')?.textContent).toBe('No history records');
+    });
+    expect(plot.style.height).toBe('212px');
+
+    fireEvent.click(screen.getByRole('button', { name: '1h' }));
+    const assertFrames = () => {
+      const start = performance.now();
+      for (let ms = 0; ms <= 480; ms += 16) {
+        flushRafs(start + ms);
+        hoverHistoryCanvas(canvas);
+        expect(plot.style.height).toBe('212px');
+        expect(tip.textContent).toBe('');
+      }
+    };
+    assertFrames();
+    await act(async () => { failed.reject(new Error('503')); });
+    await waitFor(() => {
+      assertFrames();
+      expect(container.querySelector('#detail-history-status')?.textContent).toBe('Could not load records');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    assertFrames();
+
+    fireEvent.click(screen.getByRole('button', { name: '6h' }));
+    hoverHistoryCanvas(canvas);
+    expect(tip.textContent).toBe('');
+    flushAllRafs();
+    expect(plot.style.height).toBe('359px');
+    hoverHistoryCanvas(canvas);
+    expect(tip.textContent).toContain('Route A');
+  });
+
   it('settles a half-expanded Ping chart before a range transition takes over', async () => {
     vi.mocked(matchMedia).mockImplementation(() => ({
       matches: false,

@@ -159,6 +159,37 @@ describe('MobileDock', () => {
 });
 
 describe('sheet swipe dismissal', () => {
+  it.each(['button', 'Escape'])('leaves sheet exit to CSS after dragging back to zero and closing by %s', (trigger) => {
+    vi.useFakeTimers();
+    const stage = document.createElement('div');
+    stage.id = 'sg-stage';
+    stage.dataset.mobileApp = 'true';
+    const dialog = stage.appendChild(document.createElement('dialog'));
+    const panel = dialog.appendChild(document.createElement('div'));
+    const handle = panel.appendChild(document.createElement('div'));
+    handle.className = 'sg-sheet-handle-bar';
+    const button = panel.appendChild(document.createElement('button'));
+    document.body.append(stage);
+    const lifecycle = createDialogLifecycle({ dialog, panel, onRequestClose: () => lifecycle.dismiss() });
+    button.addEventListener('click', () => lifecycle.dismiss());
+    lifecycle.present();
+    vi.advanceTimersByTime(40);
+    dispatchTouch(handle, 'touchstart', [touch(1, 0, 0, handle)]);
+    dispatchTouch(handle, 'touchmove', [touch(1, 0, 55, handle)]);
+    expect(panel.style.transform).not.toBe('');
+    dispatchTouch(handle, 'touchmove', [touch(1, 0, 0, handle)]);
+    dispatchTouch(handle, 'touchend', [], [touch(1, 0, 0, handle)]);
+    if (trigger === 'button') button.click();
+    else dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(panel.style.transform).toBe('');
+    expect(panel.style.transition).toBe('');
+    expect(panel.inert).toBe(true);
+    expect(dialog.open).toBe(true);
+    vi.advanceTimersByTime(480);
+    expect(dialog.open).toBe(false);
+    lifecycle.dispose();
+  });
+
   it('rebounds below the distance threshold and dismisses beyond it', () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);

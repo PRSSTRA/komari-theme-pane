@@ -25,13 +25,14 @@ export interface DetailHistoryCardProps {
   readonly onHoursChange: (hours: HistoryHours) => void;
 }
 
-type HistoryLayer = { readonly tab: DetailTab; readonly focus: number; readonly status: DetailHistoryStatus; readonly history?: LoadHistory | PingHistory; readonly expansion: number; readonly height: number };
+type HistoryLayer = { readonly tab: DetailTab; readonly focus: number; readonly status: DetailHistoryStatus; readonly history?: LoadHistory | PingHistory; readonly valid: boolean };
 interface SampleView { readonly load?: LoadHistorySample; readonly ping?: readonly PingSeriesSample[] }
 interface HistoryRenderModel extends DetailHistoryCardProps {
   readonly expanded: boolean;
   readonly focus: number;
   readonly hoverColumn: number;
   readonly layer: HistoryLayer;
+  readonly interactive: boolean;
   readonly motion: { readonly reveal: number; readonly expansion: number; readonly height: number; readonly anchorTop?: number; readonly anchorHeight?: number; readonly minimumHeight?: number };
 }
 interface HoverTip { readonly anchor: number; readonly top: number; readonly width: number; readonly readout: HistoryReadout }
@@ -117,24 +118,21 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   const [hoverColumn, setHoverColumn] = useState(-1);
   const [tip, setTip] = useState<HoverTip | null>(null);
   const [axis, setAxis] = useState<HistoryAxis | null>(null);
-  const lastPingCount = useRef(0);
   const ping = history && !isLoadHistory(history) ? history : undefined;
-  const pingSeries = ping?.series ?? [];
-  const emptyPing = tab === 'ping' && !pingSeries.some(({ latest }) => latest !== null);
-  if (tab === 'ping' && !emptyPing) lastPingCount.current = pingSeries.length;
-  const pingCount = tab === 'ping' && status === 'loading' ? lastPingCount.current
-    : emptyPing ? 0 : pingSeries.length;
-  const plotHeight = detailPlotHeight(tab, pingCount, expanded, focus >= 0);
-  const empty = status === 'ready'
-    && (history === undefined || (isLoadHistory(history) ? history.empty : emptyPing));
+  const valid = status === 'ready' && history !== undefined
+    && (isLoadHistory(history) ? !history.empty : history.series.some(({ latest }) => latest !== null));
+  const series = valid && tab === 'ping' ? ping?.series : undefined;
+  const plotHeight = detailPlotHeight(tab, series?.length ?? 0, expanded, focus >= 0);
+  const empty = status === 'ready' && !valid;
   const statusText = status === 'error' ? bilingual(lang, '读取记录失败', 'Could not load records')
     : empty ? bilingual(lang, '暂无历史记录', 'No history records') : '';
-  const layer = { tab, hours, status, history, focus, height: plotHeight, notice: statusText,
-    expansion: expanded && focus < 0 ? 1 : 0, legendKey: tab === 'ping' ? ping : null };
+  const layer = { tab, hours, status, history, focus, height: plotHeight, notice: statusText, valid, series,
+    expansion: expanded && focus < 0 ? 1 : 0, legendKey: series };
   const motionFrame = useHistoryMotion(active, layer, { plot: plotRef, card: hostRef, legend: legendRef, status: statusRef });
   const motion = motionFrame ?? { height: plotHeight, expansion: layer.expansion, reveal: 1 };
   const drawing = motionFrame?.drawing ?? layer;
-  const model = { ...props, expanded, focus, hoverColumn, motion, layer: drawing };
+  const interactive = active && valid && !motionFrame;
+  const model = { ...props, expanded, focus, hoverColumn, motion, interactive, layer: drawing };
   const modelRef = useRef<HistoryRenderModel>(model);
   modelRef.current = model;
 
@@ -147,16 +145,16 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
     setAxis(null);
   }, [active, node.uuid]);
 
+  useLayoutEffect(() => {
+    if (tab === 'load') setExpanded(false);
+    if (focus >= (series?.length ?? 0)) setFocus(-1);
+  }, [tab, series?.length, focus]);
 
-  useEffect(() => {
-    if (tab === 'load') {
-      setExpanded(false);
-      setFocus(-1);
-      lastPingCount.current = 0;
-    } else if (focus >= pingSeries.length) setFocus(-1);
+  useLayoutEffect(() => {
+    metaRef.current = null;
     setHoverColumn(-1);
     setTip(null);
-  }, [tab, pingSeries.length]);
+  }, [interactive, tab, hours, history, focus, expanded]);
 
   useLayoutEffect(() => {
     const element = tipRef.current;
@@ -206,15 +204,14 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
           : drawDetailSlats(context, { ...geometry, mode: 'load', dormant: false, sample });
       } else {
         const currentPing = layer.history && !isLoadHistory(layer.history) ? layer.history : undefined;
-        const knownPing = currentPing?.series.some(({ latest }) => latest !== null) ? currentPing : undefined;
-        const series = !dormant && knownPing ? knownPing.sample(count).series : [];
+        const series = currentPing && layer.valid ? currentPing.sample(count).series : [];
         sampleRef.current = { ping: series };
         meta = drawDetailSlats(context, {
-          ...geometry, mode: 'ping', dormant: dormant || !knownPing, series, expanded: model.expanded,
+          ...geometry, mode: 'ping', dormant: !layer.valid, series, expanded: model.expanded,
           expansionProgress: model.motion.expansion, focusIndex: layer.focus,
         });
       }
-      metaRef.current = meta;
+      metaRef.current = model.interactive ? meta : null;
       const nextAxis = meta && layer.history
         ? buildAxis(meta, layer.history, plotTop, width, layer.focus) : null;
       setAxis((current) => current?.signature === nextAxis?.signature ? current : nextAxis);
@@ -223,8 +220,9 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
     scheduleRef.current = schedule;
     const move = (event: MouseEvent): void => {
       const meta = metaRef.current;
+      if (!meta) return;
       const rect = canvas.getBoundingClientRect();
-      if (!meta || rect.width < 1 || rect.height < 1) return;
+      if (rect.width < 1 || rect.height < 1) return;
       const x = (event.clientX - rect.left) * canvas.clientWidth / rect.width;
       const y = (event.clientY - rect.top) * canvas.clientHeight / rect.height;
       const column = y >= meta.gridTopY - 8 && y <= meta.gridBottomY + 8
@@ -286,14 +284,12 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
     setTip(null);
   };
   const loading = status === 'loading';
+  const wasLoading = useRef(false);
   const whisper = bilingual(lang, tab === 'ping' ? '正在读取 Ping 延迟…' : '正在读取负载历史…',
     tab === 'ping' ? 'Loading ping records…' : 'Loading load history…');
-  const existingWhisper = loading ? null : statusRef.current?.querySelector('.sg-detail-loading-whisper');
-  const displayWhisper = loading || motionFrame?.statusText === whisper || !motionFrame && existingWhisper != null
-    && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    && Number(getComputedStyle(existingWhisper).opacity) > 0.01;
-  const legendHistory = motionFrame?.fadeOut && drawing.tab === 'ping' ? drawing.history : history;
-  const legendSeries = legendHistory && !isLoadHistory(legendHistory) ? legendHistory.series : pingSeries;
+  const displayWhisper = loading || motionFrame?.statusText === whisper
+    || wasLoading.current && !motionFrame && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  wasLoading.current = loading;
 
   return (
     <div ref={hostRef} id="detail-chart-card" class="km-load-chart glass-panel relative mt-4 overflow-hidden rounded-lg">
@@ -302,7 +298,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
         <DetailHistoryToolbar hasPing={hasPing} tab={tab} hours={hours} lang={lang} onTabChange={selectTab} onHoursChange={selectHours} />
         <div ref={legendRef} id="detail-legend-slot" class="sg-detail-legend-slot" inert={motionFrame?.fadeOut}
           style={{ opacity: motionFrame?.fadingLegend ? motion.reveal : undefined }}>
-          <DetailHistoryLegend node={node} tab={drawing.tab} series={legendSeries} focus={drawing.focus} lang={lang}
+          <DetailHistoryLegend node={node} tab={drawing.tab} series={drawing.series ?? []} focus={drawing.focus} lang={lang}
             onFocus={(next) => { if (active) { setFocus(next); setHoverColumn(-1); setTip(null); } }} />
         </div>
       </div>
@@ -320,7 +316,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
           </span>
         ))}</div>
         <div id="detail-xticks" data-axis="time" class="absolute inset-0">{axis?.x.map((tick, index) => <span key={index} class="absolute mono-num text-[9.5px] leading-none text-(--sg-subtle-fg)" style={{ left: tick.left, top: axis.xTop, opacity: motion.reveal, transform: `translateX(${index === 0 ? '0%' : index === axis.x.length - 1 ? '-100%' : '-50%'})`, textShadow: 'var(--sg-tick-shadow)' }}>{tick.label}</span>)}</div>
-        <DetailPingExpand count={tab === 'ping' ? pingCount : 0} expanded={expanded && focus < 0} lang={lang} onClick={toggleExpanded}
+        <DetailPingExpand count={drawing.series?.length ?? 0} expanded={drawing.expansion > 0} lang={lang} onClick={toggleExpanded}
           chevron={motionFrame?.chevron ? motion.expansion : undefined}
           reveal={motionFrame?.fadingLegend ? motion.reveal : undefined} inert={motionFrame?.fadeOut} />
         <div ref={tipRef} id="detail-slats-tip" class={`bg-popover pointer-events-none absolute z-20 max-w-[calc(100%-16px)] flex-wrap items-center gap-y-0.5 rounded-sm px-2 py-1 mono-num text-[10px] ${tip ? 'inline-flex' : 'hidden'}`} style={{ top: tip?.top }}>{tip && <>
