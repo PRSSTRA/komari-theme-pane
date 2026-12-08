@@ -16,7 +16,7 @@ interface ChartTarget {
 }
 
 interface HistoryMotion<T> {
-  readonly drawing: T;
+  readonly drawing?: T;
   readonly height: number;
   readonly expansion: number;
   readonly reveal: number;
@@ -60,6 +60,7 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
     const reduced = (): void => {
       if (media?.matches) {
         motion.cancel();
+        elements.legend.current?.style.removeProperty('height');
         setFrame(undefined);
       }
     };
@@ -80,7 +81,7 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
     if (!motion || !plot || !legend || !card) return;
     const panel = card.closest<HTMLElement>('#detail-dialog');
     const mobile = card.closest<HTMLElement>('#sg-stage')?.dataset.mobileApp === 'true';
-    const measure = () => ({ legend: legend.offsetHeight, plot: plot.offsetHeight || target.height,
+    const measure = (fallbackHeight = target.height) => ({ legend: legend.offsetHeight, plot: plot.offsetHeight || fallbackHeight,
       top: plot.offsetTop, card: card.offsetHeight, dialog: panel?.offsetHeight });
     const old = previous.current;
     const from = measured.current;
@@ -95,6 +96,7 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
       setFrame(undefined);
       return;
     }
+    if (current && !current.drawing && target.tab === 'ping' && target.status === 'loading') return;
     const switching = old.tab !== target.tab || old.hours !== target.hours;
     const hasGeometry = old.height !== target.height || old.expansion !== target.expansion;
     const stateChanged = old.status !== target.status;
@@ -105,7 +107,9 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
     }
     const fromPlot = current?.height ?? from.plot;
     const fromDialog = (current ? panel?.offsetHeight : from.dialog) ?? 0;
-    const fadeOut = switching && target.status === 'loading' && (current?.drawing ?? old).valid;
+    const oldDrawing = current?.drawing ?? old;
+    const fadeOut = switching && target.status === 'loading' && oldDrawing.valid;
+    const reserve = fadeOut && oldDrawing.tab === 'ping' && target.tab === 'ping' && target.expansion > 0;
     const clear = (): void => {
       legend.style.removeProperty('height');
       panel?.style.removeProperty('height');
@@ -121,7 +125,6 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
     const syncDialog = panel && !mobile && fromDialog > 0 && Math.abs(toDialog - fromDialog) >= 0.75;
     const expanding = !switching && !stateChanged && hasGeometry;
     const settled = old.status === 'loading' && target.status !== 'loading';
-    const oldDrawing = current?.drawing ?? old;
     const fromExpansion = current?.expansion ?? old.expansion;
     const start = (model: T, outgoing = false, reveal = false, entering = false): void => {
       const drawing = outgoing ? oldDrawing : model;
@@ -148,8 +151,17 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
           dialog: { from: fromDialog, to: toDialog } },
         onFrame: update, onCancel: () => { if (isActive.current) clear(); }, onComplete: () => {
           clear();
-          measured.current = outgoing ? { ...from, plot: fromPlot, dialog: fromDialog } : to;
-          setFrame(undefined);
+          if (outgoing && reserve) {
+            // Drop the old drawing, keeping only its measured layout until the current request settles.
+            const held = measure(fromPlot);
+            measured.current = held;
+            legend.style.height = `${held.legend}px`;
+            setFrame({ height: held.plot, expansion: model.expansion, reveal: 1, fadeOut: false,
+              fadingLegend: false, chevron: false });
+          } else {
+            measured.current = outgoing ? { ...from, plot: fromPlot, dialog: fromDialog } : to;
+            setFrame(undefined);
+          }
         } };
       if (outgoing) previous.current = { ...model, height: fromPlot };
       if (entering || outgoing) motion.fadeState(outgoing ? 'loading' : 'ready', request);

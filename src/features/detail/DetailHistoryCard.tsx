@@ -117,7 +117,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   const [focus, setFocus] = useState(-1);
   const [hoverColumn, setHoverColumn] = useState(-1);
   const [tip, setTip] = useState<HoverTip | null>(null);
-  const [axis, setAxis] = useState<HistoryAxis | null>(null);
+  const [drawnAxis, setAxis] = useState<HistoryAxis | null>(null);
   const ping = history && !isLoadHistory(history) ? history : undefined;
   const valid = status === 'ready' && history !== undefined
     && (isLoadHistory(history) ? !history.empty : history.series.some(({ latest }) => latest !== null));
@@ -131,6 +131,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   const motionFrame = useHistoryMotion(active, layer, { plot: plotRef, card: hostRef, legend: legendRef, status: statusRef });
   const motion = motionFrame ?? { height: plotHeight, expansion: layer.expansion, reveal: 1 };
   const drawing = motionFrame?.drawing ?? layer;
+  const axis = drawing.history ? drawnAxis : null;
   const interactive = active && valid && !motionFrame;
   const model = { ...props, expanded, focus, hoverColumn, motion, interactive, layer: drawing };
   const modelRef = useRef<HistoryRenderModel>(model);

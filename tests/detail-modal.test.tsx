@@ -689,6 +689,70 @@ describe('DetailModal', () => {
     expect(tip.textContent).toContain('Route A');
   });
 
+  it.each(['empty', 'failed', 'four tracks'] as const)(
+    'holds only the measured expanded Ping layout until a pending range settles to %s',
+    async (result) => {
+      vi.mocked(matchMedia).mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
+      const pending = deferred<PingHistory>();
+      const fetchHistory: DetailHistoryFetcher = async (_uuid, hours, tab) => tab === 'load' ? loadHistory()
+        : hours === 24 ? pending.promise : routes(['Old A', 'Old B', 'Old C', 'Old D']);
+      const { container } = render(<DetailModal open node={node()} loggedIn={false} lang="en" hasPing initialTab="ping" onOpenChange={vi.fn()} fetchHistory={fetchHistory} />);
+      const legend = container.querySelector<HTMLElement>('#detail-legend-slot')!;
+      const plot = container.querySelector<HTMLElement>('#detail-plot-area')!;
+      const canvas = container.querySelector<HTMLCanvasElement>('#detail-slats-canvas')!;
+      const tip = container.querySelector('#detail-slats-tip')!;
+      Object.defineProperty(legend, 'offsetHeight', { get: () => parseFloat(legend.style.height) || (legend.children.length ? 51 : 0) });
+      Object.defineProperty(plot, 'offsetHeight', { get: () => parseFloat(plot.style.height) || 0 });
+      const expand = await screen.findByRole('button', { name: 'Show all 4' });
+      flushAllRafs();
+      fireEvent.click(expand);
+      flushAllRafs();
+      expect([plot.offsetHeight, legend.offsetHeight]).toEqual([359, 51]);
+      hoverHistoryCanvas(canvas);
+      expect(tip.textContent).toContain('Old A');
+
+      let now = performance.now() + 10_000;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const advance = (ms: number) => { now += ms; flushRafs(now); };
+      fireEvent.click(screen.getByRole('button', { name: '24h' }));
+      for (let t = 0; t < 500; t += 10) {
+        advance(10);
+        expect([plot.offsetHeight, legend.offsetHeight]).toEqual([359, 51]);
+      }
+      expect(legend.childElementCount).toBe(0);
+      expect(container.querySelector('#btn-detail-ping-expand')).toBeNull();
+      expect(container.querySelector('#detail-xticks')?.childElementCount).toBe(0);
+      expect(controls.drawDetail.mock.lastCall?.[1]).toMatchObject({ mode: 'ping', dormant: true, series: [] });
+      hoverHistoryCanvas(canvas);
+      expect(tip.textContent).toBe('');
+
+      await act(async () => {
+        if (result === 'failed') pending.reject(new Error('503'));
+        else pending.resolve(routes(result === 'empty' ? [] : ['New A', 'New B', 'New C', 'New D']));
+        await Promise.allSettled([pending.promise]);
+      });
+      const heights = [plot.offsetHeight];
+      for (let t = 0; t < 480; t += 16) {
+        advance(16);
+        heights.push(plot.offsetHeight);
+      }
+      expect(heights[0]).toBe(359);
+      if (result === 'four tracks') {
+        expect(heights.every((height) => height === 359)).toBe(true);
+        expect(legend.textContent).toContain('New A');
+        expect(screen.getByRole('button', { name: 'Collapse' }).getAttribute('aria-expanded')).toBe('true');
+      } else {
+        expect(heights.at(-1)).toBe(212);
+        expect(heights.slice(1).every((height, i) => height <= heights[i]!)).toBe(true);
+        expect(heights.filter((height) => height > 212 && height < 359).length).toBeGreaterThan(10);
+        expect(legend.offsetHeight).toBe(0);
+        expect(container.querySelector('#detail-history-status')?.textContent).toBe(
+          result === 'failed' ? 'Could not load records' : 'No history records',
+        );
+      }
+    },
+  );
+
   it('settles a half-expanded Ping chart before a range transition takes over', async () => {
     vi.mocked(matchMedia).mockImplementation(() => ({
       matches: false,
