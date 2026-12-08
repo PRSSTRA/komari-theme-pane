@@ -262,15 +262,13 @@ export function ProbeStatusPopover() {
                 name="seconds"
                 type="text"
                 data-slot="input-group-control"
-                pattern="[0-9]*"
+                enterKeyHint="go"
                 maxLength={2}
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellcheck={false}
-                enterKeyHint="done"
                 value={customSeconds}
-                inputMode="numeric"
                 aria-invalid={error ? 'true' : undefined}
                 aria-describedby="probe-custom-error"
                 placeholder="1–60"

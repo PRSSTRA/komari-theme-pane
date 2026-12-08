@@ -116,10 +116,17 @@ describe('probe refresh controls', () => {
     const input = screen.getByLabelText('自定义秒数（1–60 秒）');
     const form = document.querySelector<HTMLFormElement>('#probe-custom-refresh-form');
     expect(form).not.toBeNull();
+    const group = input.parentElement!;
+
+    // The native submit event is shared by implicit Enter and the Apply button.
+    fireEvent.submit(form!);
+    expect(group.classList.contains('sg-tactile-error')).toBe(true);
+    expect(document.activeElement).toBe(input);
 
     fireEvent.input(input, { target: { value: '61' } });
     fireEvent.submit(form!);
     expect(document.querySelector('#probe-custom-error')?.textContent).toContain('1–60');
+    expect(group.classList.contains('sg-tactile-error')).toBe(true);
     expect(displayOverrides.value.refresh_interval).toBeUndefined();
 
     fireEvent.input(input, { target: { value: '2.5' } });
@@ -130,6 +137,7 @@ describe('probe refresh controls', () => {
     fireEvent.submit(form!);
     expect(displayOverrides.value.refresh_interval).toBe(7);
     expect(input.hasAttribute('aria-invalid')).toBe(false);
+    expect(group.classList.contains('sg-tactile-error')).toBe(false);
   });
 
   it('pulses only feedback-enabled controls and waits for the custom submit result', () => {

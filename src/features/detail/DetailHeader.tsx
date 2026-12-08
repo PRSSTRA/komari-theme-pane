@@ -4,6 +4,7 @@ import { formatCityName } from '../../core/format';
 import { bilingual, t } from '../../core/i18n';
 import { formatNodeGroupsLabel } from '../../core/nodes';
 import { copyInstanceLink } from '../../core/route';
+import { mobileAppMode } from '../../core/store';
 import type { LangCode, NormalizedNode } from '../../core/types';
 import { FlagBadge } from '../../data/flags';
 import { Icon } from '../../ui/icons';
@@ -63,6 +64,7 @@ export function DetailHeader({
   const copy = async (button: HTMLButtonElement): Promise<void> => {
     if (!openRef.current) return;
     const touch = tactileActivation(button);
+    if (touch && button.ownerDocument.activeElement !== button) button.focus({ preventScroll: true });
     const attempt = ++attemptRef.current;
     const session = presentationId;
     const nodeId = node.uuid;
@@ -125,12 +127,12 @@ export function DetailHeader({
   return (
     <div ref={rootRef} class="sg-detail-sheet-head">
       <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle" /></div>
-      <div class="sg-sheet-drag-head flex items-start justify-between gap-3">
+      <div class="sg-sheet-drag-head flex items-start justify-between gap-3 [[data-mobile-app=true]_&]:pt-5">
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
             <span class="inline-flex min-w-0 max-w-full items-center gap-2">
               <FlagBadge region={node.region} size="lg" />
-              <h1 id="detail-title" class="min-w-0 truncate text-[17px] font-semibold tracking-[-0.02em]">{node.name}</h1>
+              <h1 id="detail-title" tabIndex={mobileAppMode.value ? -1 : undefined} autofocus={mobileAppMode.value} class="min-w-0 truncate text-[17px] font-semibold tracking-[-0.02em] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--focus-line)">{node.name}</h1>
             </span>
             <span class="inline-flex shrink-0 items-center gap-2">
               <NodeBadge class="sg-detail-presence" tone={node.online === null ? 'text-muted-foreground' : node.online ? 'text-(--sg-success)' : 'text-(--sg-danger)'}>
@@ -172,9 +174,9 @@ export function DetailHeader({
             <span class="sg-copy-feedback" aria-hidden="true">{copyState === 'failed' ? bilingual(lang, '失败', 'Failed') : bilingual(lang, '已复制', 'Copied')}</span>
           </button>
           <span id="detail-copy-status" role="status" class="sr-only">{announcement}</span>
-          <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" autofocus class="sg-touch-close inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={onClose}>
+          {!mobileAppMode.value && <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" autofocus class="sg-touch-close inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={onClose}>
             <Icon name="close" class="h-4 w-4" />
-          </button>
+          </button>}
         </div>
       </div>
     </div>

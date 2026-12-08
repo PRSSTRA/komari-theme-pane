@@ -302,9 +302,17 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     return sessionId;
   };
 
+  const swipeSheet = dialog.id === 'managed-drawer' || dialog.id === 'detail-modal';
+  const swipeOnly = (): boolean => swipeSheet && activeStage()?.dataset.mobileApp === 'true';
   const requestClose = (event: Event): void => {
     event.preventDefault();
-    requestCloseOnce();
+    if (!pressedOutside || !swipeOnly()) requestCloseOnce();
+  };
+  const requestSheetEscape = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || !dialog.open) return;
+    pressedOutside = false;
+    // Non-modal WebKit sheets without closedBy do not dispatch a native cancel on Escape.
+    if (sheetMode() && !('closedBy' in dialog)) requestClose(event);
   };
   const outside = (event: PointerEvent): boolean => {
     if (panel.contains(event.target instanceof Node ? event.target : null)) return false;
@@ -315,7 +323,9 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
   };
   const pointerDown = (event: PointerEvent): void => { pressedOutside = outside(event); };
   const pointerUp = (event: PointerEvent): void => {
-    if (pressedOutside && outside(event)) requestCloseOnce();
+    pressedOutside = pressedOutside && outside(event);
+    if (swipeOnly()) return; // Keep this through native light-dismiss's cancel event.
+    if (pressedOutside) requestCloseOnce();
     pressedOutside = false;
   };
   const pointerCancel = (): void => { pressedOutside = false; };
@@ -324,6 +334,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
   dialog.addEventListener('pointerdown', pointerDown);
   dialog.addEventListener('pointerup', pointerUp);
   dialog.addEventListener('pointercancel', pointerCancel);
+  if (swipeSheet) dialog.addEventListener('keydown', requestSheetEscape);
 
   const dispose = (): void => {
     if (disposed) return;
@@ -337,6 +348,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     dialog.removeEventListener('pointerdown', pointerDown);
     dialog.removeEventListener('pointerup', pointerUp);
     dialog.removeEventListener('pointercancel', pointerCancel);
+    if (swipeSheet) dialog.removeEventListener('keydown', requestSheetEscape);
     clearSheetState();
     if (dialog.open) {
       if (typeof dialog.close === 'function') dialog.close();

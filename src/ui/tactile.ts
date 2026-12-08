@@ -37,18 +37,15 @@ export function clearTactileError(target: HTMLElement): void {
 
 export function showTactileError(target: HTMLElement, touch: boolean): () => void {
   clearTactileError(target);
-  if (!touch || !target.isConnected) return () => undefined;
+  if (!target.isConnected) return () => undefined;
 
   const reducedMotion =
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (!reducedMotion) {
-    if (target.classList.contains('sg-tactile-error')) {
-      target.classList.remove('sg-tactile-error');
-      void target.offsetWidth;
-    }
-    target.classList.add('sg-tactile-error');
-  }
-  if (canVibrate()) navigator.vibrate(ERROR_PATTERN);
+  if (touch && canVibrate()) navigator.vibrate(ERROR_PATTERN);
+  if (reducedMotion) return () => undefined;
+
+  void target.offsetWidth; // Commit the removal before restarting the same animation.
+  target.classList.add('sg-tactile-error');
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cleaned = false;
@@ -62,6 +59,7 @@ export function showTactileError(target: HTMLElement, touch: boolean): () => voi
     if (errorCleanups.get(target) === cleanup) errorCleanups.delete(target);
   };
   const finish = (event: Event): void => {
+    if (event.target !== target) return;
     const name = Reflect.get(event, 'animationName');
     if (typeof name === 'string' && name !== 'sg-tactile-error') return;
     const animations =

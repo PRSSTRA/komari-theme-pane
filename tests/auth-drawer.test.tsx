@@ -216,6 +216,7 @@ describe('AuthModal', () => {
     fireEvent.submit(form);
     expect(authenticate).toHaveBeenCalledTimes(1);
     await waitFor(() => expect((screen.getByLabelText('Two-factor code') as HTMLInputElement).disabled).toBe(false));
+    expect(document.querySelector('#auth-fields')?.classList.contains('sg-tactile-error')).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Two-factor code')));
 
     const secondAuthenticate = vi.fn(async () => ({ status: '2fa_invalid' as const }));
@@ -224,6 +225,7 @@ describe('AuthModal', () => {
     fireEvent.submit(form);
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Invalid two-factor code.'));
     expect(screen.getByLabelText('Two-factor code').getAttribute('aria-describedby')).toBe('auth-error');
+    expect(document.querySelector('#auth-fields')?.classList.contains('sg-tactile-error')).toBe(true);
   });
 
   it('returns focus and resets transient form state when closed', async () => {
@@ -276,6 +278,7 @@ describe('AuthModal', () => {
     expect(screen.getByText('Enter your username.')).not.toBeNull();
     expect(screen.getByText('Enter your password.')).not.toBeNull();
     expect(document.activeElement).toBe(screen.getByLabelText('Username'));
+    expect(container.querySelector('#auth-fields')?.classList.contains('sg-tactile-error')).toBe(true);
     expect(container.querySelectorAll('input[data-slot="input"]')).toHaveLength(3);
     expect(container.querySelector('input[required]')).toBeNull();
     expect(container.querySelector('#btn-auth-cancel')).not.toBeNull();

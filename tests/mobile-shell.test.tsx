@@ -472,6 +472,35 @@ describe('mobile shell lifecycle', () => {
     expect(unrelated.open).toBe(true);
   });
 
+  it.each(['managed-drawer', 'detail-modal'])('requests one animated dismissal on Escape from a non-modal iOS %s', (id) => {
+    const stage = document.createElement('div');
+    stage.dataset.mobileApp = stage.dataset.iosSafari = 'true';
+    const dialog = document.createElement('dialog');
+    dialog.id = id;
+    const panel = document.createElement('div');
+    dialog.append(panel);
+    stage.append(dialog);
+    document.body.append(stage);
+    const onRequestClose = vi.fn();
+    const lifecycle = createDialogLifecycle({ stage, dialog, panel, onRequestClose });
+    try {
+      lifecycle.present();
+      fireEvent.pointerDown(dialog);
+      fireEvent.pointerUp(dialog);
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+      expect(onRequestClose).not.toHaveBeenCalled();
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true }));
+      expect(onRequestClose).not.toHaveBeenCalled();
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(onRequestClose).toHaveBeenCalledOnce();
+      expect(dialog.open).toBe(true);
+    } finally {
+      lifecycle.dispose();
+      stage.remove();
+    }
+  });
+
   it('falls back from removed detail and drawer invokers to the visible search field', () => {
     vi.useFakeTimers();
     const search = document.createElement('input');

@@ -148,7 +148,7 @@ export function DetailModal({
       scrollElement: () => panel.querySelector<HTMLElement>('.sg-detail-sheet-body'),
       onRequestClose: dismiss,
       onExitComplete: () => setDisplayedNode(null),
-      initialFocus: (sheetMode) => sheetMode ? panel.querySelector<HTMLElement>('#btn-close-detail') : null,
+      initialFocus: (sheetMode) => sheetMode ? panel.querySelector<HTMLElement>('#detail-title') : null,
     });
     lifecycleRef.current = lifecycle;
     return () => {

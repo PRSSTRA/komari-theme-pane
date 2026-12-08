@@ -61,7 +61,7 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
       panel,
       scrollElement: () => panel.querySelector<HTMLElement>('.sg-scroll-thin'),
       onRequestClose: () => onOpenChangeRef.current(false),
-      initialFocus: () => document.getElementById('btn-drawer-close'),
+      initialFocus: (sheetMode) => panel.querySelector<HTMLElement>(sheetMode ? '#drawer-title' : '#btn-drawer-close'),
     });
     lifecycleRef.current = lifecycle;
     return () => {
@@ -118,17 +118,17 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
     ? formatRefreshBadge(refresh, locale) : text(`自定义 ${refresh}s`, `Custom ${refresh}s`);
 
   return (
-    <dialog ref={dialogRef} id="managed-drawer" data-open="false" aria-labelledby="drawer-title" class="sg-native-dialog">
+    <dialog ref={dialogRef} id="managed-drawer" data-open="false" closedby={mobileAppMode.value ? 'closerequest' : undefined} aria-labelledby="drawer-title" class="sg-native-dialog">
       <aside ref={panelRef} id="managed-drawer-panel" inert={!open} data-slot="drawer-content" class="bg-popover flex w-full max-w-sm flex-col overflow-hidden">
         <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle" /></div>
-        <div class="sg-sheet-drag-head flex items-center justify-between gap-3 px-5 py-4">
-          <h1 id="drawer-title" class="flex items-center gap-2 text-sm font-semibold tracking-tight">
+        <div class="sg-sheet-drag-head flex items-center justify-between gap-3 px-5 py-4 [[data-mobile-app=true]_&]:min-h-16">
+          <h1 id="drawer-title" tabIndex={mobileAppMode.value ? -1 : undefined} autofocus={mobileAppMode.value} class={`flex items-center gap-2 text-sm font-semibold tracking-tight ${FOCUS_RING}`}>
             <Icon name="sliders" class="h-3.5 w-3.5 shrink-0" />
             <span>{text('主题配置', 'Theme Settings')}</span>
           </h1>
-          <button id="btn-drawer-close" type="button" data-slot="button" data-variant="ghost" class={`sg-touch-close ${BUTTON} text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 items-center justify-center`} aria-label={text('关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
+          {!mobileAppMode.value && <button id="btn-drawer-close" type="button" data-slot="button" data-variant="ghost" class={`sg-touch-close ${BUTTON} text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 items-center justify-center`} aria-label={text('关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
             <Icon name="close" class="h-4 w-4" />
-          </button>
+          </button>}
         </div>
         <div class="sg-scroll-thin flex-1 space-y-3 overflow-y-auto px-4 py-4 text-xs">
           <div id="hero-title-field" class={CARD}>
@@ -157,7 +157,7 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
           <div id="managed-switches" class="space-y-3">
             <div class={CARD}>
               <div class={ROW}>
-                <CardLabel icon={mobileAppMode.value ? 'overview-mobile' : 'overview-desktop'} id="drawer-overview-merge-label">
+                <CardLabel icon="overview-desktop" id="drawer-overview-merge-label">
                   {mobileAppMode.value ? text('合并概览与节点', 'Merge Overview & Nodes') : text('窄屏合并概览', 'Merge Narrow Overview')}
                 </CardLabel>
                 <PreferenceSwitch field="mobile_overview_inline" labelId="drawer-overview-merge-label" />

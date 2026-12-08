@@ -59,6 +59,7 @@ export function AuthModal({
     setState(next);
   };
   const edit = (field: LoginField, value: string): void => {
+    if (fieldsRef.current) clearTactileError(fieldsRef.current);
     replaceState(editLoginField(stateRef.current, field, value));
   };
 
@@ -112,16 +113,15 @@ export function AuthModal({
 
   const submit: JSX.SubmitEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault();
-    if (!openRef.current) return;
-    if (!secure) return;
+    if (!openRef.current || !secure || stateRef.current.submitting) return;
+    const fields = fieldsRef.current!;
+    clearTactileError(fields);
     const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : null;
     const touched = tactileActivation(submitter);
     const attempt = beginLoginSubmission(stateRef.current);
     replaceState(attempt.state);
     if (!attempt.accepted || attempt.ticket === null || !attempt.credentials) {
-      if (attempt.state.attempted) {
-        showTactileError(fieldsRef.current ?? formRef.current ?? document.body, touched);
-      }
+      showTactileError(fields, touched);
       return;
     }
     const presentationId = attempt.state.presentationId;
@@ -145,7 +145,7 @@ export function AuthModal({
     const settled = resolveLoginSubmission(stateRef.current, ticket, status);
     replaceState(settled);
     if (settled.result === status && (status === '2fa_invalid' || status === 'invalid_credentials')) {
-      showTactileError(fieldsRef.current ?? formRef.current ?? document.body, touched);
+      showTactileError(fields, touched);
     }
   };
 
