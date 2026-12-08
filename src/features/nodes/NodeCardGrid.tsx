@@ -13,7 +13,7 @@ import { isNodeFeatured } from '../../core/nodes';
 import type { DisplayPreferences, LangCode, NormalizedNode } from '../../core/types';
 import { NodeBadge, Tag } from '../../ui/primitives';
 import { PinnedNodeBadge } from './PinnedNodeBadge';
-import { unpinFeaturedNode, unpinSaveFailed } from './unpinQueue';
+import { pinSaveFailure, unpinFeaturedNode } from '../../core/featured-nodes';
 
 export interface NodeCardGridProps {
   nodes: readonly NormalizedNode[];
@@ -119,7 +119,7 @@ export function NodeCardGrid({
       style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${minCardWidth}), 1fr))` }}
     >
       <p role="status" aria-live="polite" class="col-span-full empty:hidden px-1 text-xs text-(--sg-danger)">
-        {unpinSaveFailed.value ? (lang === 'en' ? 'Pinned nodes could not be saved' : '未能保存置顶节点') : ''}
+        {pinSaveFailure.value === 'nodes' ? (lang === 'en' ? 'Pinned nodes could not be saved' : '未能保存置顶节点') : ''}
       </p>
       {nodes.map((node) => {
         const ramPercent = percent(node.ramUsed, node.ramTotal);

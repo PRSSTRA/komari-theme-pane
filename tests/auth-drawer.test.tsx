@@ -5,7 +5,6 @@ import { displayOverrides, initializeRuntime, loggedIn, nodes, resetStoreForTest
 import type {
   LoginResultStatus,
   NormalizedNode,
-  RawThemeSettings,
   SiteManagedSettings,
 } from '../src/core/types';
 import type * as LoadingControllerModule from '../src/canvas/loading-controller';
@@ -20,7 +19,7 @@ import { AuthModal } from '../src/features/auth/AuthModal';
 import { ThemeDrawer } from '../src/features/drawer/ThemeDrawer';
 import { HERO_REPLAY_EVENT } from '../src/features/header/HeroWordmark';
 
-const saveSettings = vi.hoisted(() => vi.fn<(changes: RawThemeSettings) => Promise<void>>());
+const saveSettings = vi.hoisted(() => vi.fn<typeof KomariModule.saveThemeSettings>());
 vi.mock('../src/core/komari', async (importOriginal) => ({
   ...await importOriginal<typeof KomariModule>(),
   saveThemeSettings: saveSettings,
@@ -112,7 +111,7 @@ beforeEach(() => {
   siteDisplayDefaults.value = { view: 'table', show_world_map: false };
   displayOverrides.value = { ...DEFAULT_PREFERENCES };
   nodes.value = [node()];
-  saveSettings.mockReset().mockResolvedValue(undefined);
+  saveSettings.mockReset().mockResolvedValue(true);
   drawerProps.onMapOverlapModeChange.mockClear();
   preview.destroy.mockClear();
   preview.redrawAll.mockClear();
@@ -429,7 +428,7 @@ describe('ThemeDrawer', () => {
     await vi.advanceTimersByTimeAsync(449);
     expect(saveSettings).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(saveSettings.mock.calls).toEqual([[{ hero_title: 'Fleet Pane' }]]);
+    expect(saveSettings.mock.calls.map(([changes]) => changes)).toEqual([{ hero_title: 'Fleet Pane' }]);
   });
 
   it('restores site defaults by clearing visitor overrides', () => {
@@ -468,7 +467,7 @@ describe('ThemeDrawer', () => {
 
   it('keeps the selected effect and its cache on failure, then applies a successful write', async () => {
     loggedIn.value = true;
-    const pending = deferredValue<void>();
+    const pending = deferredValue<boolean>();
     saveSettings.mockRejectedValueOnce(new Error('offline')).mockReturnValueOnce(pending.promise);
     const { container } = render(<ThemeDrawer {...drawerProps} />);
     const radar = container.querySelector<HTMLButtonElement>('[data-loading-effect="radar"]')!;
@@ -478,7 +477,7 @@ describe('ThemeDrawer', () => {
     fireEvent.click(radar);
     expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBeNull();
     expect(radar.getAttribute('aria-checked')).toBe('false');
-    pending.resolve();
+    pending.resolve(true);
     await waitFor(() => expect(radar.getAttribute('aria-checked')).toBe('true'));
     expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBe('radar');
   });
@@ -492,7 +491,7 @@ describe('ThemeDrawer', () => {
     fireEvent.click(screen.getByText('Tokyo'));
     expect(screen.getByRole('switch', { name: 'Tokyo' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '清空' }));
-    expect(saveSettings.mock.calls).toEqual([[{ featured_nodes: ['node-1'] }], [{ featured_nodes: [] }]]);
+    expect(saveSettings.mock.calls.map(([changes]) => changes)).toEqual([{ featured_nodes: ['node-1'] }, { featured_nodes: [] }]);
     expect(screen.getByRole('switch', { name: 'Tokyo' }).getAttribute('aria-checked')).toBe('false');
   });
 });

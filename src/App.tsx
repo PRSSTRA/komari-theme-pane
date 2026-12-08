@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { createGlobalLoader, type GlobalLoader } from './canvas/loading-controller';
 import type { LoadHistory, PingHistory } from './core/history';
 import { bilingual } from './core/i18n';
-import { saveThemeSettings } from './core/komari';
+import { saveFeaturedNodes } from './core/featured-nodes';
 import { pingNodeIds } from './core/ping-capability';
 import { readPreferences } from './core/preferences';
 import {
@@ -211,17 +211,10 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     setMobileTab(shellRef.current?.tab ?? tab);
   };
   const updatePinned = (nodeId: string, pinned: boolean): void => {
-    if (!loggedIn.value) return;
-    const previous = siteSettings.value.featured_nodes;
-    const next = pinned
-      ? [...new Set([...previous, nodeId])]
-      : previous.filter((uuid) => uuid !== nodeId);
-    siteSettings.value = { ...siteSettings.value, featured_nodes: next };
-    void saveThemeSettings({ featured_nodes: next }).catch(() => {
-      if (siteSettings.value.featured_nodes === next) {
-        siteSettings.value = { ...siteSettings.value, featured_nodes: previous };
-      }
-    });
+    if (!loggedIn.peek()) return;
+    const previous = siteSettings.peek().featured_nodes;
+    if (pinned === previous.includes(nodeId)) return;
+    saveFeaturedNodes(pinned ? [...previous, nodeId] : previous.filter((uuid) => uuid !== nodeId), 'detail');
   };
   const overriddenHistory: PreviewHistorySource | null = import.meta.env.DEV ? historyOverride.value : null;
   const previewActive = import.meta.env.DEV && devPreviewBridge.value !== null;

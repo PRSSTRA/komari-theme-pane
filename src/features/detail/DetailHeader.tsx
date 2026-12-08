@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { pinSaveFailure } from '../../core/featured-nodes';
 import { formatCityName } from '../../core/format';
 import { bilingual, t } from '../../core/i18n';
 import { formatNodeGroupsLabel } from '../../core/nodes';
@@ -146,6 +147,7 @@ export function DetailHeader({
             </span>
           </div>
           <div id="detail-subtitle" class="mt-1 truncate text-xs text-muted-foreground">{subtitle}</div>
+          <p role="status" class="empty:hidden text-xs text-(--sg-danger)">{open && loggedIn && pinSaveFailure.value === 'detail' ? bilingual(lang, '未能保存置顶节点', 'Pinned nodes could not be saved') : ''}</p>
           {node.public_remark && <div class="mt-0.5 truncate text-[11px] text-(--sg-subtle-fg)">{node.public_remark}</div>}
         </div>
         <div class="sg-detail-head-actions flex shrink-0 items-center gap-1">

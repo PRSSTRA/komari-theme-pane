@@ -4,10 +4,10 @@ import { mountLoadingEffectPreviews } from '../../canvas/loading-controller';
 import { EFFECT_META, LOADING_EFFECTS } from '../../canvas/loading-effects';
 import { formatRefreshBadge } from '../../core/format';
 import { bilingual, t } from '../../core/i18n';
-import { saveThemeSettings } from '../../core/komari';
+import { pinSaveFailure, saveFeaturedNodes } from '../../core/featured-nodes';
 import { cacheLoadingEffect, REFRESH_PRESET_SECONDS, writePreferences } from '../../core/preferences';
 import {
-  appearance, displayOverrides, effectiveSettings, lang, loggedIn, mobileAppMode, nodes, privateSite,
+  appearance, captureThemeSettingsWrite, displayOverrides, effectiveSettings, lang, loggedIn, mobileAppMode, nodes, privateSite,
   setAppearance, setDisplayPreferences, setRefreshInterval, siteSettings,
 } from '../../core/store';
 import type { DisplayPreferences, LoadingEffect, MapOverlapMode, RawThemeSettings } from '../../core/types';
@@ -84,12 +84,11 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
     return () => controller.destroy();
   }, [open, admin]);
 
-  const save = async (changes: RawThemeSettings): Promise<boolean> => {
-    if (!loggedIn.peek()) return false;
+  const save = async (changes: RawThemeSettings, write = captureThemeSettingsWrite()): Promise<boolean> => {
     try {
-      await saveThemeSettings(changes);
-      setSaveFailed(false);
-      return true;
+      const saved = await write(changes);
+      if (saved) setSaveFailed(false);
+      return saved;
     } catch {
       setSaveFailed(true);
       return false;
@@ -98,11 +97,8 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
   const setTitle = (hero_title: string): void => {
     siteSettings.value = { ...siteSettings.peek(), hero_title };
     window.clearTimeout(titleTimer.current);
-    titleTimer.current = window.setTimeout(() => void save({ hero_title }), 450);
-  };
-  const setPinned = (featured_nodes: string[]): void => {
-    siteSettings.value = { ...siteSettings.peek(), featured_nodes };
-    void save({ featured_nodes });
+    const write = captureThemeSettingsWrite();
+    titleTimer.current = window.setTimeout(() => void save({ hero_title }, write), 450);
   };
   const setEffect = async (loading_effect: LoadingEffect): Promise<void> => {
     if (!await save({ loading_effect })) return;
@@ -154,7 +150,10 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
             </div>}
           </div>
 
-          {admin && <PinnedNodesList lang={locale} nodes={nodes.value} pinned={settings.featured_nodes} onChange={setPinned} />}
+          {admin && <PinnedNodesList lang={locale} nodes={nodes.value} pinned={settings.featured_nodes} onChange={(next) => {
+            setSaveFailed(false);
+            saveFeaturedNodes(next, 'drawer');
+          }} />}
 
           <div id="managed-switches" class="space-y-3">
             <div class={CARD}>
@@ -231,7 +230,7 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
             <Icon name="reset" class="h-3.5 w-3.5 shrink-0" />
             <span id="btn-reset-display-label">{text('恢复站点默认', 'Restore site defaults')}</span>
           </TactileButton>
-          <p id="settings-status" role="status" class="empty:hidden text-(--sg-danger)">{admin && saveFailed ? text('未能保存主题配置', 'Theme settings could not be saved') : ''}</p>
+          <p id="settings-status" role="status" class="empty:hidden text-(--sg-danger)">{admin && (saveFailed || pinSaveFailure.value === 'drawer') ? text('未能保存主题配置', 'Theme settings could not be saved') : ''}</p>
         </div>
       </aside>
     </dialog>

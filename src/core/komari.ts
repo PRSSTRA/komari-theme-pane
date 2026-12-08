@@ -129,17 +129,20 @@ export async function login(
     return { status: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network_error' };
   }
 }
-let themeWrite = Promise.resolve();
-export async function saveThemeSettings(changes: RawThemeSettings): Promise<void> {
-  if (import.meta.env.DEV && devPreviewBridge.peek()) return;
+let themeWrite = Promise.resolve(false);
+export function saveThemeSettings(changes: RawThemeSettings, isCurrent: () => boolean): Promise<boolean> {
+  if (import.meta.env.DEV && devPreviewBridge.peek()) return Promise.resolve(isCurrent());
   const write = themeWrite.then(async () => {
+    if (!isCurrent()) return false;
     const publicSettings = await requestData<RawPublicSettings>('/api/public');
+    if (!isCurrent()) return false;
     if (publicSettings.theme !== manifest.short) throw new Error('Pane is no longer the active theme');
     const settings = readThemeSettings(publicSettings);
     const featured_nodes = JSON.stringify(changes.featured_nodes ?? readFeaturedNodes(settings.featured_nodes));
     await requestData(`/api/admin/theme/settings?${new URLSearchParams({ theme: manifest.short })}`, postJson({ ...settings, ...changes, featured_nodes }));
-  });
-  themeWrite = write.catch(() => undefined); return write;
+    return isCurrent();
+  }).catch((error: unknown) => { if (isCurrent()) throw error; return false; });
+  themeWrite = write.catch(() => false); return write;
 }
 export function readFeaturedNodes(value: unknown): string[] {
   if (typeof value === 'string') {
@@ -380,21 +383,17 @@ export function watchTelemetry(
     if (document.hidden) { clearTimeout(nextRequestTimer); return; }
     if (currentIntervalMs > 0 || !hasInitialSnapshot || forceOneShot) refreshNow();
   }
-  if (pauseWhenHidden && typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-  }
+  if (pauseWhenHidden && typeof document !== 'undefined') document.addEventListener('visibilitychange', handleVisibilityChange);
   connect();
   return {
     stop() {
       stopped = true;
-      clearTimeout(nextRequestTimer);
-      clearTimeout(deadlineTimer);
+      clearTimeout(nextRequestTimer); clearTimeout(deadlineTimer);
       if (pauseWhenHidden && typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
       closeSocket();
     },
-    setIntervalMs,
-    refreshNow,
+    setIntervalMs, refreshNow,
   };
 }

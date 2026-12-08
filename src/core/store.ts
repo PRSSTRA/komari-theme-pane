@@ -1,5 +1,5 @@
 import { batch, computed, effect, signal } from '@preact/signals';
-import { loadDashboard as loadKomariDashboard, normalizeNodes, readFeaturedNodes, watchTelemetry as startTelemetryWatcher, type TelemetryWatcher } from './komari';
+import { loadDashboard as loadKomariDashboard, normalizeNodes, readFeaturedNodes, saveThemeSettings, watchTelemetry as startTelemetryWatcher, type TelemetryWatcher } from './komari';
 import { createTelemetryEventState, diffTelemetryEvents, formatEventTime } from './events';
 import { filterAndSortNodes } from './nodes';
 import { clearPingCapabilities, readPingTaskOrder, refreshPingCapabilities } from './ping-capability';
@@ -229,6 +229,11 @@ export async function bootstrap(options: StoreBootstrapOptions = {}): Promise<bo
     if (bootstrapController === controller) bootstrapController = null;
   }
 }
+export function captureThemeSettingsWrite(): (changes: RawThemeSettings) => Promise<boolean> {
+  const version = loggedIn.peek() ? loadVersion : -1;
+  // Logout and dashboard restart both invalidate work captured by the old session.
+  return (changes) => saveThemeSettings(changes, () => version === loadVersion && loggedIn.peek());
+}
 export function setDisplayPreferences(changes: DisplayPreferenceOverrides): void {
   displayOverrides.value = { ...displayOverrides.value, ...pickDisplayPreferences(changes) };
   writePreferences({ displayOverrides: displayOverrides.value }, runtimeStorage);
@@ -365,8 +370,7 @@ export function registerDevPreviewBridge(bridge: DevPreviewBridge): () => void {
   };
 }
 export function dispose(): void {
-  loadVersion++; bootstrapController?.abort();
-  bootstrapController = null; bootstrapOptions = null; stopTelemetry();
+  loadVersion++; bootstrapController?.abort(); bootstrapController = null; bootstrapOptions = null; stopTelemetry();
   clearPingCapabilities();
   releaseRuntime?.(); releaseRuntime = undefined; detailRouteMissing.value = false;
   if (import.meta.env.DEV) {
@@ -377,8 +381,7 @@ export function dispose(): void {
 }
 export function resetStoreForTest(): void {
   dispose();
-  currentRawSettings = {}; rawNodes = []; sourceNodes = [];
-  eventState = createTelemetryEventState();
+  currentRawSettings = {}; rawNodes = []; sourceNodes = []; eventState = createTelemetryEventState();
   nodesReady = false; siteRequiresAuth = false; receivedSnapshot = false;
   runtimeStorage = null; telemetryFactory = startTelemetryWatcher;
   batch(() => {
@@ -387,13 +390,11 @@ export function resetStoreForTest(): void {
     activeModal.value = null; selectedNodeId.value = null; eventFilter.value = 'all';
     detailTab.value = 'load'; detailHours.value = 6; loggedIn.value = false;
     privateSite.value = false; connection.value = 'connecting'; loading.value = true;
-    loadingStage.value = 'connecting'; lastSyncAt.value = 0; nodes.value = [];
-    liveNetworkFrames.value = []; events.value = [];
+    loadingStage.value = 'connecting'; lastSyncAt.value = 0; nodes.value = []; liveNetworkFrames.value = []; events.value = [];
     siteSettings.value = createDefaultSiteSettings(null); siteDisplayDefaults.value = {};
     displayOverrides.value = {}; mobileAppMode.value = false; systemDark.value = true;
   });
 }
 function browserStorage(target?: Window | null): PreferenceStorage | null {
-  try { return target?.localStorage ?? globalThis.window?.localStorage ?? null; }
-  catch { return null; }
+  try { return target?.localStorage ?? globalThis.window?.localStorage ?? null; } catch { return null; }
 }

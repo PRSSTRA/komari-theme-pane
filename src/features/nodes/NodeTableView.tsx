@@ -12,7 +12,7 @@ import {
 import { formatNodeGroupsLabel, isNodeFeatured } from '../../core/nodes';
 import type { DisplayPreferences, LangCode, NormalizedNode } from '../../core/types';
 import { PinnedNodeBadge } from './PinnedNodeBadge';
-import { unpinFeaturedNode, unpinSaveFailed } from './unpinQueue';
+import { pinSaveFailure, unpinFeaturedNode } from '../../core/featured-nodes';
 
 export interface NodeTableViewProps {
   nodes: readonly NormalizedNode[];
@@ -107,7 +107,7 @@ export function NodeTableView({
   return (
     <div class="px-4 pb-4 pt-1" data-density={settings.card_density}>
       <p role="status" aria-live="polite" class="empty:hidden px-1 pb-2 text-xs text-(--sg-danger)">
-        {unpinSaveFailed.value ? (lang === 'en' ? 'Pinned nodes could not be saved' : '未能保存置顶节点') : ''}
+        {pinSaveFailure.value === 'nodes' ? (lang === 'en' ? 'Pinned nodes could not be saved' : '未能保存置顶节点') : ''}
       </p>
       <div data-slot="table-container" class="sg-table-shell overflow-hidden rounded-lg bg-card">
         <div class="sg-scroll-thin overflow-x-auto">

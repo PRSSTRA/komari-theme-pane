@@ -21,7 +21,6 @@ import { GroupTabs } from '../src/features/nodes/GroupTabs';
 import { NodeCardGrid } from '../src/features/nodes/NodeCardGrid';
 import { NodesSection } from '../src/features/nodes/NodesSection';
 import { NodeTableView } from '../src/features/nodes/NodeTableView';
-import { unpinSaveFailed } from '../src/features/nodes/unpinQueue';
 
 const { saveThemeSettingsMock } = vi.hoisted(() => ({
   saveThemeSettingsMock: vi.fn(),
@@ -59,8 +58,7 @@ beforeEach(() => {
   resetStoreForTest();
   lang.value = 'en';
   saveThemeSettingsMock.mockReset();
-  saveThemeSettingsMock.mockResolvedValue(undefined);
-  unpinSaveFailed.value = false;
+  saveThemeSettingsMock.mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -268,38 +266,16 @@ describe('node activation', () => {
     expect(tableOpen).not.toHaveBeenCalled();
   });
 
-  it('serializes card and table unpins and persists the latest complete list', async () => {
-    let finishFirst: (() => void) | undefined;
-    const firstSave = new Promise<void>((resolve) => { finishFirst = resolve; });
-    saveThemeSettingsMock
-      .mockImplementationOnce(() => firstSave)
-      .mockResolvedValueOnce(undefined);
-    siteSettings.value = { ...siteSettings.value, featured_nodes: ['tokyo', 'berlin'] };
-    const card = render(<NodeCardGrid nodes={[makeNode()]} settings={settings}
-      featuredNodes={['tokyo']} loggedIn lang="en" onOpenDetail={vi.fn()}/>);
-    const table = render(<NodeTableView nodes={[makeNode({ uuid: 'berlin', name: 'Berlin Core' })]}
-      settings={settings} featuredNodes={['berlin']} loggedIn lang="en" onOpenDetail={vi.fn()}/>);
-
-    fireEvent.click(card.getByRole('button', { name: 'Click to unpin Tokyo Edge' }));
-    fireEvent.click(table.getByRole('button', { name: 'Click to unpin Berlin Core' }));
-    await waitFor(() => expect(saveThemeSettingsMock).toHaveBeenCalledTimes(1));
-    expect(saveThemeSettingsMock.mock.calls[0]?.[0]).toEqual({ featured_nodes: ['berlin'] });
-
-    act(() => { finishFirst?.(); });
-    await waitFor(() => expect(saveThemeSettingsMock).toHaveBeenCalledTimes(2));
-    expect(saveThemeSettingsMock.mock.calls[1]?.[0]).toEqual({ featured_nodes: [] });
-    expect(siteSettings.value.featured_nodes).toEqual([]);
-  });
-
   it('surfaces a failed unpin save instead of swallowing it', async () => {
     saveThemeSettingsMock.mockRejectedValueOnce(new Error('save failed'));
     siteSettings.value = { ...siteSettings.value, featured_nodes: ['tokyo'] };
+    loggedIn.value = true;
     render(<NodeCardGrid nodes={[makeNode()]} settings={settings}
       featuredNodes={['tokyo']} loggedIn lang="en" onOpenDetail={vi.fn()}/>);
 
     fireEvent.click(screen.getByRole('button', { name: 'Click to unpin Tokyo Edge' }));
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('could not be saved'));
-    expect(unpinSaveFailed.value).toBe(true);
+    expect(siteSettings.peek().featured_nodes).toEqual([]);
   });
 
   it('keeps pinned badges read-only for signed-out visitors', () => {
