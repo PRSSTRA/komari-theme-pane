@@ -92,6 +92,7 @@ export function ProbeStatusPopover() {
   useAnchoredMobilePopover({
     open: open && !privateSite.value,
     mobile,
+    fitZoomedViewport: true,
     anchorRef: rootRef,
     anchorSelector: '#probe-status-trigger',
     menuRef,
@@ -244,9 +245,9 @@ export function ProbeStatusPopover() {
                 id="probe-custom-seconds"
                 name="seconds"
                 type="text"
+                inputMode="numeric"
                 data-slot="input-group-control"
                 enterKeyHint="go"
-                maxLength={2}
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="none"

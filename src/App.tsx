@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'preact/compat';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createGlobalLoader, type GlobalLoader } from './canvas/loading-controller';
 import type { LoadHistory, PingHistory } from './core/history';
 import { bilingual } from './core/i18n';
@@ -80,6 +80,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
   const finishRevealRef = useRef<(animate: boolean) => void>();
   const [globalLoader, setGlobalLoader] = useState<GlobalLoader | null>(null);
   const [startupError, setStartupError] = useState<Error | null>(null);
+  const [startupPending, setStartupPending] = useState(loading.value);
   const [authPresentation, setAuthPresentation] = useState<{ invoker: HTMLElement | null }>();
   const [drawerInvoker, setDrawerInvoker] = useState<HTMLElement | null>(null);
   const [detailInvoker, setDetailInvoker] = useState<HTMLElement | null>(null);
@@ -121,7 +122,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     if (previewNode) openNode(previewNode.uuid, null);
   } : undefined;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let active = true;
     void bootstrapApp().catch((error: unknown) => {
       if (active) setStartupError(error instanceof Error ? error : new Error(String(error)));
@@ -132,7 +133,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     };
   }, [bootstrapApp]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const stage = document.getElementById('sg-stage');
     const overlay = document.getElementById('global-loader');
     const status = document.getElementById('global-loader-status');
@@ -142,6 +143,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     let revealed = false;
     const finishHomepageReveal = (animate: boolean): void => {
       void loader.hide({ onReveal: (mode) => {
+        setStartupPending(false);
         if (!animate || !mode && revealed) return;
         revealed = true;
         setWordmarkReveal({ leadMs: mode === 'fast' ? 60 : mode === 'standard' ? 130 : 0 });
@@ -163,6 +165,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     });
     const releaseTooltips = bindTooltips(tip);
     const releaseTactile = bindTactileControls();
+    if (loading.value && (!import.meta.env.DEV || !onRuntimeReady)) loader.show({ delayMs: 0 });
     const releaseRuntime = import.meta.env.DEV && onRuntimeReady
       ? onRuntimeReady({ stage, globalLoader: loader, bridge: createDevPreviewBridge({
         finishHomepageReveal: () => finishHomepageReveal(true),
@@ -243,6 +246,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       data-theme={resolvedTheme.value}
       data-glass={settings.reduce_transparency ? 'opaque' : 'translucent'}
       data-private-locked={String(privateLocked)}
+      data-startup-pending={startupPending && !previewActive ? '' : undefined}
       data-mobile-app={String(mobileAppMode.value)}
       data-mobile-tab={mobileTab}
       data-mobile-overview={overviewMode}
@@ -301,7 +305,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       <Suspense fallback={closedDetail}>
         {detailMounted.current && (
           <LazyDetailModal
-            open={detailOpen}
+            open={detailOpen && (!startupPending || previewActive)}
             node={selectedNode}
             loggedIn={loggedIn.value}
             lang={lang.value}

@@ -129,15 +129,23 @@ describe('probe refresh controls', () => {
     expect(group.classList.contains('sg-tactile-error')).toBe(true);
     expect(displayOverrides.value.refresh_interval).toBeUndefined();
 
-    fireEvent.input(input, { target: { value: '2.5' } });
-    fireEvent.submit(form!);
-    expect(input.getAttribute('aria-invalid')).toBe('true');
+    for (const value of ['0', '2.5', '100']) {
+      fireEvent.input(input, { target: { value } });
+      fireEvent.submit(form!);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(displayOverrides.value.refresh_interval).toBeUndefined();
+    }
 
     fireEvent.input(input, { target: { value: '7' } });
     fireEvent.submit(form!);
     expect(displayOverrides.value.refresh_interval).toBe(7);
     expect(input.hasAttribute('aria-invalid')).toBe(false);
     expect(group.classList.contains('sg-tactile-error')).toBe(false);
+    for (const [value, seconds] of [['1', 1], [' 60 ', 60]] as const) {
+      fireEvent.input(input, { target: { value } });
+      fireEvent.submit(form!);
+      expect(displayOverrides.value.refresh_interval).toBe(seconds);
+    }
   });
 
   it('pulses only feedback-enabled controls and waits for the custom submit result', () => {

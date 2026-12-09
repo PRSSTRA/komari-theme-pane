@@ -1144,6 +1144,10 @@ button:disabled + .sg-tactile-label {
 }
 .sg-tactile-switch {
   position: absolute;
+  /* A native switch is wider than its hit label in WebKit; keep its box inside. */
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
   visibility: hidden;
   pointer-events: none;
 }
@@ -2230,10 +2234,10 @@ button:disabled + .sg-tactile-label {
 }
 
 @starting-style {
-  #global-loader {
+  #global-loader:not([data-startup-pending] > *) {
     opacity: 0;
   }
-  #global-loader .sg-loading-card {
+  #global-loader:not([data-startup-pending] > *) .sg-loading-card {
     opacity: 0;
     transform: translateY(8px) scale(0.965);
   }

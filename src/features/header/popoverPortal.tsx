@@ -22,6 +22,7 @@ export type HeaderPopoverPlacement = 'bottom-start' | 'bottom-end';
 interface AnchoredPopoverOptions {
   open: boolean;
   mobile: boolean;
+  fitZoomedViewport?: boolean;
   anchorRef: RefObject<HTMLElement>;
   anchorSelector?: string;
   menuRef: RefObject<HTMLElement>;
@@ -105,6 +106,7 @@ export function useExitPresence(open: boolean): boolean {
 export function useAnchoredMobilePopover({
   open,
   mobile,
+  fitZoomedViewport,
   anchorRef,
   anchorSelector,
   menuRef,
@@ -126,7 +128,13 @@ export function useAnchoredMobilePopover({
       ?? menu.querySelector<HTMLElement>('button:enabled');
     const keyboardOpen = trigger.matches(':focus-visible');
     let frame = 0;
-    const update = () => positionMenu(anchorRoot, menu, placement, { fixed: true, signal });
+    const viewport = window.visualViewport;
+    const update = () => {
+      if (fitZoomedViewport && viewport) {
+        menu.style.maxWidth = viewport.scale > 1 ? `${Math.floor(viewport.width) - 24}px` : '';
+      }
+      return positionMenu(anchorRoot, menu, placement, { fixed: true, signal });
+    };
     const schedule = () => {
       if (frame) cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -170,8 +178,8 @@ export function useAnchoredMobilePopover({
     window.addEventListener('resize', schedule);
     window.addEventListener('scroll', scroll, true);
     document.addEventListener('keydown', tab);
-    window.visualViewport?.addEventListener('resize', schedule);
-    window.visualViewport?.addEventListener('scroll', schedule);
+    viewport?.addEventListener('resize', schedule);
+    viewport?.addEventListener('scroll', schedule);
     return () => {
       placementRequest.abort();
       menu.dataset.open = 'false';
@@ -180,10 +188,10 @@ export function useAnchoredMobilePopover({
       window.removeEventListener('resize', schedule);
       window.removeEventListener('scroll', scroll, true);
       document.removeEventListener('keydown', tab);
-      window.visualViewport?.removeEventListener('resize', schedule);
-      window.visualViewport?.removeEventListener('scroll', schedule);
+      viewport?.removeEventListener('resize', schedule);
+      viewport?.removeEventListener('scroll', schedule);
     };
-  }, [anchorRef, anchorSelector, menuRef, mobile, onDismiss, open, placement]);
+  }, [anchorRef, anchorSelector, fitZoomedViewport, menuRef, mobile, onDismiss, open, placement]);
 }
 
 export function MobilePopoverPortal({ children, visible, onDismiss }: MobilePopoverPortalProps) {

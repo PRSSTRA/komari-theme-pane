@@ -672,6 +672,46 @@ describe('App integration', () => {
     expect(screen.getByText('Fleet ready')).not.toBeNull();
   });
 
+  it('keeps a valid direct link behind the startup loader until telemetry is ready', async () => {
+    loading.value = true;
+    let finish!: () => void;
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'success', data: [] })));
+    window.history.replaceState({}, '', '/instance/node-a');
+    try {
+      const { container } = render(<App bootstrapApp={() => bootstrap({
+        target: window, storage: null,
+        loadDashboard: async () => ({
+          nodes: [{ uuid: 'node-a', name: 'Tokyo Edge', region: 'JP' }],
+          settings: {}, loggedIn: false, publicSettings: {},
+        }),
+        watchTelemetry: (snapshot) => {
+          finish = () => snapshot({ online: [], data: {} });
+          return { stop() {}, setIntervalMs() {}, refreshNow() {} };
+        },
+      })} />);
+      expect(container.querySelector('#global-loader:not([hidden])')).not.toBeNull();
+      await waitFor(() => expect(container.querySelector('#global-loader-status')?.textContent).toBe('正在同步实时遥测'));
+      expect(container.querySelector('#detail-modal[open]')).toBeNull();
+      await act(async () => finish());
+      await waitFor(() => expect(container.querySelector('#detail-modal[open] #detail-title')?.textContent).toBe('Tokyo Edge'));
+      expect(container.querySelector('#global-loader:not([hidden])')).toBeNull();
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
+  it('replaces the already-visible startup loader when dashboard startup fails', async () => {
+    loading.value = true;
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container } = render(<AppErrorBoundary><App bootstrapApp={async () => {
+      throw new Error('dashboard unavailable');
+    }} /></AppErrorBoundary>);
+    expect(container.querySelector('#global-loader:not([hidden])')).not.toBeNull();
+    await screen.findByText(/Could not load the dashboard/);
+    expect(container.querySelector('#global-loader')).toBeNull();
+    expect(screen.getByRole('button', { name: /Reload/ })).toBeTruthy();
+  });
+
   it('renders the component error fallback', () => {
     const failure = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     function Broken(): never { throw new Error('broken component'); }

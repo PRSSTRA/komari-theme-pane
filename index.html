@@ -8,9 +8,14 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Komari Monitor</title>
     <style>
-      html { background-color: oklch(0.925 0.008 286); }
-      html.dark { background-color: oklch(0.16 0.007 286); }
+      html { background: oklch(0.925 0.008 286); color: oklch(0.21 0.014 286); --startup-card: oklch(0.985 0.008 286); }
+      html.dark { background: oklch(0.16 0.007 286); color: oklch(0.94 0.007 286); --startup-card: oklch(0.22 0.007 286); }
+      #startup-error { display: none; position: fixed; inset: 0; place-items: center; padding: 24px; font: 500 13px/1.3 system-ui, sans-serif; }
+      #startup-error > div { padding: 14px 16px; background: var(--startup-card); border-radius: 14px; }
+      html[data-startup-failed] #app { display: none; }
+      html[data-startup-failed] #startup-error { display: grid; }
     </style>
+    <noscript><style>#startup-error { display: grid; }</style></noscript>
     <script>
       (() => {
         const root = document.documentElement;
@@ -41,11 +46,26 @@
           ? !(window.matchMedia && !window.matchMedia('(prefers-color-scheme: dark)').matches)
           : appearance !== 'light';
         root.classList.toggle('dark', dark);
+
+        function stylesheetError(event) {
+          if (event.target.rel === 'stylesheet') root.dataset.startupFailed = '';
+        }
+        window.addEventListener('error', stylesheetError, true);
+        window.addEventListener('load', () => {
+          window.removeEventListener('error', stylesheetError, true);
+          if (document.querySelector('#app:empty:not([data-starting])')) root.dataset.startupFailed = '';
+        }, { once: true });
       })();
     </script>
   </head>
   <body>
     <div id="app"></div>
+    <div id="startup-error">
+      <div>
+        <p role="alert">无法加载监控面板。 Could not load the dashboard.</p>
+        <a href="">重新加载 / Reload</a>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
