@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { activePopover } from '../src/core/store';
 import type { MapOverlapMode, NormalizedNode } from '../src/core/types';
 import {
   decodeWorldMask,
@@ -14,6 +15,7 @@ import {
   renderWorldMap,
   sortNodesBySeverity,
 } from '../src/canvas/world-map-renderer';
+import { createDialogLifecycle } from '../src/features/mobile/dialogLifecycle';
 import {
   WorldMapPanel, type WorldMapViewportMode,
 } from '../src/features/overview/WorldMapPanel';
@@ -94,8 +96,6 @@ function node(uuid: string, overrides: Partial<NormalizedNode> = {}): Normalized
     ramTotal: 0,
     diskUsed: 0,
     diskTotal: 0,
-    swapUsed: 0,
-    swapTotal: 0,
     swapUsedGB: 0,
     swapTotalGB: 0,
     netIn: 0,
@@ -211,7 +211,7 @@ describe('solar terminator', () => {
       fill(this: CanvasRenderingContext2D) { fillColors.push(String(this.fillStyle)); },
     } as unknown as CanvasRenderingContext2D;
     const [{ cx, cy } = { cx: NaN, cy: NaN }] = renderWorldMap(ctx, {
-      width: 1024, height: 473, nodes: [marker], activeNodeIds: new Set(),
+      width: 1024, height: 473, clusters: buildMapClusters([marker], new Set(), 'cluster'),
       overlapMode: 'cluster', isLight: false, showTerminator: true, nowMs,
       keyboardKey: 'c-marker',
     });
@@ -296,6 +296,56 @@ describe('WorldMapPanel', () => {
     expect(view.container.querySelector('#map-tooltip')).toBeNull();
   });
 
+  it('dismisses only the top layer and returns focus to the map keyboard control', () => {
+    const view = render(<div id="sg-stage">{panel([node('one')])}<dialog/></div>);
+    const dialog = view.container.querySelector('dialog')!;
+    const keyboard = view.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!;
+    keyboard.focus();
+    fireEvent.keyDown(keyboard, { key: 'Enter' });
+    const row = view.container.querySelector<HTMLButtonElement>('[data-pick-node]')!;
+    expect(document.activeElement).toBe(row);
+    dialog.setAttribute('open', '');
+    fireEvent.keyDown(row, { key: 'Escape' });
+    expect(row.isConnected).toBe(true);
+    dialog.removeAttribute('open');
+    activePopover.value = 'sort';
+    try {
+      fireEvent.keyDown(row, { key: 'Escape' });
+      expect(row.isConnected).toBe(true);
+    } finally {
+      activePopover.value = null;
+    }
+    fireEvent.keyDown(row, { key: 'Escape' });
+    expect(row.isConnected).toBe(false);
+    expect(document.activeElement).toBe(keyboard);
+    expect(keyboard.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps passive hover out of the Tab order and recovers focus after live removal', () => {
+    const view = render(panel([node('one'), node('other', { lng: 100 })]));
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 415, clientY: 264 });
+    expect(view.container.querySelector('[role="tooltip"]')?.querySelector('button, [tabindex]')).toBeNull();
+    const keyboard = view.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!;
+    keyboard.focus();
+    fireEvent.keyDown(keyboard, { key: 'Enter' });
+    expect(document.activeElement).toBe(view.container.querySelector('[data-pick-node="one"]'));
+    view.rerender(panel([node('other', { lng: 100 })]));
+    expect(view.container.querySelector('#map-tooltip')).toBeNull();
+    expect(document.activeElement).toBe(keyboard);
+  });
+
+  it('moves focus to the canvas when the focused keyboard proxy loses its last marker', () => {
+    const view = render(panel([node('one')]));
+    const keyboard = view.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!;
+    const canvas = view.getByRole('img', { name: 'Global Topology' });
+    keyboard.focus();
+    expect(document.activeElement).toBe(keyboard);
+    view.rerender(panel([]));
+    expect(keyboard.hidden).toBe(true);
+    expect(document.activeElement).toBe(canvas);
+  });
+
   it('vibrates only for trusted released touch hits, not drags or blank releases', () => {
     const vibrate = vi.fn();
     vi.stubGlobal('navigator', { maxTouchPoints: 1, vibrate });
@@ -317,7 +367,8 @@ describe('WorldMapPanel', () => {
     expect(vibrate).toHaveBeenCalledTimes(1);
   });
 
-  it('uses the native switch proxy for a trusted touch hit when vibration is unavailable', () => {
+  it('returns focus to the exposed canvas after the simulated Safari touch sheet closes', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     Object.defineProperty(HTMLInputElement.prototype, 'switch', {
       configurable: true,
       get(this: HTMLInputElement) {
@@ -329,15 +380,45 @@ describe('WorldMapPanel', () => {
       },
     });
     vi.stubGlobal('navigator', { maxTouchPoints: 1, vibrate: undefined });
-    const view = render(panel([node('native-touch')]));
-    const canvas = view.container.querySelector<HTMLCanvasElement>('#world-map-canvas')!;
-    const input = view.container.querySelector<HTMLInputElement>('.sg-tactile-switch')!;
-    fireEvent(canvas, trustedPointer('pointerdown', 415, 264));
-    fireEvent(canvas, trustedPointer('pointerup', 415, 264));
-    const click = trustedPointer('click', 415, 264);
-    fireEvent(canvas, click);
-    expect(click.defaultPrevented).toBe(false);
-    expect(input.hasAttribute('switch')).toBe(true);
+    const onSelect = vi.fn();
+    const view = render(<div id="sg-stage" data-ios-safari="true" data-mobile-app="true">
+      <header><input id="search-input" /></header>
+      <main>{panel([node('native-touch')], onSelect)}</main>
+      <dialog id="detail-modal"><div><button autofocus>Detail</button></div></dialog>
+    </div>);
+    const stage = view.container.querySelector<HTMLElement>('#sg-stage')!;
+    const canvas = view.getByRole('img', { name: 'Global Topology' });
+    const rect = canvas.getBoundingClientRect();
+    const rects = Object.assign([rect], { item: (index: number) => index === 0 ? rect : null });
+    vi.spyOn(canvas, 'getClientRects').mockReturnValue(rects);
+    expect(rect.width).toBeGreaterThan(0);
+    const input = stage.querySelector<HTMLInputElement>('.sg-tactile-switch')!;
+    const dialog = stage.querySelector('dialog')!;
+    const field = dialog.querySelector('button')!;
+    const lifecycle = createDialogLifecycle({ dialog, panel: field.parentElement!, initialFocus: () => field });
+    onSelect.mockImplementation((_uuid: string, invoker: HTMLElement) => lifecycle.present(invoker));
+    try {
+      expect(input.getAttribute('aria-hidden')).toBe('true');
+      expect(input.tabIndex).toBe(-1);
+      expect(input.hasAttribute('switch')).toBe(true);
+      fireEvent(canvas, trustedPointer('pointerdown', 415, 264));
+      fireEvent(canvas, trustedPointer('pointerup', 415, 264));
+      const click = trustedPointer('click', 415, 264);
+      fireEvent(canvas, click);
+      expect(click.defaultPrevented).toBe(false);
+      const row = stage.querySelector<HTMLButtonElement>('[data-pick-node="native-touch"]')!;
+      fireEvent.click(row);
+      expect(onSelect).toHaveBeenCalledWith('native-touch', canvas);
+      expect(document.activeElement).toBe(field);
+      expect(stage.querySelector('main')!.inert).toBe(true);
+      lifecycle.dismiss();
+      act(() => { vi.advanceTimersByTime(420); });
+      expect(dialog.open).toBe(false);
+      expect(stage.querySelector('main')!.inert).toBe(false);
+      expect(document.activeElement).toBe(canvas);
+    } finally {
+      lifecycle.dispose();
+    }
   });
 
   it('opens the cluster on first hover and keeps pinned state distinct from hover state', () => {
@@ -531,6 +612,46 @@ describe('WorldMapPanel', () => {
     expect(view.container.querySelector('#map-keyboard-label')?.textContent).toContain('inserted');
   });
 
+  it.each(['none', 'menu', 'sheet'])('keeps focus on the moved map row unless the %s overlay takes it', (overlay) => {
+    const nodes = [node('a', { cpu: 40 }), node('b', { cpu: 30 }), node('c', { cpu: 20 })];
+    const page = (fleet: NormalizedNode[]) => <div id="sg-stage">
+      <button id="menu-item">Menu item</button>
+      {panel(fleet, vi.fn(), 'cluster')}
+      <dialog open={overlay === 'sheet'}><button id="sheet-item">Sheet item</button></dialog>
+    </div>;
+    const view = render(page(nodes));
+    const keyboard = view.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!;
+    keyboard.focus();
+    fireEvent.keyDown(keyboard, { key: 'Enter' });
+    const list = view.container.querySelector<HTMLElement>('[data-map-tip-list]')!;
+    const row = list.querySelector<HTMLButtonElement>('[data-pick-node="c"]')!;
+    const overlayItem = view.container.querySelector<HTMLButtonElement>(`#${overlay}-item`);
+    row.focus();
+    expect(Array.from(list.children, (child) => child.getAttribute('data-pick-node'))).toEqual(['a', 'b', 'c']);
+    const insertBefore = list.insertBefore.bind(list);
+    let movedFocusedRow = false;
+    vi.spyOn(list, 'insertBefore').mockImplementation((child, before) => {
+      if (child === row && document.activeElement === row) {
+        // happy-dom does not model the focus loss on a browser's move.
+        row.blur();
+        expect(document.activeElement).toBe(document.body);
+        overlayItem?.focus();
+        movedFocusedRow = true;
+      }
+      return insertBefore(child, before);
+    });
+    if (overlay === 'menu') activePopover.value = 'sort';
+    try {
+      view.rerender(page([nodes[0]!, nodes[1]!, { ...nodes[2]!, cpu: 60 }]));
+      expect(movedFocusedRow).toBe(true);
+      expect(list.firstElementChild).toBe(row);
+      expect(Array.from(list.children, (child) => child.getAttribute('data-pick-node'))).toEqual(['c', 'a', 'b']);
+      expect(document.activeElement).toBe(overlayItem ?? row);
+    } finally {
+      activePopover.value = null;
+    }
+  });
+
   it('renders complete online and offline snapshots and a globe for mixed-region clusters', () => {
     const online = node('snapshot', { cpu: 21.25, netOut: 1 });
     const view = render(panel([online]));
@@ -577,6 +698,7 @@ describe('WorldMapPanel', () => {
     expect(ResizeObserverStub.instances[0]?.disconnect).toHaveBeenCalled();
     expect(removeWindowListener).toHaveBeenCalledWith('resize', expect.any(Function));
     expect(removeWindowListener).toHaveBeenCalledWith('scroll', expect.any(Function), true);
-    expect(removeDocumentListener).toHaveBeenCalledWith('pointerdown', expect.any(Function), true);
+    expect(removeDocumentListener).toHaveBeenCalledWith('click', expect.any(Function), true);
+    expect(removeDocumentListener).toHaveBeenCalledWith('keydown', expect.any(Function));
   });
 });

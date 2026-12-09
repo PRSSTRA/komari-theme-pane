@@ -1,5 +1,3 @@
-import { useEffect } from 'preact/hooks';
-
 type GestureMode = 'idle' | 'pending' | 'scroll' | 'drag' | 'ignore';
 type Sample = { readonly y: number; readonly time: number };
 
@@ -363,12 +361,4 @@ export function attachSheetSwipeDismiss(
     stopInput();
     cancelGesture();
   } };
-}
-
-export function useSheetSwipeDismiss(options: SheetSwipeDismissOptions | null): void {
-  useEffect(() => {
-    if (!options) return undefined;
-    const controller = attachSheetSwipeDismiss(options);
-    return () => controller.dispose();
-  }, [options]);
 }

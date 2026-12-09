@@ -15,9 +15,7 @@ import {
   readSiteMobileWordmarkDefault,
   readStoredAppearance,
   readStoredLanguage,
-  restoreSiteDisplayDefaults,
   writePreferences,
-  writeSiteDisplayDefaults,
   type PreferenceStorage,
 } from '../src/core/preferences';
 import { I18N, bilingual, t } from '../src/core/i18n';
@@ -87,7 +85,7 @@ describe('preferences', () => {
     expect(pickDisplayPreferences({ refresh_interval: '0' })).toEqual({ refresh_interval: 0 });
   });
 
-  it('maps managed card and density values in both directions', () => {
+  it('maps the host defaults to the visitor display preferences', () => {
     const defaults = readSiteDisplayDefaults({
       default_view: 'cards',
       default_density: 'standard',
@@ -110,17 +108,6 @@ describe('preferences', () => {
       show_hero_wordmark: false,
       mobile_overview_inline: false,
     });
-    expect(writeSiteDisplayDefaults(defaults)).toEqual({
-      default_view: 'cards',
-      default_density: 'standard',
-      default_refresh_interval: 10,
-      default_show_map: false,
-      default_show_network: false,
-      default_show_events: true,
-      default_show_terminator: false,
-      default_show_wordmark: false,
-      default_mobile_overview_inline: false,
-    });
   });
 
   it('merges built-ins, site defaults, and visitor overrides in priority order', () => {
@@ -142,19 +129,6 @@ describe('preferences', () => {
     expect(mergeDisplayPreferences(site, { show_hero_wordmark: false }, true, true).show_hero_wordmark).toBe(false);
     expect(readSiteMobileWordmarkDefault({})).toBe(false);
     expect(readSiteMobileWordmarkDefault({ default_mobile_show_wordmark: true })).toBe(true);
-  });
-
-  it('restores site defaults by clearing visitor overrides', () => {
-    writePreferences({ displayOverrides: { view: 'card', show_world_map: true } }, storage);
-    const restored = restoreSiteDisplayDefaults(
-      { view: 'table', show_world_map: false },
-      false,
-      false,
-      storage,
-    );
-    expect(restored.view).toBe('table');
-    expect(restored.show_world_map).toBe(false);
-    expect(readPreferences(storage).displayOverrides).toEqual({});
   });
 
   it('synchronizes appearance and language with legacy storage keys', () => {
@@ -412,8 +386,6 @@ function makeNode(overrides: Partial<NormalizedNode> = {}): NormalizedNode {
     ramTotal: 1,
     diskUsed: 0,
     diskTotal: 0,
-    swapUsed: 0,
-    swapTotal: 0,
     swapUsedGB: 0,
     swapTotalGB: 0,
     netIn: 0,

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { drawNetworkSlats, networkColumnAtX, resizeNetworkCanvas, type NetworkSlatsHover, type NetworkSlatsMeta } from '../../canvas/network-slats';
+import { drawNetworkSlats, networkColumnAtX, networkValueTickTops, resizeNetworkCanvas, type NetworkSlatsHover, type NetworkSlatsMeta } from '../../canvas/network-slats';
 import { formatRate, formatRateParts, formatTrafficGB } from '../../core/format';
 import { bilingual } from '../../core/i18n';
 import type { LangCode, LiveNetworkFrame, NormalizedNode, ResolvedTheme } from '../../core/types';
@@ -45,9 +45,9 @@ function compactRate(mebibytes: number): string {
 }
 
 function buildAxis(meta: NetworkSlatsMeta, topClearY: number, downHeaderHeight: number): NetworkAxis {
-  const upMaxTop = Math.max(topClearY, meta.upBarTopY - 11);
-  const downClear = meta.downHeaderY + Math.max(18, downHeaderHeight + 2);
-  const downMaxTop = Math.max(downClear, meta.downBarTopY - 11);
+  const [upMaxTop, upMidTop] = networkValueTickTops(meta.upBarTopY, meta.upBarMidY, topClearY);
+  const [downMaxTop, downMidTop] = networkValueTickTops(meta.downBarTopY, meta.downBarMidY,
+    meta.downHeaderY + Math.max(18, downHeaderHeight + 2));
   const axis = {
     upMax: compactRate(meta.upMax),
     upMid: compactRate(meta.upMax * 0.5),
@@ -56,11 +56,11 @@ function buildAxis(meta: NetworkSlatsMeta, topClearY: number, downHeaderHeight: 
     start: meta.startLabel,
     end: meta.endLabel,
     upMaxTop,
-    upMidTop: Math.max(upMaxTop + 13, meta.upBarMidY - 11),
+    upMidTop,
     upTimeTop: Math.round(meta.upBaseLineY + 7),
     downHeaderTop: meta.downHeaderY,
     downMaxTop,
-    downMidTop: Math.max(downMaxTop + 13, meta.downBarMidY - 11),
+    downMidTop,
     downTimeTop: Math.round(meta.downBaseLineY + 7),
     rightInset: meta.width - meta.guideEndX,
   };

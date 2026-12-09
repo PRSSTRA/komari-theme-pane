@@ -200,9 +200,8 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
         const load = layer.history && isLoadHistory(layer.history) ? layer.history : undefined;
         const sample = load?.sample(count, model.node.ramTotal * 1024 ** 3);
         sampleRef.current = { load: sample };
-        meta = dormant || !sample
-          ? drawDetailSlats(context, { ...geometry, mode: 'load', dormant: true, sample })
-          : drawDetailSlats(context, { ...geometry, mode: 'load', dormant: false, sample });
+        const plot = !dormant && sample ? { sample, dormant: false as const } : { dormant: true as const };
+        meta = drawDetailSlats(context, { ...geometry, mode: 'load', ...plot });
       } else {
         const currentPing = layer.history && !isLoadHistory(layer.history) ? layer.history : undefined;
         const series = currentPing && layer.valid ? currentPing.sample(count).series : [];

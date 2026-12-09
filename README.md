@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/PRSSTRA/komari-theme-pane/releases"><img src="https://img.shields.io/badge/version-v1.0.5-18181b?style=flat-square" alt="Version v1.0.5"></a>
+  <a href="https://github.com/PRSSTRA/komari-theme-pane/releases"><img src="https://img.shields.io/badge/version-v1.0.6-18181b?style=flat-square" alt="Version v1.0.6"></a>
   <a href="https://github.com/deeplethe/solid-glass"><img src="https://img.shields.io/badge/Solid%20Glass-3--Tier%20Materiality-3f3f46?style=flat-square" alt="Solid Glass 3-Tier Materiality"></a>
   <a href="https://github.com/komari-monitor/komari"><img src="https://img.shields.io/badge/Komari%20Monitor-Theme-52525b?style=flat-square" alt="Komari Monitor Theme"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-63ba89?style=flat-square" alt="License MIT"></a>
@@ -19,7 +19,7 @@
 
 ![Komari Pane dark and light desktop dashboard alongside mobile responsive view](./preview.png)
 
-**Komari Pane** is built with vanilla JavaScript, Vite, Tailwind CSS v4, and the **Solid Glass** design system for [Komari Monitor](https://github.com/komari-monitor/komari). It brings global node status, real-time network throughput, event alerts, and historical load and Ping charts into a single dark/light adaptive panel across desktop and mobile viewports.
+**Komari Pane** is built with TypeScript, Preact, Vite, Tailwind CSS v4, and the **Solid Glass** design system for [Komari Monitor](https://github.com/komari-monitor/komari). It brings global node status, real-time network throughput, event alerts, and historical load and Ping charts into a single dark/light adaptive panel across desktop and mobile viewports.
 
 ## Highlights
 
@@ -51,7 +51,7 @@
 
 ### Option 2: Manual Upload from GitHub Releases
 
-1. Download the packaged release archive `komari-theme-pane-<version>.zip` (for example, `komari-theme-pane-1.0.5.zip`) from [GitHub Releases](https://github.com/PRSSTRA/komari-theme-pane/releases).
+1. Download the packaged release archive `komari-theme-pane-<version>.zip` from [GitHub Releases](https://github.com/PRSSTRA/komari-theme-pane/releases).
    Do not download GitHub's auto-generated `Source code (zip)` or `Source code (tar.gz)` archives, and do not extract the ZIP.
 2. Sign in to your Komari Monitor admin panel and open **Theme Management**.
 3. Upload the ZIP archive and activate **Pane**.
@@ -102,7 +102,7 @@ npm run verify
 npm run package
 ```
 
-`npm run package` outputs `temp/komari-theme-pane-<version>.zip` (for example, `temp/komari-theme-pane-1.0.5.zip`), ready to upload in Komari Admin.
+`npm run package` outputs `temp/komari-theme-pane-<version>.zip` (for example, `temp/komari-theme-pane-1.0.6.zip`), ready to upload in Komari Admin.
 
 To run the local dev server proxied against a reachable Komari instance:
 

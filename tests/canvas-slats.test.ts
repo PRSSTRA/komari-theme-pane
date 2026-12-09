@@ -1,27 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCubicBezier, invertEasing, sgSmoothstep } from '../src/canvas/easing';
-import { EFFECT_META, LOADING_EFFECTS, normalizeEffect } from '../src/canvas/loading-effects';
+import { EFFECT_META } from '../src/canvas/loading-effects';
+import { LOADING_EFFECTS, normalizeLoadingEffect } from '../src/core/preference-values';
+import { fadeDetailSlats } from '../src/canvas/detail-dormant';
+import { fadeNetworkSlats } from '../src/canvas/network-slats';
 import {
   GLOBAL_MIN_DWELL_MS,
   LOADING_INDICATOR_DELAY_MS,
-  createEmbeddedLoader,
   createGlobalLoader,
   mountLoadingEffectPreviews,
 } from '../src/canvas/loading-controller';
-import { applyDestinationOutVignettes, type EasedVignette } from '../src/canvas/slats';
-
-const vignette: EasedVignette = {
-  x0: 0,
-  y0: 0,
-  x1: 20,
-  y1: 0,
-  rgb: '0, 0, 0',
-  maximumAlpha: 0.5,
-  rectX: 0,
-  rectY: 0,
-  rectWidth: 20,
-  rectHeight: 10,
-};
+const fadePaths = [
+  ['network', 5, (context: CanvasRenderingContext2D) => fadeNetworkSlats(context, {
+    width: 160, height: 200, upBarTopY: 45, upBaseLineY: 85,
+    downHeaderY: 108, downBarTopY: 125, downBaseLineY: 175,
+  }, 'dark')],
+  ['detail', 4, (context: CanvasRenderingContext2D) => fadeDetailSlats(context, 160, 200, 60, 170, 'dark')],
+] as const;
 
 class ResizeObserverStub implements ResizeObserver {
   static instances: ResizeObserverStub[] = [];
@@ -85,23 +80,23 @@ describe('loading effects', () => {
   it('normalizes every supported effect and falls back to drive', () => {
     expect(LOADING_EFFECTS).toEqual(['drive', 'blade', 'radar', 'ripple', 'chart', 'telemetry']);
     for (const effect of LOADING_EFFECTS) {
-      expect(normalizeEffect(effect.toUpperCase())).toBe(effect);
+      expect(normalizeLoadingEffect(effect.toUpperCase())).toBe(effect);
       expect(EFFECT_META[effect].periodMs).toBeGreaterThan(0);
     }
-    expect(normalizeEffect('unknown')).toBe('drive');
-    expect(normalizeEffect(null)).toBe('drive');
+    expect(normalizeLoadingEffect('unknown')).toBe('drive');
+    expect(normalizeLoadingEffect(null)).toBe('drive');
   });
 });
 
 describe('destination-out vignettes', () => {
-  it('uses save, destination-out, vignette fill, and restore in strict order', () => {
+  it.each(fadePaths)('composites all %s fades before restoring the context', (_name, count, fade) => {
     const calls: string[] = [];
     const addColorStop = vi.fn();
     const context = {
       save: () => calls.push('save'),
       restore: () => calls.push('restore'),
       createLinearGradient: () => {
-        calls.push('fillEasedVignette');
+        calls.push('gradient');
         return { addColorStop };
       },
       set fillStyle(_value: string | CanvasGradient) {},
@@ -110,16 +105,16 @@ describe('destination-out vignettes', () => {
         calls.push(value);
       },
     } as unknown as CanvasRenderingContext2D;
-    applyDestinationOutVignettes(context, [vignette]);
-    expect(calls).toEqual(['save', 'destination-out', 'fillEasedVignette', 'restore']);
-    expect(addColorStop.mock.calls).toEqual([
-      [0, 'rgba(0, 0, 0, 0.500)'], [0.22, 'rgba(0, 0, 0, 0.390)'],
-      [0.48, 'rgba(0, 0, 0, 0.220)'], [0.72, 'rgba(0, 0, 0, 0.080)'],
-      [0.88, 'rgba(0, 0, 0, 0.018)'], [1, 'rgba(0, 0, 0, 0.000)'],
+    fade(context);
+    expect(calls).toEqual(['save', 'destination-out', ...Array<string>(count).fill('gradient'), 'restore']);
+    expect(addColorStop.mock.calls.slice(0, 6)).toEqual([
+      [0, 'rgba(0, 0, 0, 0.380)'], [0.22, 'rgba(0, 0, 0, 0.296)'],
+      [0.48, 'rgba(0, 0, 0, 0.167)'], [0.72, 'rgba(0, 0, 0, 0.061)'],
+      [0.88, 'rgba(0, 0, 0, 0.013)'], [1, 'rgba(0, 0, 0, 0.000)'],
     ]);
   });
 
-  it('restores the context when vignette drawing throws', () => {
+  it.each(fadePaths)('restores the %s context when vignette drawing throws', (_name, _count, fade) => {
     const restore = vi.fn();
     const context = {
       save: vi.fn(),
@@ -127,7 +122,7 @@ describe('destination-out vignettes', () => {
       createLinearGradient: () => { throw new Error('gradient failed'); },
       set globalCompositeOperation(_value: GlobalCompositeOperation) {},
     } as unknown as CanvasRenderingContext2D;
-    expect(() => applyDestinationOutVignettes(context, [vignette])).toThrow('gradient failed');
+    expect(() => fade(context)).toThrow('gradient failed');
     expect(restore).toHaveBeenCalledOnce();
   });
 });
@@ -279,18 +274,6 @@ describe('loading controllers', () => {
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(1000);
     expect(animationFrame).toHaveBeenCalledTimes(1);
-  });
-
-  it('never reveals an embedded loader after it is destroyed', () => {
-    const host = document.createElement('div');
-    document.body.append(host);
-    const loader = createEmbeddedLoader(host);
-    loader.start('telemetry');
-    loader.destroy();
-    vi.advanceTimersByTime(LOADING_INDICATOR_DELAY_MS);
-    expect(host.hidden).toBe(true);
-    expect(animationFrame).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('keeps click focus idle but lets focus-visible drive the preview', () => {

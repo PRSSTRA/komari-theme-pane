@@ -1,7 +1,8 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { mountLoadingEffectPreviews } from '../../canvas/loading-controller';
-import { EFFECT_META, LOADING_EFFECTS } from '../../canvas/loading-effects';
+import { EFFECT_META } from '../../canvas/loading-effects';
+import { LOADING_EFFECTS } from '../../core/preference-values';
 import { formatRefreshBadge } from '../../core/format';
 import { bilingual, t } from '../../core/i18n';
 import { pinSaveFailure, saveFeaturedNodes } from '../../core/featured-nodes';

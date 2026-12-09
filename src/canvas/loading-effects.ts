@@ -18,15 +18,6 @@ export interface EffectMeta {
   readonly en: string;
 }
 
-export const LOADING_EFFECTS = [
-  'drive',
-  'blade',
-  'radar',
-  'ripple',
-  'chart',
-  'telemetry',
-] as const satisfies readonly LoadingEffect[];
-
 export const EFFECT_META: Readonly<Record<LoadingEffect, EffectMeta>> = {
   drive: { periodMs: 1650, midPhase: invertEasing(EASE_DRIVE, 0.48), isChart: false, zh: '人字波前扫光', en: 'Chevron Drive Sweep' },
   blade: { periodMs: 1550, midPhase: invertEasing(EASE_BLADE, 0.48), isChart: false, zh: '斜切光刃扫光', en: 'Diagonal Glass Blade' },
@@ -35,11 +26,6 @@ export const EFFECT_META: Readonly<Record<LoadingEffect, EffectMeta>> = {
   chart: { periodMs: 1900, midSec: 1.45, isChart: true, zh: '流量柱状波', en: 'Traffic Bar Stream' },
   telemetry: { periodMs: 1900, midSec: 1.45, isChart: true, zh: '双轨负载波', en: 'Dual Load Waveform' },
 };
-
-export function normalizeEffect(effect: unknown): LoadingEffect {
-  const normalized = typeof effect === 'string' ? effect.toLowerCase() : 'drive';
-  return LOADING_EFFECTS.find((candidate) => candidate === normalized) ?? 'drive';
-}
 
 interface SlatCell {
   readonly column: number;

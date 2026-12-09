@@ -6,7 +6,7 @@ export interface IconDefinition {
   readonly strokeWidth?: number;
 }
 
-export const ICON_PATHS = {
+const ICON_PATHS = {
   'chevron-down': { body: '<path d="m6 9 6 6 6-6"/>' },
   moon: { body: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>' },
   sun: {

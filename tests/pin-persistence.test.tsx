@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
-import { bootstrap, captureThemeSettingsWrite, resetStoreForTest, setLoggedIn } from '../src/core/store';
+import { bootstrap, captureThemeSettingsWrite, confirmAuthorization, resetStoreForTest, signOut } from '../src/core/store';
 
 const ids = ['a', 'b', 'c'];
 const rawNodes = ids.map((uuid) => ({ uuid, name: `Node ${uuid.toUpperCase()}`, region: 'JP' }));
@@ -141,10 +141,10 @@ describe('pin persistence across dashboard entry points', () => {
     fireEvent.click(container.querySelector<HTMLElement>('[data-unpin-node="b"]')!);
     expect(container.querySelector('[data-unpin-node="b"]')).toBeNull();
     signInAs(false);
-    act(() => setLoggedIn(false));
+    act(signOut);
     if (reauthenticate) {
       signInAs(true);
-      act(() => setLoggedIn(true));
+      await act(async () => { await confirmAuthorization(); });
       await waitFor(() => expect(container.querySelector('[data-unpin-node="a"]')).not.toBeNull());
     }
     const write = captureThemeSettingsWrite();
@@ -168,7 +168,7 @@ describe('pin persistence across dashboard entry points', () => {
     fireEvent.click(container.querySelector<HTMLElement>('[data-unpin-node="a"]')!);
     await waitFor(() => expect(fetcher.mock.calls.slice(before).some(([path]) => path === '/api/public')).toBe(true));
     signInAs(false);
-    act(() => setLoggedIn(false));
+    act(signOut);
     await act(async () => {
       pending.resolve(ok({ theme: 'pane', theme_settings: { featured_nodes: JSON.stringify(ids) } }));
       expect(await captureThemeSettingsWrite()({})).toBe(false);

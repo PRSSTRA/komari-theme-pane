@@ -36,11 +36,10 @@ export interface MapHit {
   readonly yPct: number;
 }
 
-export interface WorldMapRenderOptions {
+interface WorldMapRenderOptions {
   readonly width: number;
   readonly height: number;
-  readonly nodes: readonly NormalizedNode[];
-  readonly activeNodeIds: ReadonlySet<string>;
+  readonly clusters: readonly MapCluster[];
   readonly overlapMode: MapOverlapMode;
   readonly isLight: boolean;
   readonly showTerminator: boolean;
@@ -138,8 +137,7 @@ export function renderWorldMap(
     options.showTerminator,
     options.nowMs,
   );
-  const clusters = buildMapClusters(options.nodes, options.activeNodeIds, options.overlapMode);
-  const { cells, hits } = assignServerCells(field, clusters, options.overlapMode, options.isLight);
+  const { cells, hits } = assignServerCells(field, options.clusters, options.overlapMode, options.isLight);
   drawPatternField(context, field, cells, options);
   drawFocusRings(context, hits, options);
   return hits;

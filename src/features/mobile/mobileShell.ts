@@ -1,5 +1,4 @@
 import type { MobileTab } from '../../core/types';
-import { createDialogLifecycle, type DialogLifecycleController } from './dialogLifecycle';
 import { createDockScrollState } from './dockScrollState';
 
 export const MOBILE_APP_QUERY = '(pointer: coarse) and (max-width: 767px)';
@@ -31,16 +30,8 @@ export interface MobileShellController {
   readonly setOverviewMode: (mode: MobileOverviewMode) => void;
   readonly setHasHero: (hasHero: boolean) => void;
   readonly setDockHidden: (hidden: boolean, options?: DockVisibilityOptions) => void;
-  readonly trackSheet: (sheet: HTMLDialogElement, invoker?: HTMLElement | null) => void;
-  readonly openSheet: (sheet: HTMLDialogElement, invoker?: HTMLElement | null) => void;
-  readonly closeSheet: (sheet: HTMLDialogElement) => void;
   readonly dispose: () => void;
 }
-
-type SheetRecord = {
-  controller: DialogLifecycleController;
-  invoker: HTMLElement | null;
-};
 
 function restoreAttribute(element: Element, name: string, value: string | null): void {
   if (value === null) element.removeAttribute(name);
@@ -68,7 +59,6 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
   const initialDockRevealed = dock?.getAttribute('data-dock-revealed') ?? null;
   const initialDockEdge = dock?.getAttribute('data-dock-edge') ?? null;
   const initialIOSSafari = stage.getAttribute('data-ios-safari');
-  const sheets = new Map<HTMLDialogElement, SheetRecord>();
   let mobile = media?.matches ?? target.innerWidth <= 767;
   let tab: MobileTab = options.tab ?? 'nodes';
   let overviewMode: MobileOverviewMode = options.overviewMode ?? 'tab';
@@ -93,10 +83,6 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
     stage.dataset.mobileTab = tab;
     stage.dataset.mobileOverview = overviewMode;
   };
-  const scrollToTop = (): void => {
-    const reducedMotion = target.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    target.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
-  };
   const setMode = (next: boolean): void => {
     const changed = next !== mobile || stage.dataset.mobileApp !== String(next);
     mobile = next;
@@ -117,7 +103,7 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
     tab = resolved;
     syncStageContract();
     setDockHidden(false, { fast: true });
-    if (changed) scrollToTop();
+    if (changed) target.scrollTo({ top: 0, behavior: 'instant' });
   };
   const setOverviewMode = (next: MobileOverviewMode): void => {
     overviewMode = next;
@@ -195,36 +181,6 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
     }
   };
 
-
-  const ensureSheet = (sheet: HTMLDialogElement, invoker?: HTMLElement | null): SheetRecord => {
-    const tracked = sheets.get(sheet);
-    if (tracked) {
-      if (invoker !== undefined) tracked.invoker = invoker;
-      return tracked;
-    }
-    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const record: SheetRecord = {
-      invoker: invoker === undefined ? active : invoker,
-      controller: createDialogLifecycle({
-        dialog: sheet,
-        panel: sheet.firstElementChild instanceof HTMLElement ? sheet.firstElementChild : sheet,
-        stage,
-      }),
-    };
-    sheets.set(sheet, record);
-    return record;
-  };
-  const trackSheet = (sheet: HTMLDialogElement, invoker?: HTMLElement | null): void => {
-    ensureSheet(sheet, invoker);
-  };
-  const openSheet = (sheet: HTMLDialogElement, invoker?: HTMLElement | null): void => {
-    const record = ensureSheet(sheet, invoker);
-    record.controller.present(invoker === undefined ? record.invoker : invoker);
-  };
-  const closeSheet = (sheet: HTMLDialogElement): void => {
-    sheets.get(sheet)?.controller.dismiss();
-  };
-
   media?.addEventListener('change', onMediaChange);
   target.addEventListener('resize', onResize, { passive: true });
   target.addEventListener('scroll', dockScroll.onScroll, { passive: true });
@@ -267,8 +223,6 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
     if (transitionFrame !== null) target.cancelAnimationFrame(transitionFrame);
     resizeFrame = null;
     transitionFrame = null;
-    for (const record of sheets.values()) record.controller.dispose();
-    sheets.clear();
     restoreAttribute(stage, 'data-mobile-app', initialMobile);
     restoreAttribute(stage, 'data-mobile-tab', initialTab);
     restoreAttribute(stage, 'data-mobile-overview', initialOverview);
@@ -289,9 +243,6 @@ export function createMobileShell(options: MobileShellOptions): MobileShellContr
     setOverviewMode,
     setHasHero,
     setDockHidden,
-    trackSheet,
-    openSheet,
-    closeSheet,
     dispose,
   };
 }

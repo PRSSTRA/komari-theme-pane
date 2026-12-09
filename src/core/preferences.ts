@@ -7,10 +7,10 @@ import type {
   RawThemeSettings,
   SiteManagedSettings,
 } from './types';
+import { DEFAULT_REFRESH_SECONDS, normalizeLoadingEffect, normalizeRefreshInterval } from './preference-values';
 
 export const PREFERENCES_KEY = 'komari-pane-preferences';
 export const CACHED_LOADING_EFFECT_KEY = 'komari-pane-cached-loading-effect';
-export const DEFAULT_REFRESH_SECONDS = 2;
 export const REFRESH_PRESET_SECONDS = [1, 2, 5, 10, 0] as const;
 
 export const DEFAULT_PREFERENCES: Readonly<DisplayPreferences> = {
@@ -66,8 +66,6 @@ const BOOLEAN_PREFERENCE_KEYS = [
   'mobile_overview_inline',
 ] as const satisfies readonly (keyof DisplayPreferences)[];
 
-const LOADING_EFFECTS = ['drive', 'blade', 'radar', 'ripple', 'chart', 'telemetry'] as const;
-
 type StoredPreferences = Record<string, unknown>;
 export type DisplayPreferenceOverrides = Partial<DisplayPreferences>;
 
@@ -81,18 +79,6 @@ export interface PreferenceChanges {
   mapOverlapMode?: MapOverlapMode;
   appearance?: AppearanceMode;
   lang?: LangCode;
-}
-
-export function normalizeRefreshInterval(value: unknown, fallback: number | null = DEFAULT_REFRESH_SECONDS): number | null {
-  const parsed = typeof value === 'string' && value.trim() ? Number(value) : value;
-  if (typeof parsed !== 'number' || !Number.isInteger(parsed)) return fallback;
-  if (parsed === 0 || (typeof parsed === 'number' && parsed >= 1 && parsed <= 60)) return parsed;
-  return fallback;
-}
-
-export function normalizeLoadingEffect(effect: unknown): LoadingEffect {
-  const key = typeof effect === 'string' ? effect.toLowerCase() : 'drive';
-  return (LOADING_EFFECTS as readonly string[]).includes(key) ? key as LoadingEffect : 'drive';
 }
 
 export function readPreferences(storage: PreferenceStorage | null = browserStorage()): StoredPreferences {
@@ -155,25 +141,6 @@ export function readSiteDisplayDefaults(settings: RawThemeSettings): DisplayPref
   });
 }
 
-export function writeSiteDisplayDefaults(defaults: DisplayPreferenceOverrides): Partial<RawThemeSettings> {
-  const valid = pickDisplayPreferences(defaults);
-  const result: Partial<RawThemeSettings> = {};
-  if (valid.view !== undefined) result.default_view = valid.view === 'card' ? 'cards' : 'table';
-  if (valid.card_density !== undefined) {
-    result.default_density = valid.card_density === 'comfortable' ? 'standard' : valid.card_density;
-  }
-  if (valid.refresh_interval !== undefined) result.default_refresh_interval = valid.refresh_interval;
-  if (valid.show_world_map !== undefined) result.default_show_map = valid.show_world_map;
-  if (valid.show_summary_bar !== undefined) result.default_show_network = valid.show_summary_bar;
-  if (valid.show_event_feed !== undefined) result.default_show_events = valid.show_event_feed;
-  if (valid.show_solar_terminator !== undefined) result.default_show_terminator = valid.show_solar_terminator;
-  if (valid.show_hero_wordmark !== undefined) result.default_show_wordmark = valid.show_hero_wordmark;
-  if (valid.mobile_overview_inline !== undefined) {
-    result.default_mobile_overview_inline = valid.mobile_overview_inline;
-  }
-  return result;
-}
-
 export function readSiteMobileWordmarkDefault(settings: RawThemeSettings): boolean {
   return typeof settings.default_mobile_show_wordmark === 'boolean'
     ? settings.default_mobile_show_wordmark
@@ -195,16 +162,6 @@ export function mergeDisplayPreferences(
           : DEFAULT_PREFERENCES.show_hero_wordmark);
   }
   return merged;
-}
-
-export function restoreSiteDisplayDefaults(
-  siteDefaults: DisplayPreferenceOverrides,
-  mobileAppMode = false,
-  siteMobileWordmarkDefault = false,
-  storage: PreferenceStorage | null = browserStorage(),
-): DisplayPreferences {
-  writePreferences({ displayOverrides: {} }, storage);
-  return mergeDisplayPreferences(siteDefaults, {}, mobileAppMode, siteMobileWordmarkDefault);
 }
 
 export function readCachedLoadingEffect(storage: PreferenceStorage | null = browserStorage()): LoadingEffect {

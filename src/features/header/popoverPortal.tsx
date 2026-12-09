@@ -1,6 +1,8 @@
 import type { ComponentChildren, RefObject } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { activePopover, dismissPopover } from '../../core/store';
+import type { ActivePopover } from '../../core/types';
 import { positionMenu } from '../../ui/floating';
 
 const MOBILE_QUERY = '(pointer: coarse) and (max-width: 767px)';
@@ -24,7 +26,7 @@ interface AnchoredPopoverOptions {
   anchorSelector?: string;
   menuRef: RefObject<HTMLElement>;
   placement: HeaderPopoverPlacement;
-  onDismiss: () => void;
+  onDismiss: (trigger?: HTMLElement) => void;
 }
 
 interface MobilePopoverPortalProps {
@@ -37,6 +39,27 @@ function mobilePopoverActive(): boolean {
   const stageMode = document.getElementById('sg-stage')?.dataset.mobileApp;
   if (stageMode !== undefined) return stageMode === 'true';
   return (window.matchMedia?.(MOBILE_QUERY).matches ?? false) || window.innerWidth <= 767;
+}
+
+export function bindPopoverDismiss(
+  kind: Exclude<ActivePopover, null>,
+  trigger: HTMLElement | null,
+  inside: (target: Node) => boolean,
+): () => void {
+  const outside = (event: Event) => {
+    if (event.target instanceof Node && !inside(event.target)) dismissPopover(kind, null, event.type === 'pointerdown');
+  };
+  const escape = (event: KeyboardEvent) => {
+    if (activePopover.peek() !== kind || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+    event.preventDefault();
+    dismissPopover(kind, trigger);
+  };
+  for (const type of ['pointerdown', 'click']) document.addEventListener(type, outside);
+  document.addEventListener('keydown', escape);
+  return () => {
+    for (const type of ['pointerdown', 'click']) document.removeEventListener(type, outside);
+    document.removeEventListener('keydown', escape);
+  };
 }
 
 export function useMobilePopoverMode(): boolean {
@@ -138,8 +161,7 @@ export function useAnchoredMobilePopover({
       } else if (menu.contains(active)) {
         const items = menu.querySelectorAll<HTMLElement>('button:enabled, input:enabled:not([tabindex="-1"])');
         if (active !== items[event.shiftKey ? 0 : items.length - 1]) return;
-        onDismiss();
-        trigger.focus({ preventScroll: true });
+        onDismiss(trigger);
       }
     };
     const resize = new ResizeObserver(schedule);
@@ -263,7 +285,7 @@ export function MobilePopoverPortal({ children, visible, onDismiss }: MobilePopo
           clearSuppression();
           onDismiss();
         }}
-        onWheel={onDismiss}
+        onWheel={() => onDismiss()}
       />
       {children}
     </>,

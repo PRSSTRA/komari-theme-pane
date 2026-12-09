@@ -29,7 +29,7 @@ function fixed(value: number | undefined, digits: number): string {
   return Number.isFinite(value) ? value!.toFixed(digits) : '—';
 }
 
-export function formatTelemetryEvent(item: TelemetryEventItem, lang: LangCode): string {
+function formatTelemetryEvent(item: TelemetryEventItem, lang: LangCode): string {
   const en = lang === 'en';
   switch (item.type) {
     case 'offline':

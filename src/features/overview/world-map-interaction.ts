@@ -1,5 +1,6 @@
 import type { MapCluster, MapHit } from '../../canvas/world-map-renderer';
 import { hitTestMapCluster, hitTestMapTouch } from '../../canvas/world-map-renderer';
+import { activePopover } from '../../core/store';
 import { supportsNativeTactileSwitch, vibrateTap } from '../../ui/tactile';
 import type {
   TargetedFocusEvent, TargetedKeyboardEvent, TargetedMouseEvent, TargetedPointerEvent,
@@ -33,6 +34,7 @@ interface RefValue<T> { current: T }
 
 interface WorldMapInteractionOptions {
   readonly hitsRef: RefValue<readonly MapHit[]>;
+  readonly drawnSizeRef: RefValue<{ width: number; height: number }>;
   readonly canvasRef: RefValue<HTMLCanvasElement | null>;
   readonly tooltipRef: RefValue<HTMLDivElement | null>;
   readonly keyboardRef: RefValue<HTMLButtonElement | null>;
@@ -54,12 +56,17 @@ function clusterSelection(cluster: MapCluster): TooltipClusterSelection {
 function pointInTriangle(
   point: PointerPoint, first: PointerPoint, second: PointerPoint, third: PointerPoint,
 ): boolean {
-  const area = (left: PointerPoint, middle: PointerPoint, right: PointerPoint): number =>
-    (left.x - right.x) * (middle.y - right.y) - (middle.x - right.x) * (left.y - right.y);
-  const firstSign = area(point, first, second) < 0;
-  const secondSign = area(point, second, third) < 0;
-  const thirdSign = area(point, third, first) < 0;
-  return firstSign === secondSign && secondSign === thirdSign;
+  const x0 = third.x - first.x, y0 = third.y - first.y;
+  const x1 = second.x - first.x, y1 = second.y - first.y;
+  const x2 = point.x - first.x, y2 = point.y - first.y;
+  const dot00 = x0 * x0 + y0 * y0, dot01 = x0 * x1 + y0 * y1, dot02 = x0 * x2 + y0 * y2;
+  const dot11 = x1 * x1 + y1 * y1, dot12 = x1 * x2 + y1 * y2;
+  const denom = dot00 * dot11 - dot01 * dot01;
+  if (Math.abs(denom) < 1e-6) return false;
+  const inv = 1 / denom;
+  const u = (dot11 * dot02 - dot01 * dot12) * inv;
+  const v = (dot00 * dot12 - dot01 * dot02) * inv;
+  return u >= 0 && v >= 0 && u + v <= 1;
 }
 
 function inPointerCorridor(point: PointerPoint, anchor: PointerPoint, rect: DOMRect): boolean {
@@ -77,7 +84,7 @@ function inPointerCorridor(point: PointerPoint, anchor: PointerPoint, rect: DOMR
 
 export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
   const {
-    hitsRef, canvasRef, tooltipRef, keyboardRef, clusters, keyboardCluster, currentIndex,
+    hitsRef, drawnSizeRef, canvasRef, tooltipRef, keyboardRef, clusters, keyboardCluster, currentIndex,
     selection, tooltipInteractive, mobileAppMode, onSelectNode, setSelection, setKeyboardNodeId,
   } = options;
   const hoverTimerRef = useRef<number | null>(null);
@@ -97,8 +104,45 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
   };
   useEffect(() => () => clearHoverTimer(), []);
 
-  const activateCluster = (cluster: MapCluster, keyboard: boolean): void => {
+  const closeSelection = (invoker?: HTMLElement): void => {
+    const current = selectionRef.current;
     clearHoverTimer();
+    selectionRef.current = null;
+    pointerRef.current = hoverAnchorRef.current = null;
+    pointerOverTooltipRef.current = false;
+    const keyboard = keyboardRef.current;
+    const focus = invoker ?? (tooltipRef.current?.contains(document.activeElement)
+      ? current?.keyboard && keyboard && !keyboard.hidden ? keyboard : canvasRef.current : null);
+    focus?.focus({ preventScroll: true });
+    if (current) setSelection(null);
+  };
+
+  useEffect(() => {
+    const closeOutside = (event: MouseEvent): void => {
+      const target = event.target;
+      const canvas = canvasRef.current;
+      if (!selectionRef.current?.pinned || !(target instanceof Node)
+        || canvas?.contains(target) || canvas?.parentElement?.closest('label')?.contains(target)
+        || keyboardRef.current?.contains(target) || tooltipRef.current?.contains(target)) return;
+      closeSelection();
+    };
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !selectionRef.current
+        || activePopover.value || canvasRef.current?.closest('#sg-stage')?.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      closeSelection();
+    };
+    document.addEventListener('click', closeOutside, true);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('click', closeOutside, true);
+      document.removeEventListener('keydown', escape);
+    };
+  }, []);
+
+  const activateCluster = (cluster: MapCluster, keyboard: boolean): void => {
+    if (selectionRef.current?.clusters[0]?.key !== cluster.key) closeSelection();
+    else clearHoverTimer();
     const selected = clusterSelection(cluster);
     setSelection({
       nodeIds: selected.nodeIds,
@@ -111,8 +155,9 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
   };
 
   const localPoint = (clientX: number, clientY: number): readonly [number, number] => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    return [clientX - (rect?.left ?? 0), clientY - (rect?.top ?? 0)];
+    const rect = canvasRef.current!.getBoundingClientRect();
+    const { width, height } = drawnSizeRef.current;
+    return [(clientX - rect.left) * width / rect.width, (clientY - rect.top) * height / rect.height];
   };
 
   const pointerCluster = (point: PointerPoint): MapCluster | null => {
@@ -127,8 +172,8 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
   };
 
   const showHover = (cluster: MapCluster, pointer: PointerPoint): void => {
-    clearHoverTimer();
-    hoverAnchorRef.current = pointer;
+    closeSelection();
+    pointerRef.current = hoverAnchorRef.current = pointer;
     const selected = clusterSelection(cluster);
     setSelection({
       nodeIds: selected.nodeIds,
@@ -153,7 +198,7 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
         ? pointerCluster(pointer) : null;
       if (hit && hit.key === latest.clusters[0]?.key) return;
       if (hit && hit.key === candidateKey && pointer) showHover(hit, pointer);
-      else setSelection(null);
+      else closeSelection();
     }, delay);
   };
 
@@ -186,20 +231,24 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
     } else if (current && tooltipInteractiveRef.current) {
       scheduleHoverEnd(180);
     } else {
-      clearHoverTimer();
-      setSelection(null);
+      closeSelection();
     }
   };
 
   const openDetail = (uuid: string, invoker: HTMLElement): void => {
-    clearHoverTimer();
-    setSelection(null);
-    invoker.focus({ preventScroll: true });
+    closeSelection(invoker);
     onSelectNode(uuid, invoker);
   };
 
-  const onCanvasClick = (event: TargetedMouseEvent<HTMLCanvasElement>): void => {
-    clearHoverTimer();
+  const onCanvasClick = (event: TargetedMouseEvent<HTMLElement>): void => {
+    const target = event.target;
+    const canvas = canvasRef.current;
+    if (!canvas || target !== canvas) {
+      pointerDownRef.current = null;
+      if (target instanceof HTMLInputElement) event.stopPropagation();
+      else event.preventDefault();
+      return;
+    }
     const down = pointerDownRef.current;
     pointerDownRef.current = null;
     const moved = Boolean(down && (down.dragged
@@ -224,28 +273,33 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
       && (pointerEvent.pointerType === 'touch' ? pointerEvent.pointerId === down.id : event.detail > 0));
     if (supportsNativeTactileSwitch() && !tactileTap) event.preventDefault();
     if (!matches) {
-      setSelection(null);
+      closeSelection();
       return;
     }
     event.stopPropagation();
     if (tactileTap) vibrateTap(10);
     if (!touchMode && matches[0]!.nodes.length === 1) {
-      openDetail(matches[0]!.nodes[0]!.uuid, event.currentTarget);
+      openDetail(matches[0]!.nodes[0]!.uuid, canvas);
       return;
     }
     const selectedClusters = matches.map(clusterSelection);
     const nodeIds = [...new Set(selectedClusters.flatMap((cluster) => cluster.nodeIds))];
     const previous = selectionRef.current;
-    const same = previous?.pinned && nodeIds.length === previous.nodeIds.length
-      && nodeIds.every((uuid) => previous.nodeIds.includes(uuid));
-    setSelection(same ? null : {
-      nodeIds,
-      clusters: selectedClusters,
-      interactive: true,
-      pinned: true,
-      touchMode,
-      keyboard: false,
-    });
+    const same = previous?.clusters.length === selectedClusters.length
+      && selectedClusters.every(({ key }) => previous.clusters.some((old) => old.key === key));
+    if (same && previous.pinned) closeSelection();
+    else {
+      if (same) clearHoverTimer();
+      else closeSelection();
+      setSelection({
+        nodeIds,
+        clusters: selectedClusters,
+        interactive: true,
+        pinned: true,
+        touchMode,
+        keyboard: false,
+      });
+    }
   };
 
   const onKeyboard = (event: TargetedKeyboardEvent<HTMLButtonElement>): void => {
@@ -263,8 +317,8 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
     }
     if (nextIndex === null) return;
     event.preventDefault();
-    clearHoverTimer();
-    setSelection(null);
+    if (nextIndex === currentIndex) return;
+    if (selectionRef.current?.keyboard) closeSelection();
     setKeyboardNodeId(clusters[nextIndex]!.nodes[0]!.uuid);
   };
 
@@ -286,10 +340,7 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
     pointerRef.current = null;
     if (selectionRef.current?.pinned || hoverRetained()) return;
     if (tooltipInteractiveRef.current) scheduleHoverEnd(260);
-    else {
-      clearHoverTimer();
-      setSelection(null);
-    }
+    else closeSelection();
   };
 
   const onTooltipBlur = (event: TargetedFocusEvent<HTMLDivElement>): void => {
@@ -301,12 +352,15 @@ export function useWorldMapInteraction(options: WorldMapInteractionOptions) {
 
   return {
     activateCluster,
+    closeSelection,
     onCanvasClick,
     onCanvasPointerDown,
     onCanvasPointerLeave,
     onCanvasPointerMove,
     onCanvasPointerUp,
-    onCanvasPointerCancel: () => { pointerDownRef.current = null; },
+    onCanvasPointerCancel: (event: TargetedPointerEvent<HTMLCanvasElement>) => {
+      if (pointerDownRef.current?.id === event.pointerId) pointerDownRef.current = null;
+    },
     onKeyboard,
     onTooltipBlur,
     onTooltipFocus: clearHoverTimer,

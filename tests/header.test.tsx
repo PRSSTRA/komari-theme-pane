@@ -8,7 +8,7 @@ import {
   lang,
   search,
   resetStoreForTest,
-  setLoggedIn,
+  loggedIn,
   sortBy,
 } from '../src/core/store';
 import { HeroWordmark, HERO_REPLAY_EVENT } from '../src/features/header/HeroWordmark';
@@ -354,7 +354,7 @@ describe('mutually exclusive header popovers', () => {
       .map((entry) => entry.dataset.voSw);
     const guest = ['show_offline_first', 'show_total_traffic', 'show_traffic_bar', 'show_tags', 'show_load_temp'];
     expect(switches()).toEqual(guest);
-    act(() => { setLoggedIn(true); });
+    act(() => { loggedIn.value = true; });
     expect(switches()).toEqual([...guest.slice(0, 2), 'show_pricing', ...guest.slice(2)]);
   });
 
@@ -483,11 +483,11 @@ describe('navbar authentication state', () => {
     expect(activeModal.value).toBe('auth');
     expect(screen.queryByRole('link', { name: 'Komari 管理后台' })).toBeNull();
 
-    setLoggedIn(true);
+    loggedIn.value = true;
     view.rerender(<Navbar />);
     expect(screen.getByRole('link', { name: 'Komari 管理后台' }).getAttribute('href')).toBe('/admin');
     expect(screen.queryByRole('button', { name: /退出/ })).toBeNull();
-    setLoggedIn(false);
+    loggedIn.value = false;
     view.rerender(<Navbar />);
     expect(screen.getByRole('button', { name: '登录 Komari' })).toBeTruthy();
   });

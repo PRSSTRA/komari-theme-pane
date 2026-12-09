@@ -78,46 +78,6 @@ export function fillEasedVignette(
   ctx.fillRect(rectX, rectY, rectWidth, rectHeight);
 }
 
-export interface EasedVignette {
-  readonly x0: number;
-  readonly y0: number;
-  readonly x1: number;
-  readonly y1: number;
-  readonly rgb: string;
-  readonly maximumAlpha: number;
-  readonly rectX: number;
-  readonly rectY: number;
-  readonly rectWidth: number;
-  readonly rectHeight: number;
-}
-
-export function applyDestinationOutVignettes(
-  ctx: CanvasRenderingContext2D,
-  vignettes: readonly EasedVignette[],
-): void {
-  ctx.save();
-  ctx.globalCompositeOperation = 'destination-out';
-  try {
-    for (const vignette of vignettes) {
-      fillEasedVignette(
-        ctx,
-        vignette.x0,
-        vignette.y0,
-        vignette.x1,
-        vignette.y1,
-        vignette.rgb,
-        vignette.maximumAlpha,
-        vignette.rectX,
-        vignette.rectY,
-        vignette.rectWidth,
-        vignette.rectHeight,
-      );
-    }
-  } finally {
-    ctx.restore();
-  }
-}
-
 export interface SlatWave {
   readonly light: number;
   readonly tint: number;

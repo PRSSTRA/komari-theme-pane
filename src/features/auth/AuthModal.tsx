@@ -1,7 +1,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { bilingual } from '../../core/i18n';
-import { login as loginKomari } from '../../core/komari';
+import { authenticateSession } from '../../core/store';
 import type { LangCode } from '../../core/types';
 import { Icon } from '../../ui/icons';
 import { clearTactileError, showTactileError, tactileActivation, vibrateTap } from '../../ui/tactile';
@@ -24,8 +24,7 @@ export interface AuthModalProps {
   readonly lang?: LangCode;
   readonly secure?: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly authenticate?: typeof loginKomari;
-  readonly onAuthenticated?: () => void | Promise<void>;
+  readonly authenticate?: typeof authenticateSession;
 }
 
 const INPUT_CLASS = 'rounded-lg border transition-colors h-9 w-full px-3 text-xs outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
@@ -37,23 +36,19 @@ export function AuthModal({
   lang = 'zh-CN',
   secure = typeof window === 'undefined' || window.isSecureContext !== false,
   onOpenChange,
-  authenticate = loginKomari,
-  onAuthenticated,
+  authenticate = authenticateSession,
 }: AuthModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const fieldsRef = useRef<HTMLDivElement>(null);
   const lifecycleRef = useRef<DialogLifecycleController | null>(null);
-  const wasOpenRef = useRef(false);
   const openRef = useRef(open);
   const onOpenChangeRef = useRef(onOpenChange);
-  const invokerRef = useRef(invoker);
-  const stateRef = useRef<LoginMachineState>(createLoginState());
-  const [state, setState] = useState(stateRef.current);
+  const [state, setState] = useState(createLoginState);
+  const stateRef = useRef(state);
 
   onOpenChangeRef.current = onOpenChange;
   openRef.current = open;
-  invokerRef.current = presentation ? presentation.invoker : invoker;
   const replaceState = (next: LoginMachineState): void => {
     stateRef.current = next;
     setState(next);
@@ -96,12 +91,11 @@ export function AuthModal({
       const mobile = dialog.closest<HTMLElement>('#sg-stage')?.dataset.mobileApp === 'true';
       formRef.current?.querySelector('#auth-user')?.toggleAttribute('autofocus', !mobile);
       formRef.current?.querySelector('#btn-auth-close')?.toggleAttribute('autofocus', mobile);
-      lifecycle.present(invokerRef.current);
-    } else if (wasOpenRef.current) {
-      lifecycle.dismiss();
+      lifecycle.present(presentation ? presentation.invoker : invoker);
+    } else if (dialog.open) {
+      lifecycle.dismiss(stateRef.current.result === 'success');
       clearTactileError(fieldsRef.current ?? dialog);
     }
-    wasOpenRef.current = open;
   }, [open, presentation]);
 
   useEffect(() => {
@@ -113,37 +107,24 @@ export function AuthModal({
 
   const submit: JSX.SubmitEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault();
-    if (!openRef.current || !secure || stateRef.current.submitting) return;
+    if (!openRef.current || !secure || stateRef.current.submissionId !== null) return;
     const fields = fieldsRef.current!;
     clearTactileError(fields);
     const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : null;
     const touched = tactileActivation(submitter);
     const attempt = beginLoginSubmission(stateRef.current);
     replaceState(attempt.state);
-    if (!attempt.accepted || attempt.ticket === null || !attempt.credentials) {
+    const ticket = attempt.state.submissionId;
+    if (!attempt.credentials || ticket === null) {
       showTactileError(fields, touched);
       return;
     }
-    const presentationId = attempt.state.presentationId;
-    const ticket = attempt.ticket;
-    const dialogSessionId = lifecycleRef.current?.sessionId;
     const { status } = await authenticate(attempt.credentials);
-    const isCurrent = () => openRef.current && dialogRef.current?.open
-      && lifecycleRef.current?.sessionId === dialogSessionId
-      && stateRef.current.presentationId === presentationId;
-    const current = isCurrent() && stateRef.current.submissionId === ticket;
-    if (status === 'success') {
-      if (current) {
-        replaceState(resolveLoginSubmission(stateRef.current, ticket, status));
-        if (touched) vibrateTap();
-      }
-      await onAuthenticated?.();
-      if (current && isCurrent()) onOpenChangeRef.current(false);
-      return;
-    }
-    if (!current) return;
+    if (!openRef.current || !dialogRef.current?.open || stateRef.current.submissionId !== ticket) return;
+    if (status === 'success' && touched) vibrateTap();
     const settled = resolveLoginSubmission(stateRef.current, ticket, status);
     replaceState(settled);
+    if (status === 'success') onOpenChangeRef.current(false);
     if (settled.result === status && (status === '2fa_invalid' || status === 'invalid_credentials')) {
       showTactileError(fields, touched);
     }
@@ -193,12 +174,12 @@ export function AuthModal({
           </div>
           <p id="auth-error" role="alert" class="empty:sr-only text-xs text-(--sg-danger)">{formError}</p>
           <p id="auth-status" role="status" class="empty:sr-only text-xs text-muted-foreground">
-            {state.submitting ? bilingual(lang, '正在登录…', 'Signing in…') : ''}
+            {state.submissionId !== null ? bilingual(lang, '正在登录…', 'Signing in…') : ''}
           </p>
         </div>
         <div class="mt-5 flex items-center justify-end gap-2">
           <button id="btn-auth-cancel" type="button" class="rounded-lg border border-transparent inline-flex h-8 items-center justify-center px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onOpenChangeRef.current(false)}>{bilingual(lang, '取消', 'Cancel')}</button>
-          <button id="btn-auth-submit" type="submit" data-tactile="error" disabled={!secure || state.submitting} class="rounded-lg border border-transparent bg-primary text-primary-foreground inline-flex h-8 items-center justify-center gap-1.5 px-3.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+          <button id="btn-auth-submit" type="submit" data-tactile="error" disabled={!secure || state.submissionId !== null} class="rounded-lg border border-transparent bg-primary text-primary-foreground inline-flex h-8 items-center justify-center gap-1.5 px-3.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
             <Icon name="log-in" class="h-3.5 w-3.5" />
             {bilingual(lang, '登录', 'Sign in')}
           </button>

@@ -1,5 +1,6 @@
 import type { LoadingEffect } from '../core/types';
-import { EFFECT_META, buildSlatLayout, drawLoadingEffectFrame, normalizeEffect } from './loading-effects';
+import { normalizeLoadingEffect } from '../core/preference-values';
+import { EFFECT_META, buildSlatLayout, drawLoadingEffectFrame } from './loading-effects';
 import type { SlatLayout } from './loading-effects';
 
 const RETURN_EASE_POWER = 2.4;
@@ -22,7 +23,7 @@ function isFocusVisible(element: HTMLElement): boolean {
   }
 }
 
-export function mountLoadingEffectPreviews(container: HTMLElement): { redrawAll: () => void; destroy: () => void } {
+export function mountLoadingEffectPreviews(container: HTMLElement): { destroy: () => void } {
   const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
   const items: PreviewItem[] = [];
   const draw = (item: PreviewItem): void => {
@@ -104,7 +105,7 @@ export function mountLoadingEffectPreviews(container: HTMLElement): { redrawAll:
   for (const button of container.querySelectorAll<HTMLElement>('[data-loading-effect]')) {
     const canvas = button.querySelector<HTMLCanvasElement>('canvas');
     if (!canvas) continue;
-    const effect = normalizeEffect(button.dataset.loadingEffect);
+    const effect = normalizeLoadingEffect(button.dataset.loadingEffect);
     const meta = EFFECT_META[effect];
     const item = { button, canvas, effect, layout: null, mode: 'idle', hovered: false, focused: false, phase: meta.midPhase ?? 0, seconds: meta.midSec ?? 1.45, velocity: 0, returnStart: 0, returnDistance: 0, returnElapsed: 0, returnDuration: 0, frameId: null, lastTimestamp: 0 } as PreviewItem;
     item.enter = () => { item.hovered = true; update(item); }; item.leave = () => { item.hovered = false; update(item); };
@@ -127,7 +128,7 @@ export function mountLoadingEffectPreviews(container: HTMLElement): { redrawAll:
   const syncMotion = (): void => items.forEach(update);
   motion?.addEventListener('change', syncMotion);
   redrawAll();
-  return { redrawAll, destroy: () => {
+  return { destroy: () => {
     resize?.disconnect(); theme?.disconnect(); motion?.removeEventListener('change', syncMotion);
     for (const item of items) {
       stop(item);

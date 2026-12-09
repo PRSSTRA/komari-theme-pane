@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { bilingual } from '../../core/i18n';
 import {
   activePopover,
+  dismissPopover,
   effectiveSettings,
   lang,
   loggedIn,
@@ -19,6 +20,7 @@ import { Icon, type IconName } from '../../ui/icons';
 import { GlassSwitch } from '../../ui/primitives';
 import { TactileButton } from '../../ui/tactile';
 import {
+  bindPopoverDismiss,
   MobilePopoverPortal,
   useAnchoredMobilePopover,
   useExitPresence,
@@ -70,13 +72,8 @@ function setBooleanPreference(key: BooleanPreference, value: boolean, hasTags: b
   setDisplayPreferences(changes);
 }
 
-function dismissViewOptions() {
-  if (activePopover.value === 'view-options') activePopover.value = null;
-}
-
-function dismissSort() {
-  if (activePopover.value === 'sort') activePopover.value = null;
-}
+const dismissViewOptions = (trigger?: HTMLElement) => dismissPopover('view-options', trigger);
+const dismissSort = (trigger?: HTMLElement) => dismissPopover('sort', trigger);
 
 export function ToolbarControls() {
   const viewRoot = useRef<HTMLDivElement>(null);
@@ -122,33 +119,14 @@ export function ToolbarControls() {
     if (sortOpen && !mobile) {
       sortMenu.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
     }
-    const closeOutside = (event: PointerEvent) => {
-      if (!(event.target instanceof Node)) return;
-      if (
-        !viewRoot.current?.contains(event.target)
-        && !sortRoot.current?.contains(event.target)
-        && !viewMenu.current?.contains(event.target)
-        && !sortMenu.current?.contains(event.target)
-      ) activePopover.value = null;
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      const focusTarget = viewOpen ? viewButton : sortButton;
-      activePopover.value = null;
-      focusTarget?.focus({ preventScroll: true });
-    };
-    document.addEventListener('pointerdown', closeOutside);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('pointerdown', closeOutside);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
+    return bindPopoverDismiss(viewOpen ? 'view-options' : 'sort', viewOpen ? viewButton : sortButton, (target) =>
+      Boolean(viewRoot.current?.contains(target) || sortRoot.current?.contains(target)
+        || viewMenu.current?.contains(target) || sortMenu.current?.contains(target)));
   }, [mobile, sortOpen, viewOpen]);
 
   const selectView = (view: NodeViewMode) => setDisplayPreferences({ view });
   const closeSort = () => {
-    activePopover.value = null;
-    sortRoot.current?.querySelector<HTMLButtonElement>('#sort-select-trigger')?.focus({ preventScroll: true });
+    dismissPopover('sort', sortRoot.current?.querySelector<HTMLButtonElement>('#sort-select-trigger'));
   };
   const chooseSort = (value: SortKey, restoreFocus = true) => {
     sortBy.value = value;

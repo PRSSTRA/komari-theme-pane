@@ -179,7 +179,7 @@ describe('MobileDock', () => {
     expect(onOpenAuth).toHaveBeenCalledWith(auth);
   });
 
-  it('resets scroll and reveals the dock when switching split tabs with reduced-motion support', () => {
+  it('instantly resets scroll and reveals the dock when switching split tabs, regardless of motion preference', () => {
     const stage = document.createElement('div');
     const dock = document.createElement('nav');
     const surface = document.createElement('div');
@@ -199,11 +199,11 @@ describe('MobileDock', () => {
     fireEvent.click(screen.getByRole('button', { name: '概览' }));
     expect(stage.dataset.mobileTab).toBe('overview');
     expect(dock.dataset.dockHidden).toBe('false');
-    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'smooth' });
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'instant' });
     reducedMotion.mockReturnValue({ matches: true } as MediaQueryList);
     view.rerender(<MobileDock tab="overview" overviewMode="tab" onTabChange={shell.setTab} />);
     fireEvent.click(screen.getByRole('button', { name: '节点' }));
-    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'auto' });
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'instant' });
     shell.dispose();
   });
 });
@@ -377,13 +377,15 @@ describe('mobile shell lifecycle', () => {
     media.dispatchEvent(new Event('change'));
     expect(stage.dataset.mobileApp).toBe('true');
 
+    const lifecycle = createDialogLifecycle({ dialog: sheet, panel: sheet, stage });
     invoker.focus();
-    shell.openSheet(sheet, invoker);
+    lifecycle.present(invoker);
     field.focus();
-    shell.closeSheet(sheet);
+    lifecycle.dismiss();
     expect(document.activeElement).toBe(field);
     vi.advanceTimersByTime(420);
     expect(document.activeElement).toBe(invoker);
+    lifecycle.dispose();
 
     shell.setDockHidden(true);
     expect(dock.dataset.dockHidden).toBe('true');
@@ -427,6 +429,96 @@ describe('mobile shell lifecycle', () => {
     lifecycle.dispose();
   });
 
+  it('keeps a newly focused control after native close even when the invoker remains usable', () => {
+    vi.useFakeTimers();
+    const dialog = document.createElement('dialog');
+    const panel = document.createElement('div');
+    const invoker = document.createElement('button');
+    const previous = document.createElement('button');
+    const elsewhere = document.createElement('input');
+    dialog.append(panel);
+    document.body.append(invoker, previous, elsewhere, dialog);
+    vi.spyOn(dialog, 'close').mockImplementation(() => { dialog.open = false; previous.focus(); });
+    const lifecycle = createDialogLifecycle({ dialog, panel });
+    for (const moved of [false, true]) {
+      previous.focus();
+      lifecycle.present(invoker);
+      lifecycle.dismiss();
+      vi.advanceTimersByTime(170);
+      expect(dialog.open).toBe(false);
+      if (moved) elsewhere.focus();
+      dialog.dispatchEvent(new Event('close'));
+      expect(document.activeElement).toBe(moved ? elsewhere : invoker);
+    }
+    lifecycle.dispose();
+  });
+
+  it('keeps the open form across breakpoint reentry and settles a closed show() before opening native', () => {
+    vi.useFakeTimers();
+    const stage = document.createElement('div');
+    stage.innerHTML = '<main><button>Open</button></main><dialog><div><button>Inside</button></div></dialog>';
+    document.body.append(stage);
+    const background = stage.querySelector('main')!;
+    const invoker = background.querySelector('button')!;
+    const dialog = stage.querySelector('dialog')!;
+    const panel = dialog.firstElementChild as HTMLElement;
+    const field = panel.querySelector('button')!;
+    let narrow = false;
+    const media = new EventTarget() as MediaQueryList;
+    Object.defineProperty(media, 'matches', { get: () => narrow });
+    const resize = (mobile: boolean) => { narrow = mobile; media.dispatchEvent(new Event('change')); };
+    const shell = createMobileShell({ stage, mediaQuery: media, isIOSSafari: true });
+    let modal = false;
+    const query = stage.querySelector.bind(stage);
+    vi.spyOn(stage, 'querySelector').mockImplementation((selector) =>
+      selector === 'dialog:modal' ? (modal ? dialog : null) : query(selector));
+    vi.spyOn(dialog, 'showModal').mockImplementation(() => { modal = true; dialog.open = true; });
+    vi.spyOn(dialog, 'close').mockImplementation(() => { modal = false; dialog.open = false; });
+    const lifecycle = createDialogLifecycle({ stage, dialog, panel, initialFocus: () => field });
+    try {
+      lifecycle.present(invoker);
+      resize(true);
+      lifecycle.dismiss();
+      lifecycle.present(invoker);
+      expect(modal).toBe(true);
+      expect(dialog.inert).toBe(false);
+      expect(background.inert).toBe(false);
+      expect(dialog.hasAttribute('aria-modal')).toBe(false);
+      expect(document.activeElement).toBe(field);
+
+      lifecycle.dismiss();
+      vi.runAllTimers();
+      dialog.dispatchEvent(new Event('close'));
+      lifecycle.present(invoker);
+      expect(modal).toBe(false);
+      expect(background.inert).toBe(true);
+      expect(dialog.getAttribute('aria-modal')).toBe('true');
+      resize(false);
+      lifecycle.dismiss();
+      lifecycle.present(invoker);
+      expect(modal).toBe(false);
+      expect(background.inert).toBe(true);
+      expect(document.activeElement).toBe(field);
+
+      lifecycle.dismiss();
+      vi.runAllTimers();
+      expect(dialog.open).toBe(false);
+      lifecycle.present(invoker);
+      dialog.dispatchEvent(new Event('close'));
+      vi.runAllTimers();
+      expect(modal).toBe(true);
+      expect(dialog.open).toBe(true);
+      expect(dialog.inert).toBe(false);
+      expect(background.inert).toBe(false);
+      expect(dialog.hasAttribute('aria-modal')).toBe(false);
+      expect(dialog.style.getPropertyValue('--sg-ios-sheet-vh')).toBe('');
+      expect(document.activeElement).toBe(field);
+    } finally {
+      lifecycle.dispose();
+      shell.dispose();
+    }
+  });
+
   it('uses the iOS show path, viewport variables and reversible background inerting', () => {
     vi.useFakeTimers();
     const viewport = new EventTarget() as VisualViewport;
@@ -436,6 +528,8 @@ describe('mobile shell lifecycle', () => {
       offsetTop: { configurable: true, value: 20 },
     });
     vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('innerHeight', 760);
+    vi.stubGlobal('screen', { height: 860 });
     const stage = document.createElement('div');
     const main = document.createElement('main');
     const dialog = document.createElement('dialog');
@@ -454,20 +548,32 @@ describe('mobile shell lifecycle', () => {
     const show = vi.spyOn(dialog, 'show');
     const showModal = vi.spyOn(dialog, 'showModal');
     const shell = createMobileShell({ stage, mediaQuery: media, isIOSSafari: true });
+    const lifecycle = createDialogLifecycle({ dialog, panel, stage });
     invoker.focus();
-    shell.openSheet(dialog, invoker);
+    lifecycle.present(invoker);
+    const viewportProbe = document.body.lastElementChild!;
+    vi.spyOn(viewportProbe, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0, 850));
     expect(show).toHaveBeenCalledOnce();
     expect(showModal).not.toHaveBeenCalled();
     expect(main.inert).toBe(true);
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(dialog.style.getPropertyValue('--sg-ios-sheet-vh')).toBe('500px');
     expect(dialog.style.getPropertyValue('--sg-ios-sheet-top')).toBe('120px');
-    shell.closeSheet(dialog);
+    expect(dialog.style.getPropertyValue('--sg-ios-sheet-bleed')).toBe('0px');
+    Object.defineProperty(viewport, 'height', { value: 760 });
+    viewport.dispatchEvent(new Event('resize'));
+    expect(dialog.style.getPropertyValue('--sg-ios-sheet-bleed')).toBe('130px');
+    vi.stubGlobal('innerHeight', 850);
+    Object.defineProperty(viewport, 'height', { value: 850 });
+    viewport.dispatchEvent(new Event('resize'));
+    expect(dialog.style.getPropertyValue('--sg-ios-sheet-bleed')).toBe('44px');
+    lifecycle.dismiss();
     vi.runAllTimers();
     expect(main.inert).toBe(false);
     expect(dialog.hasAttribute('aria-modal')).toBe(false);
     expect(document.activeElement).toBe(invoker);
     unrelated.setAttribute('open', '');
+    lifecycle.dispose();
     shell.dispose();
     expect(unrelated.open).toBe(true);
   });
@@ -498,6 +604,57 @@ describe('mobile shell lifecycle', () => {
     } finally {
       lifecycle.dispose();
       stage.remove();
+    }
+  });
+
+  it('gives non-modal Auth Escape priority and restores the underlying sheet and its focus', () => {
+    vi.useFakeTimers();
+    const stage = document.createElement('div');
+    stage.dataset.mobileApp = stage.dataset.iosSafari = 'true';
+    stage.innerHTML = `
+      <main><button>Open</button></main>
+      <dialog id="detail-modal"><div><button>Detail</button></div></dialog>
+      <div><dialog id="auth-modal"><div><button>Auth</button></div></dialog></div>
+      <dialog id="unrelated-dialog" open aria-modal="true"><button>Unmanaged</button></dialog>`;
+    document.body.append(stage);
+    const [detail, auth] = [...stage.querySelectorAll('dialog')];
+    const unrelated = stage.querySelector<HTMLDialogElement>('#unrelated-dialog')!;
+    const authButton = auth!.querySelector('button')!;
+    const open = stage.querySelector<HTMLButtonElement>('main button')!;
+    const detailButton = detail!.querySelector('button')!;
+    const closeDetail = vi.fn();
+    const lower = createDialogLifecycle({
+      stage, dialog: detail!, panel: detail!.firstElementChild as HTMLElement, onRequestClose: closeDetail,
+    });
+    const closeAuth = vi.fn(() => upper.dismiss());
+    const upper = createDialogLifecycle({
+      stage, dialog: auth!, panel: auth!.firstElementChild as HTMLElement, onRequestClose: closeAuth,
+    });
+    try {
+      open.focus();
+      lower.present(open);
+      detailButton.focus();
+      upper.present(detailButton);
+      authButton.focus();
+      // Re-presenting the lower sheet after Auth does not bring it forward.
+      lower.present(open);
+      expect(document.activeElement).toBe(authButton);
+      expect(auth!.inert).toBe(false);
+      expect(unrelated.inert).toBe(false);
+      expect(detail!.inert).toBe(true);
+      expect(stage.querySelector('main')!.inert).toBe(true);
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(closeAuth).toHaveBeenCalledOnce();
+      expect(closeDetail).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(auth!.open).toBe(false);
+      expect(detail!.inert).toBe(false);
+      expect(document.activeElement).toBe(detailButton);
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(closeDetail).toHaveBeenCalledOnce();
+    } finally {
+      upper.dispose();
+      lower.dispose();
     }
   });
 

@@ -1,4 +1,4 @@
-import type { JSX } from 'preact';
+import { activateNodeFromKeyboard } from './nodeKeyboard';
 import { FlagBadge } from '../../data/flags';
 import {
   formatCapacity,
@@ -87,18 +87,6 @@ function Billing({ node, lang }: { node: NormalizedNode; lang: LangCode }) {
   );
 }
 
-
-function activate(
-  event: JSX.TargetedKeyboardEvent<HTMLElement>,
-  nodeId: string,
-  onOpenDetail: NodeCardGridProps['onOpenDetail'],
-): void {
-  if (event.target !== event.currentTarget
-    || event.key !== 'Enter' && event.key !== ' ') return;
-  event.preventDefault();
-  onOpenDetail(nodeId, event.currentTarget);
-}
-
 export function NodeCardGrid({
   nodes,
   settings,
@@ -141,7 +129,7 @@ export function NodeCardGrid({
             aria-label={lang === 'en' ? `Open ${node.name}` : `打开 ${node.name}`}
             class={`km-node-card relative flex cursor-pointer flex-col rounded-lg bg-card hover:bg-card/80 ${compact ? 'gap-3 p-4' : 'gap-4 p-5'} ${node.online === true ? '' : 'sg-node-offline'}`}
             onClick={(event) => onOpenDetail(node.uuid, event.currentTarget)}
-            onKeyDown={(event) => activate(event, node.uuid, onOpenDetail)}
+            onKeyDown={(event) => activateNodeFromKeyboard(event, node.uuid, onOpenDetail)}
           >
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">

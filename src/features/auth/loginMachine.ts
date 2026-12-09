@@ -1,7 +1,6 @@
 import type { LoginResultStatus } from '../../core/types';
 
 
-let nextPresentationId = 0;
 let nextSubmissionId = 0;
 export type LoginField = 'username' | 'password' | 'twoFactorCode';
 export type LoginErrorCode =
@@ -17,14 +16,11 @@ export interface LoginCredentials {
 }
 
 export interface LoginMachineState {
-  readonly presentationId: number;
   readonly values: Readonly<Record<LoginField, string>>;
   readonly fieldErrors: Readonly<Partial<Record<LoginField, LoginErrorCode>>>;
   readonly formError: LoginErrorCode | null;
   readonly associatedFields: readonly LoginField[];
   readonly showTwoFactor: boolean;
-  readonly submitting: boolean;
-  readonly attempted: boolean;
   readonly revision: number;
   readonly submissionId: number | null;
   readonly submissionRevision: number | null;
@@ -34,8 +30,6 @@ export interface LoginMachineState {
 
 export interface LoginSubmission {
   readonly state: LoginMachineState;
-  readonly accepted: boolean;
-  readonly ticket: number | null;
   readonly credentials: LoginCredentials | null;
 }
 
@@ -46,16 +40,12 @@ const EMPTY_VALUES: Readonly<Record<LoginField, string>> = {
 };
 
 export function createLoginState(): LoginMachineState {
-  const presentationId = ++nextPresentationId;
   return {
-    presentationId,
     values: EMPTY_VALUES,
     fieldErrors: {},
     formError: null,
     associatedFields: [],
     showTwoFactor: false,
-    submitting: false,
-    attempted: false,
     revision: 0,
     submissionId: null,
     submissionRevision: null,
@@ -88,9 +78,7 @@ export function editLoginField(
 }
 
 export function beginLoginSubmission(state: LoginMachineState): LoginSubmission {
-  if (state.submitting) {
-    return { state, accepted: false, ticket: null, credentials: null };
-  }
+  if (state.submissionId !== null) return { state, credentials: null };
   const fieldErrors: Partial<Record<LoginField, LoginErrorCode>> = {};
   if (!state.values.username.trim()) fieldErrors.username = 'username_required';
   if (!state.values.password) fieldErrors.password = 'password_required';
@@ -106,12 +94,9 @@ export function beginLoginSubmission(state: LoginMachineState): LoginSubmission 
         fieldErrors,
         formError: null,
         associatedFields: [],
-        attempted: true,
         focusIntent: missing,
         result: null,
       },
-      accepted: false,
-      ticket: null,
       credentials: null,
     };
   }
@@ -123,15 +108,11 @@ export function beginLoginSubmission(state: LoginMachineState): LoginSubmission 
       fieldErrors: {},
       formError: null,
       associatedFields: [],
-      submitting: true,
-      attempted: true,
       submissionId: ticket,
       submissionRevision: state.revision,
       focusIntent: null,
       result: null,
     },
-    accepted: true,
-    ticket,
     credentials: {
       username: state.values.username.trim(),
       password: state.values.password,
@@ -143,29 +124,22 @@ export function beginLoginSubmission(state: LoginMachineState): LoginSubmission 
 export function resolveLoginSubmission(
   state: LoginMachineState,
   ticket: number,
-  result: LoginResultStatus,
+  result: LoginResultStatus | null,
 ): LoginMachineState {
-  if (!state.submitting || state.submissionId !== ticket) return state;
+  if (state.submissionId !== ticket) return state;
   const settled = {
     ...state,
-    submitting: false,
     submissionId: null,
     submissionRevision: null,
     result,
   };
-  if (state.revision !== state.submissionRevision) return { ...settled, result: null };
+  if (!result || state.revision !== state.submissionRevision && result !== 'success') return { ...settled, result: null };
+  // The accepted submission cleared errors and focus intent before either reply.
   switch (result) {
     case 'success':
-      return { ...settled, fieldErrors: {}, formError: null, associatedFields: [], focusIntent: null };
+      return settled;
     case '2fa_required':
-      return {
-        ...settled,
-        showTwoFactor: true,
-        fieldErrors: {},
-        formError: null,
-        associatedFields: [],
-        focusIntent: 'twoFactorCode',
-      };
+      return { ...settled, showTwoFactor: true, focusIntent: 'twoFactorCode' };
     case '2fa_invalid':
       return withResultError(settled, result, ['twoFactorCode'], true);
     case 'invalid_credentials':

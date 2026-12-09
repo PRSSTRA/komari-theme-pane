@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/PRSSTRA/komari-theme-pane/releases"><img src="https://img.shields.io/badge/version-v1.0.5-18181b?style=flat-square" alt="版本 v1.0.5"></a>
+  <a href="https://github.com/PRSSTRA/komari-theme-pane/releases"><img src="https://img.shields.io/badge/version-v1.0.6-18181b?style=flat-square" alt="版本 v1.0.6"></a>
   <a href="https://github.com/deeplethe/solid-glass"><img src="https://img.shields.io/badge/Solid%20Glass-3--Tier%20Materiality-3f3f46?style=flat-square" alt="Solid Glass 三层玻璃材质"></a>
   <a href="https://github.com/komari-monitor/komari"><img src="https://img.shields.io/badge/Komari%20Monitor-Theme-52525b?style=flat-square" alt="Komari Monitor 主题"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-63ba89?style=flat-square" alt="MIT 开源协议"></a>
@@ -19,7 +19,7 @@
 
 ![Komari Pane 桌面端深浅主题与移动端并排首页预览](./preview.png)
 
-**Komari Pane** 基于原生 JavaScript、Vite、Tailwind CSS v4 与 **Solid Glass** 设计系统构建，面向 [Komari Monitor](https://github.com/komari-monitor/komari) 提供桌面端与移动端自适应的深浅监控面板，涵盖全球节点分布、动态网络吞吐、实时事件流以及负载与多轨 Ping 历史诊断。
+**Komari Pane** 基于 TypeScript、Preact、Vite、Tailwind CSS v4 与 **Solid Glass** 设计系统构建，面向 [Komari Monitor](https://github.com/komari-monitor/komari) 提供桌面端与移动端自适应的深浅监控面板，涵盖全球节点分布、动态网络吞吐、实时事件流以及负载与多轨 Ping 历史诊断。
 
 ## 核心亮点
 
@@ -51,7 +51,7 @@
 
 ### 方式二：从 GitHub Releases 手动上传
 
-1. 前往 [GitHub Releases](https://github.com/PRSSTRA/komari-theme-pane/releases) 下载最新打包产物 `komari-theme-pane-<版本号>.zip`（例如 `komari-theme-pane-1.0.5.zip`）。
+1. 前往 [GitHub Releases](https://github.com/PRSSTRA/komari-theme-pane/releases) 下载打包产物 `komari-theme-pane-<版本号>.zip`。
    请勿下载 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)` 源码归档，也无需解压。
 2. 登录你的 Komari Monitor 管理后台，进入 **主题管理（Theme Management）**。
 3. 上传该 ZIP 包并启用 **Pane**。
@@ -102,7 +102,7 @@ npm run verify
 npm run package
 ```
 
-`npm run package` 会在 `temp/komari-theme-pane-<版本号>.zip`（例如 `temp/komari-theme-pane-1.0.5.zip`）生成发布包，可直接上传至 Komari 后台启用。
+`npm run package` 会在 `temp/komari-theme-pane-<版本号>.zip`（例如 `temp/komari-theme-pane-1.0.6.zip`）生成发布包，可直接上传至 Komari 后台启用。
 
 如需本地联调预览，可将开发服务器的 API 与 WebSocket 代理到可访问的 Komari 实例：
 

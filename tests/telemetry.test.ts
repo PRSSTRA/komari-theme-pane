@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, onTestFinished, test, vi } from 'vitest';
-import { normalizeRefreshInterval, watchTelemetry } from '../src/core/komari';
+import { watchTelemetry } from '../src/core/komari';
+import { normalizeRefreshInterval } from '../src/core/preference-values';
 import { loadNodeHistory } from '../src/core/history';
 import { liveNetworkWindowSize, sampleLiveNetworkWindow } from '../src/core/live-network';
 import type {

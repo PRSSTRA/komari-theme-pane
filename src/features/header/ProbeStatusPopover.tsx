@@ -5,6 +5,7 @@ import { REFRESH_PRESET_SECONDS } from '../../core/preferences';
 import {
   activePopover,
   connection,
+  dismissPopover,
   effectiveSettings,
   lang,
   lastSyncAt,
@@ -20,6 +21,7 @@ import { Icon } from '../../ui/icons';
 import { SegmentedTabs } from '../../ui/primitives';
 import { clearTactileError, showTactileError, tactileActivation, TactileButton, vibrateTap } from '../../ui/tactile';
 import {
+  bindPopoverDismiss,
   MobilePopoverPortal,
   useAnchoredMobilePopover,
   useExitPresence,
@@ -30,9 +32,7 @@ const FEEDBACK_MS = 1_800;
 
 const PROBE_BUTTON = 'rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
 
-function dismissProbe() {
-  if (activePopover.value === 'probe') activePopover.value = null;
-}
+const dismissProbe = (trigger?: HTMLElement) => dismissPopover('probe', trigger);
 
 function parseCustomSeconds(raw: string): number | null {
   const seconds = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
@@ -108,25 +108,8 @@ export function ProbeStatusPopover() {
     if (!open) return;
     const trigger = rootRef.current?.querySelector<HTMLButtonElement>('#probe-status-trigger') ?? null;
     if (!mobile) void positionMenu(trigger, menuRef.current, 'bottom-start');
-    const closeOutside = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node
-        && !rootRef.current?.contains(event.target)
-        && !menuRef.current?.contains(event.target)
-      ) activePopover.value = null;
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        activePopover.value = null;
-        trigger?.focus({ preventScroll: true });
-      }
-    };
-    document.addEventListener('pointerdown', closeOutside);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('pointerdown', closeOutside);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
+    return bindPopoverDismiss('probe', trigger, (target) =>
+      Boolean(rootRef.current?.contains(target) || menuRef.current?.contains(target)));
   }, [mobile, open]);
 
   if (privateSite.value) return <div id="probe-status-root" ref={rootRef} class="relative shrink-0" hidden />;

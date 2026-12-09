@@ -30,7 +30,6 @@ import {
   privateSite,
   resolvedTheme,
   selectedNodeId,
-  setLoggedIn,
   siteSettings,
   toggleModal,
 } from './core/store';
@@ -277,7 +276,6 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
           <div>Powered by Komari Monitor.</div>
         </div>
       </footer>
-      <div id="mobile-sheet-backdrop" class="sg-mobile-sheet-backdrop" data-open="false" aria-hidden="true" />
       <div id="mobile-sheet-host" class="sg-mobile-sheet-host" />
       <MobileDock
         tab={mobileTab}
@@ -328,7 +326,6 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
         presentation={authPresentation}
         lang={lang.value}
         onOpenChange={(open) => { if (!open) closeModal('auth'); }}
-        onAuthenticated={() => { setLoggedIn(true); }}
       />
       <div id="sg-tooltip" popover="manual" role="tooltip" data-slot="tooltip-content" data-side="top" data-open="false" class="pointer-events-none fixed m-0 max-w-xs rounded-sm border-0 px-2.5 py-1.5 text-[11px] font-medium leading-snug" />
       <p id="global-loader-status" class="sr-only" role="status" />

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CACHED_LOADING_EFFECT_KEY, DEFAULT_PREFERENCES, PREFERENCES_KEY } from '../src/core/preferences';
-import { displayOverrides, initializeRuntime, loggedIn, nodes, resetStoreForTest, siteDisplayDefaults, siteSettings } from '../src/core/store';
+import { displayOverrides, effectiveSettings, initializeRuntime, loggedIn, nodes, resetStoreForTest, siteDisplayDefaults, siteSettings } from '../src/core/store';
 import type {
   LoginResultStatus,
   NormalizedNode,
@@ -28,7 +28,6 @@ vi.mock('../src/core/komari', async (importOriginal) => ({
 
 const preview = vi.hoisted(() => ({
   destroy: vi.fn(),
-  redrawAll: vi.fn(),
   mount: vi.fn(),
 }));
 
@@ -36,7 +35,6 @@ vi.mock('../src/canvas/loading-controller', async (importOriginal) => {
   const actual = await importOriginal<typeof LoadingControllerModule>();
   preview.mount.mockImplementation(() => ({
     destroy: preview.destroy,
-    redrawAll: preview.redrawAll,
   }));
   return { ...actual, mountLoadingEffectPreviews: preview.mount };
 });
@@ -68,7 +66,7 @@ function node(uuid = 'node-1', name = 'Tokyo'): NormalizedNode {
     updatedAt: null, weight: 1, tags: [], price: 'USD 12', billingAmount: 'USD 12',
     billingCycleDays: 30, autoRenewal: true, expiredDate: '2030-01-01', expireDays: 5,
     uptimeSec: 1_000, cpu: 20, ramUsed: 1, ramTotal: 2, diskUsed: 1, diskTotal: 4,
-    swapUsed: 0, swapTotal: 0, swapUsedGB: 0, swapTotalGB: 0, netIn: 2, netOut: 3,
+    swapUsedGB: 0, swapTotalGB: 0, netIn: 2, netOut: 3,
     trafficUsedTB: 0.2, trafficLimitTB: 1, totalUpGB: 4, totalDownGB: 5,
     load: 0.2, load5: 0.1, load15: 0.1, temp: 40, proc: 10, tcp: 2, udp: 1,
   };
@@ -115,7 +113,6 @@ beforeEach(() => {
   saveSettings.mockReset().mockResolvedValue(true);
   drawerProps.onMapOverlapModeChange.mockClear();
   preview.destroy.mockClear();
-  preview.redrawAll.mockClear();
   preview.mount.mockClear();
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
     if (!this.isConnected || this.closest('[hidden]')) return [] as unknown as DOMRectList;
@@ -137,9 +134,9 @@ describe('login state machine', () => {
   for (const result of ALL_RESULTS) {
     it(`settles the ${result} result`, () => {
       const submission = beginLoginSubmission(validLoginState());
-      expect(submission.accepted).toBe(true);
-      const settled = resolveLoginSubmission(submission.state, submission.ticket as number, result);
-      expect(settled.submitting).toBe(false);
+      expect(submission.credentials).not.toBeNull();
+      const settled = resolveLoginSubmission(submission.state, submission.state.submissionId!, result);
+      expect(settled.submissionId).toBeNull();
       expect(settled.result).toBe(result);
       if (result === '2fa_required' || result === '2fa_invalid') {
         expect(settled.showTwoFactor).toBe(true);
@@ -150,7 +147,7 @@ describe('login state machine', () => {
 
   it('validates missing fields and refuses duplicate submissions', () => {
     const missing = beginLoginSubmission(createLoginState());
-    expect(missing.accepted).toBe(false);
+    expect(missing.credentials).toBeNull();
     expect(missing.state.fieldErrors).toEqual({
       username: 'username_required',
       password: 'password_required',
@@ -159,13 +156,13 @@ describe('login state machine', () => {
 
     const first = beginLoginSubmission(validLoginState());
     const duplicate = beginLoginSubmission(first.state);
-    expect(duplicate.accepted).toBe(false);
+    expect(duplicate.credentials).toBeNull();
     expect(duplicate.state).toBe(first.state);
   });
 
   it('clears only errors associated with the edited field', () => {
     const first = beginLoginSubmission(validLoginState());
-    const credentialsError = resolveLoginSubmission(first.state, first.ticket as number, 'invalid_credentials');
+    const credentialsError = resolveLoginSubmission(first.state, first.state.submissionId!, 'invalid_credentials');
     const unrelatedEdit = editLoginField(credentialsError, 'twoFactorCode', '123456');
     expect(unrelatedEdit.formError).toBe('invalid_credentials');
     expect(unrelatedEdit.fieldErrors.username).toBe('invalid_credentials');
@@ -177,17 +174,17 @@ describe('login state machine', () => {
     const requested = beginLoginSubmission(validLoginState());
     const factorRequest = resolveLoginSubmission(
       requested.state,
-      requested.ticket as number,
+      requested.state.submissionId!,
       '2fa_required',
     );
     const withCode = editLoginField(factorRequest, 'twoFactorCode', '000000');
     const factorSubmit = beginLoginSubmission(withCode);
-    const factorError = resolveLoginSubmission(factorSubmit.state, factorSubmit.ticket as number, '2fa_invalid');
+    const factorError = resolveLoginSubmission(factorSubmit.state, factorSubmit.state.submissionId!, '2fa_invalid');
     expect(editLoginField(factorError, 'password', 'changed').formError).toBe('2fa_invalid');
     expect(editLoginField(factorError, 'twoFactorCode', '123456').formError).toBeNull();
 
     const timeoutSubmit = beginLoginSubmission(validLoginState());
-    const timeout = resolveLoginSubmission(timeoutSubmit.state, timeoutSubmit.ticket as number, 'timeout');
+    const timeout = resolveLoginSubmission(timeoutSubmit.state, timeoutSubmit.state.submissionId!, 'timeout');
     expect(editLoginField(timeout, 'password', 'new').formError).toBeNull();
   });
 });
@@ -250,21 +247,30 @@ describe('AuthModal', () => {
     expect(document.activeElement).toBe(invoker);
   });
 
-  it('skips a hidden desktop admin link after login and focuses the visible Dock admin link', () => {
+  it('skips a hidden desktop admin link after login and focuses the visible Dock admin link', async () => {
     vi.useFakeTimers();
     const invoker = document.createElement('button');
     const desktopAdmin = document.createElement('a');
     const dockAdmin = document.createElement('a');
     invoker.id = 'dock-btn-auth';
+    desktopAdmin.id = 'btn-admin';
     desktopAdmin.href = '/admin';
     desktopAdmin.hidden = true;
+    dockAdmin.id = 'dock-btn-admin';
     dockAdmin.href = '/admin';
     dockAdmin.className = 'sg-dock-item';
     document.body.append(invoker);
-    const view = render(<AuthModal open invoker={invoker} lang="en" onOpenChange={vi.fn()} />);
-    invoker.remove();
-    document.body.append(desktopAdmin, dockAdmin);
-    view.rerender(<AuthModal open={false} invoker={invoker} lang="en" onOpenChange={vi.fn()} />);
+    const authenticate = async () => {
+      invoker.remove();
+      document.body.append(desktopAdmin, dockAdmin);
+      return { status: 'success' as const };
+    };
+    const props = { invoker, lang: 'en' as const, authenticate };
+    const onOpenChange = (open: boolean) => view.rerender(<AuthModal open={open} {...props} onOpenChange={onOpenChange} />);
+    const view = render(<AuthModal open {...props} onOpenChange={onOpenChange} />);
+    fireEvent.input(screen.getByLabelText('Username'), { target: { value: 'admin' } });
+    fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'fixture-only' } });
+    await act(async () => { fireEvent.submit(view.container.querySelector<HTMLFormElement>('#auth-dialog')!); });
     vi.runAllTimers();
     expect(document.activeElement).toBe(dockAdmin);
     expect(document.activeElement).not.toBe(desktopAdmin);
@@ -320,8 +326,7 @@ describe('AuthModal', () => {
       const pending = deferredValue<{ status: typeof status }>();
       const authenticate = vi.fn(() => pending.promise);
       const onOpenChange = vi.fn();
-      const onAuthenticated = vi.fn();
-      const view = render(<AuthModal open lang="en" onOpenChange={onOpenChange} onAuthenticated={onAuthenticated} authenticate={authenticate} />);
+      const view = render(<AuthModal open lang="en" onOpenChange={onOpenChange} authenticate={authenticate} />);
       fireEvent.input(screen.getByLabelText('Username'), { target: { value: 'admin' } });
       fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } });
       fireEvent.submit(view.container.querySelector<HTMLFormElement>('#auth-dialog') as HTMLFormElement);
@@ -330,8 +335,8 @@ describe('AuthModal', () => {
         vi.spyOn(dialog, 'close').mockImplementationOnce(() => dialog.removeAttribute('open'));
         dialog.close();
       }
-      if (!native) view.rerender(<AuthModal open={false} lang="en" onOpenChange={onOpenChange} onAuthenticated={onAuthenticated} authenticate={authenticate} />);
-      view.rerender(<AuthModal open lang="en" presentation={{ invoker: null }} onOpenChange={onOpenChange} onAuthenticated={onAuthenticated} authenticate={authenticate} />);
+      if (!native) view.rerender(<AuthModal open={false} lang="en" onOpenChange={onOpenChange} authenticate={authenticate} />);
+      view.rerender(<AuthModal open lang="en" presentation={{ invoker: null }} onOpenChange={onOpenChange} authenticate={authenticate} />);
       if (native) await act(async () => { dialog.dispatchEvent(new Event('close')); });
       await act(async () => { pending.resolve({ status }); });
       expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('');
@@ -339,7 +344,6 @@ describe('AuthModal', () => {
       expect((screen.getByLabelText('Two-factor code') as HTMLInputElement).disabled).toBe(true);
       expect(screen.getByRole('alert').textContent).toBe('');
       expect(onOpenChange).not.toHaveBeenCalledWith(false);
-      expect(onAuthenticated).toHaveBeenCalledTimes(status === 'success' ? 1 : 0);
     });
   }
 
@@ -478,6 +482,7 @@ describe('ThemeDrawer', () => {
       mapOverlapMode: 'cluster',
     });
     expect(screen.getByRole('switch', { name: '全球节点分布' }).getAttribute('aria-checked')).toBe('false');
+    expect(effectiveSettings.value.view).toBe('table');
     expect(drawerProps.onMapOverlapModeChange).toHaveBeenLastCalledWith('cluster');
   });
 

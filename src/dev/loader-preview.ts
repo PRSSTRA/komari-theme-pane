@@ -151,8 +151,6 @@ export function createPreviewNode(): NormalizedNode {
     ramTotal: 8,
     diskUsed: 72,
     diskTotal: 160,
-    swapUsed: 0.2,
-    swapTotal: 2,
     swapUsedGB: 0.2,
     swapTotalGB: 2,
     netIn: 2.4,

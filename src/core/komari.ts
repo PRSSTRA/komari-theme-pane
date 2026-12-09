@@ -3,19 +3,11 @@ import countryLabelPoints from '../data/country-label-points';
 import { devPreviewBridge } from '../dev/preview-session';
 import type { ConnectionStatus, LoginResultStatus, NormalizedNode, RawNode, RawPingTask,
   RawPublicSettings, RawTelemetryReport, RawThemeSettings, TelemetrySnapshot } from './types';
+import { MAX_REFRESH_SECONDS, MIN_REFRESH_SECONDS } from './preference-values';
 const MiB = 1024 ** 2, GiB = 1024 ** 3, TiB = 1024 ** 4, DAY_MS = 86_400_000;
 const REQUEST_TIMEOUT_MS = 10_000, POLL_INTERVAL_MS = 2_000, MAX_RETRY_MS = 15_000;
-export const DEFAULT_REFRESH_SECONDS = 2, MIN_REFRESH_SECONDS = 1, MAX_REFRESH_SECONDS = 60;
 type JsonObject = Record<string, unknown>;
 type Timer = ReturnType<typeof setTimeout>;
-export function normalizeRefreshInterval(value: unknown): number;
-export function normalizeRefreshInterval<T>(value: unknown, fallback: T): number | T;
-export function normalizeRefreshInterval(value: unknown, fallback: unknown = DEFAULT_REFRESH_SECONDS): unknown {
-  const parsed = typeof value === 'string' && value.trim() ? Number(value) : value;
-  if (typeof parsed !== 'number' || !Number.isInteger(parsed)) return fallback;
-  if (parsed === 0 || (parsed >= MIN_REFRESH_SECONDS && parsed <= MAX_REFRESH_SECONDS)) return parsed;
-  return fallback;
-}
 const isObject = (value: unknown): value is JsonObject =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
@@ -196,8 +188,10 @@ export function normalizeNodes(
     const expiredAt = loggedIn ? timestamp(node.expired_at) : null;
     const billingCycleDays = loggedIn ? Math.max(0, number(node.billing_cycle)) : 0;
     const currency = text(node.currency).trim();
-    const numericPrice = number(node.price);
-    const price = loggedIn && numericPrice > 0 ? [currency, numericPrice].filter(Boolean).join(' ') : '';
+    const amount = node.price;
+    const numericPrice = typeof amount === 'string' ? Number(amount) : number(amount);
+    const price = loggedIn && Number.isFinite(numericPrice) && numericPrice > 0
+      ? [currency, amount].filter(Boolean).join(' ') : '';
     const swapUsedGB = number(report?.swap?.used) / GiB;
     const swapTotalGB = number(report?.swap?.total ?? node.swap_total) / GiB;
     return {
@@ -217,7 +211,7 @@ export function normalizeNodes(
       uptimeSec: number(report?.uptime), cpu: number(report?.cpu?.usage),
       ramUsed: number(report?.ram?.used) / GiB, ramTotal: number(report?.ram?.total ?? node.mem_total) / GiB,
       diskUsed: number(report?.disk?.used) / GiB, diskTotal: number(report?.disk?.total ?? node.disk_total) / GiB,
-      swapUsed: swapUsedGB, swapTotal: swapTotalGB, swapUsedGB, swapTotalGB,
+      swapUsedGB, swapTotalGB,
       netIn: number(report?.network?.down) / MiB, netOut: number(report?.network?.up) / MiB,
       trafficUsedTB: (trafficLimit > 0 ? quotaBytes(up, down, node.traffic_limit_type) : up + down) / TiB,
       trafficLimitTB: trafficLimit / TiB, totalUpGB: up / GiB, totalDownGB: down / GiB,

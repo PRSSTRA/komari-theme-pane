@@ -77,8 +77,6 @@ export interface NormalizedNode {
   ramTotal: number;
   diskUsed: number;
   diskTotal: number;
-  swapUsed: number;
-  swapTotal: number;
   swapUsedGB: number;
   swapTotalGB: number;
   netIn: number;
@@ -170,12 +168,6 @@ export interface DevPreviewBridge {
   ) => void;
 }
 
-type RawApiError = { status: 'error'; message?: string; data?: unknown };
-
-export type RawApiResponse<T> =
-  | { status: 'success'; data: T; message?: string }
-  | RawApiError;
-
 export interface RawThemeSettings {
   hero_title?: string;
   featured_nodes?: string[] | string;
@@ -201,9 +193,6 @@ export interface RawPublicSettings {
   theme_settings?: RawThemeSettings | null;
 }
 
-export type RawPublicResponse = RawApiResponse<RawPublicSettings>;
-export type RawThemeSettingsResponse = RawApiResponse<unknown>;
-
 export interface RawNode {
   uuid: string;
   name?: string;
@@ -220,7 +209,7 @@ export interface RawNode {
   public_remark?: string;
   weight?: number;
   tags?: string;
-  price?: number;
+  price?: number | string;
   currency?: string;
   billing_cycle?: number;
   expired_at?: string;
@@ -231,8 +220,6 @@ export interface RawNode {
   traffic_limit?: number;
   traffic_limit_type?: string;
 }
-
-export type RawNodesResponse = RawApiResponse<RawNode[]>;
 
 interface RawMemoryUsage {
   used?: number;
@@ -252,16 +239,6 @@ export interface RawTelemetryReport {
   temp?: number;
   process?: number;
 }
-
-export type RawTelemetryResponse = RawApiResponse<TelemetrySnapshot>;
-
-export interface RawMeResponse {
-  logged_in: boolean;
-}
-
-export type RawLoginResponse =
-  | { status: 'success'; message?: string; data?: unknown }
-  | RawApiError;
 
 interface RawTimedRecord {
   time: string;
@@ -295,14 +272,6 @@ export interface RawPingHistoryTask extends RawPingTask {
   loss?: number;
 }
 
-export type RawLoadHistoryResponse = RawApiResponse<{ records: RawLoadRecord[] | null }>;
-export type RawPingHistoryResponse = RawApiResponse<{
-  records: RawPingRecord[] | null;
-  tasks?: RawPingHistoryTask[] | null;
-}>;
-export type RawPingTasksResponse = RawApiResponse<RawPingTask[] | null>;
-export type RawVersionResponse = RawApiResponse<{ version: string }>;
-
 export interface RawMetricPoint extends RawTimedRecord {
   value: number;
 }
@@ -315,8 +284,3 @@ export interface RawMetricSeries {
   tags?: Record<string, string | number> | null;
   points: RawMetricPoint[] | null;
 }
-
-export type RawMetricsResponse = { jsonrpc: '2.0'; id: number | null } & (
-  | { result: { series: RawMetricSeries[] | null }; error?: never }
-  | { result?: never; error: { code: number; message: string; data?: unknown } }
-);

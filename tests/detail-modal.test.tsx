@@ -1,12 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { options, render as renderPreact } from 'preact';
+import { useEffect } from 'preact/hooks';
 import type { DetailSlatsMeta, DetailSlatsOptions } from '../src/canvas/detail-load-ping';
 import type * as DetailSlatsModule from '../src/canvas/detail-load-ping';
 import type { NetworkSlatsMeta, NetworkSlatsOptions } from '../src/canvas/network-slats';
 import type * as NetworkSlatsModule from '../src/canvas/network-slats';
 import type { LoadHistory, PingHistory, PingSeriesSample } from '../src/core/history';
 import { sampleLiveNetworkWindow } from '../src/core/live-network';
-import { clearPingCapabilities } from '../src/core/ping-capability';
+import { clearPingCapabilities, pingNodeIds } from '../src/core/ping-capability';
+import { createInstanceRouter } from '../src/core/route';
 import type { LiveNetworkFrame, NormalizedNode } from '../src/core/types';
 import { DetailModal, type DetailHistoryFetcher } from '../src/features/detail/DetailModal';
 import { buildLoadReadout, buildPingReadout } from '../src/features/detail/detailReadout';
@@ -138,7 +141,7 @@ function node(overrides: Partial<NormalizedNode> = {}): NormalizedNode {
     hasTelemetry: true, updatedAt: null, weight: 1, tags: ['edge'], price: 'PRIVATE_PRICE',
     billingAmount: 'PRIVATE_BILLING', billingCycleDays: 30, autoRenewal: true,
     expiredDate: '2030-01-01', expireDays: 9, uptimeSec: 93_600, cpu: 42.5,
-    ramUsed: 2, ramTotal: 4, diskUsed: 20, diskTotal: 100, swapUsed: 0, swapTotal: 0,
+    ramUsed: 2, ramTotal: 4, diskUsed: 20, diskTotal: 100,
     swapUsedGB: 0, swapTotalGB: 0, netIn: 2, netOut: 3, trafficUsedTB: 0.4,
     trafficLimitTB: 1, totalUpGB: 20, totalDownGB: 30, load: 0.8, load5: 0.7,
     load15: 0.6, temp: 48, proc: 50, tcp: 8, udp: 3,
@@ -330,7 +333,7 @@ describe('DetailModal', () => {
     expect(container.querySelector('#detail-load-legend')?.textContent).toBe('CPU (%) · 42.5%RAM (%) · —');
   });
 
-  it('prefetches both paths, caches by node/tab/range, and does not refetch on tab switches or reopen', async () => {
+  it('prefetches both chart types and fetches fresh data after changing range or reopening', async () => {
     const fetchHistory = vi.fn<DetailHistoryFetcher>(resolvedFetcher);
     const props = { node: node(), loggedIn: false, lang: 'en' as const, hasPing: true, onOpenChange: vi.fn(), fetchHistory };
     const view = render(<DetailModal {...props} open />);
@@ -346,9 +349,13 @@ describe('DetailModal', () => {
     await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(4));
     fireEvent.click(chartType.getByRole('button', { name: 'Ping Latency' }));
     expect(fetchHistory).toHaveBeenCalledTimes(4);
+    fireEvent.click(screen.getByRole('button', { name: '6h' }));
+    await waitFor(() => expect(fetchHistory.mock.calls.slice(4).map(([, hours, tab]) => [hours, tab]))
+      .toEqual([[6, 'load'], [6, 'ping']]));
     view.rerender(<DetailModal {...props} open={false} />);
     view.rerender(<DetailModal {...props} open />);
-    expect(fetchHistory).toHaveBeenCalledTimes(4);
+    await waitFor(() => expect(fetchHistory.mock.calls.slice(6).map(([, hours, tab]) => [hours, tab]))
+      .toEqual([[6, 'load'], [6, 'ping']]));
   });
 
   it('hides Ping and falls back to Load only when the node has no Ping task', async () => {
@@ -455,31 +462,107 @@ describe('DetailModal', () => {
     expect(secondSignals.every((signal) => signal.aborted)).toBe(true);
   });
 
-  it('drops late cancelled responses before caching and fetches again on reopen', async () => {
-    const first = {
-      load: deferred<LoadHistory | PingHistory>(),
-      ping: deferred<LoadHistory | PingHistory>(),
+  it.each([
+    ['Back', 'success'],
+    ['Back', 'empty'],
+    ['Back', 'error'],
+    ['node switch', 'success'],
+    ['node switch', 'error'],
+  ] as const)('invalidates history on %s before passive cleanup and ignores late %s', async (navigation, settle) => {
+    const nodeA = node();
+    const nodeB = node({ uuid: 'node-b', name: 'Osaka Edge' });
+    const load = deferred<LoadHistory | PingHistory>();
+    const ping = deferred<LoadHistory | PingHistory>();
+    const fetchHistory = vi.fn<DetailHistoryFetcher>();
+    fetchHistory.mockImplementation((_uuid, _hours, tab) => fetchHistory.mock.calls.length <= 2
+      ? (tab === 'load' ? load.promise : ping.promise)
+      : Promise.resolve(tab === 'load' ? loadHistory(77) : routes(['Fresh one', 'Fresh two'])));
+    const onTabChange = vi.fn();
+    const onOpenChange = vi.fn();
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    vi.mocked(matchMedia).mockReturnValue({ ...mediaQuery, matches: false });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const ticks: FrameRequestCallback[] = [];
+    const originalSchedule = options.requestAnimationFrame;
+    options.requestAnimationFrame = (callback) => { ticks.push(callback); return ticks.length; };
+    const flushPassive = () => {
+      for (const callback of ticks.splice(0)) callback(performance.now());
     };
-    let requestCount = 0;
-    const fetchHistory = vi.fn<DetailHistoryFetcher>(async (_uuid, _hours, tab) => {
-      requestCount += 1;
-      if (requestCount <= 2) return first[tab].promise;
-      return tab === 'load' ? loadHistory(77) : routes(['Fresh Route']);
-    });
-    const props = { node: node(), loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory };
-    const view = render(<DetailModal {...props} open />);
-    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2));
-    const staleSignals = fetchHistory.mock.calls.map((call) => call[3]);
-    view.rerender(<DetailModal {...props} open={false} />);
-    expect(staleSignals.every((signal) => signal.aborted)).toBe(true);
-    await act(async () => {
-      first.load.resolve(loadHistory(99));
-      first.ping.resolve(routes(['Stale Route']));
+    const passiveNavigation = vi.fn();
+    function NavigationProbe({ id }: { id: string | null }) {
+      useEffect(() => { passiveNavigation(id); }, [id]);
+      return null;
+    }
+    const props = { loggedIn: false, lang: 'en' as const, initialTab: 'ping' as const,
+      onOpenChange, onTabChange, fetchHistory };
+    const originalUrl = location.href;
+    const originalState: unknown = window.history.state;
+    const router = createInstanceRouter({ onChange(id) {
+      renderPreact(<>
+        <DetailModal {...props} open={Boolean(id)} node={id === nodeA.uuid ? nodeA : id === nodeB.uuid ? nodeB : null} />
+        <NavigationProbe id={id ?? null} />
+      </>, host);
+    } });
+    try {
+      window.history.replaceState(null, '', '/');
+      router.open(nodeA.uuid);
+      flushPassive();
+      expect(fetchHistory).toHaveBeenCalledTimes(2);
+      expect(passiveNavigation.mock.calls).toEqual([[nodeA.uuid]]);
+      const signal = fetchHistory.mock.calls[0]![3];
+      const exit = host.querySelector<HTMLDialogElement>('#detail-modal')!;
+      const status = () => host.querySelector('#detail-history-status')?.textContent;
+      const loading = status();
+      expect(loading).toContain('Loading load history');
+      expect(signal.aborted).toBe(false);
+
+      if (navigation === 'Back') {
+        const popped = deferred<void>();
+        window.addEventListener('popstate', () => popped.resolve(), { once: true });
+        window.history.back();
+        await popped.promise;
+        expect(location.pathname).toBe('/');
+        expect(exit.open).toBe(true);
+        expect(host.querySelector<HTMLElement>('#detail-dialog')?.inert).toBe(true);
+      } else {
+        router.open(nodeB.uuid);
+        expect(host.querySelector('#detail-title')?.textContent).toBe(nodeB.name);
+      }
+      expect(passiveNavigation.mock.calls).toEqual([[nodeA.uuid]]);
+      expect(fetchHistory).toHaveBeenCalledTimes(2);
+      expect(signal.aborted).toBe(true);
+
+      if (settle === 'error') {
+        load.reject(new Error('old load'));
+        ping.reject(new Error('old ping'));
+      } else {
+        load.resolve(loadHistory(null));
+        ping.resolve(routes(settle === 'empty' ? [] : ['Stale route 1', 'Stale route 2']));
+      }
       await Promise.resolve();
-    });
-    view.rerender(<DetailModal {...props} open />);
-    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(4));
-    expect(screen.queryByRole('button', { name: /Stale Route/ })).toBeNull();
+      await Promise.resolve();
+      expect(passiveNavigation.mock.calls).toEqual([[nodeA.uuid]]);
+      expect(pingNodeIds.peek().has(nodeA.uuid)).toBe(false);
+      expect(onTabChange).not.toHaveBeenCalled();
+      expect(status()).toBe(loading);
+      expect(exit.open).toBe(true);
+
+      flushPassive();
+      router.open(nodeA.uuid);
+      flushPassive();
+      await waitFor(() => expect(host.textContent).toContain('Fresh one'));
+      expect(fetchHistory.mock.calls.filter(([uuid]) => uuid === nodeA.uuid)).toHaveLength(4);
+      expect(host.textContent).not.toContain('Stale route');
+      expect(host.querySelector('[data-dtab="ping"]')?.getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      router.dispose();
+      renderPreact(null, host);
+      flushPassive();
+      options.requestAnimationFrame = originalSchedule;
+      window.history.replaceState(originalState, '', originalUrl);
+      host.remove();
+    }
   });
 
   it('shows an error instead of loading forever when a Ping prefetch fails', async () => {
@@ -738,8 +821,10 @@ describe('DetailModal', () => {
     fireEvent.click(screen.getByRole('button', { name: '6h' }));
     hoverHistoryCanvas(canvas);
     expect(tip.textContent).toBe('');
-    flushAllRafs();
-    expect(plot.style.height).toBe('359px');
+    await waitFor(() => {
+      flushAllRafs();
+      expect(plot.style.height).toBe('359px');
+    });
     hoverHistoryCanvas(canvas);
     expect(tip.textContent).toContain('Route A');
   });
@@ -1007,6 +1092,10 @@ describe('DetailModal', () => {
         && type === added?.call[0] && listener === added.call[1])).toBe(true);
     }
     view.unmount();
+    const outstandingFrames = [...raf.callbacks.keys()];
+    await act(async () => { pending.resolve(loadHistory()); });
+    expect(view.container.querySelector('.sg-detail-loading-whisper')).toBeNull();
+    expect([...raf.callbacks.keys()]).toEqual(outstandingFrames);
     expect(dialogRemoveListener.mock.calls.some(([type, listener], index) =>
       dialogRemoveListener.mock.contexts[index] === dialog
       && type === dialogCancelRegistration?.call[0]
@@ -1113,11 +1202,12 @@ describe('DetailModal', () => {
 
     expect(panel.inert).toBe(false);
     expect(panel.hasAttribute('inert')).toBe(false);
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(4));
     fireEvent.click(twentyFourHours);
     expect(onHoursChange).toHaveBeenCalledOnce();
     expect(onHoursChange).toHaveBeenCalledWith(24);
     expect(twentyFourHours.getAttribute('aria-pressed')).toBe('true');
-    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(6));
   });
 
   it('ignores session 1 close while session 2 is exiting and clears only on session 2 completion', () => {

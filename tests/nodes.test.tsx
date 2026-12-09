@@ -39,7 +39,7 @@ function makeNode(overrides: Partial<NormalizedNode> = {}): NormalizedNode {
     updatedAt: null, weight: 1, tags: ['edge', 'premium'], price: 'PRIVATE_PRICE',
     billingAmount: 'PRIVATE_BILLING', billingCycleDays: 30, autoRenewal: true,
     expiredDate: '2030-01-01', expireDays: 9, uptimeSec: 93_600, cpu: 42.5,
-    ramUsed: 2, ramTotal: 4, diskUsed: 20, diskTotal: 100, swapUsed: 0, swapTotal: 0,
+    ramUsed: 2, ramTotal: 4, diskUsed: 20, diskTotal: 100,
     swapUsedGB: 0, swapTotalGB: 0, netIn: 2, netOut: 3, trafficUsedTB: 0.4,
     trafficLimitTB: 1, totalUpGB: 20, totalDownGB: 30, load: 0.8, load5: 0.7,
     load15: 0.6, temp: 48, proc: 50, tcp: 8, udp: 3,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { loadNodeHistory, type LoadHistory, type PingHistory } from '../../core/history';
 import { pingCapabilitySession, pingNodeIds, rememberPingCapability } from '../../core/ping-capability';
 import { copyInstanceLink } from '../../core/route';
@@ -39,10 +39,7 @@ export interface DetailModalProps {
 }
 
 const HISTORY_TABS: readonly DetailTab[] = ['load', 'ping'];
-
-function historyKey(uuid: string, tab: DetailTab, hours: HistoryHours): string {
-  return `${uuid}:${tab}:${hours}`;
-}
+type HistoryResults = Partial<Record<DetailTab, LoadHistory | PingHistory | false>>;
 
 function isPingHistory(history: LoadHistory | PingHistory): history is PingHistory {
   return !('empty' in history);
@@ -70,18 +67,13 @@ export function DetailModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const lifecycleRef = useRef<DialogLifecycleController | null>(null);
-  const requestRef = useRef<AbortController | null>(null);
-  const cacheRef = useRef(new Map<string, LoadHistory | PingHistory>());
-  const failedKeysRef = useRef(new Set<string>());
-  const fetcherRef = useRef(fetchHistory);
-  const sequenceRef = useRef(0);
   const wasOpenRef = useRef(false);
   const tabTouchedRef = useRef(false);
   const fallbackNotifiedRef = useRef(false);
   const onOpenChangeRef = useRef(onOpenChange);
   const openRef = useRef(open);
   const [requestedTab, setTab] = useState<DetailTab>(initialTab);
-  const [hours, setHours] = useState<HistoryHours>(initialHours);
+  const [requestedHours, setHours] = useState<HistoryHours>(initialHours);
   const [, updateHistory] = useState(0);
   const [displayedNode, setDisplayedNode] = useState<NormalizedNode | null>(() => open ? node : null);
   const renderedNode = open && node ? node : displayedNode;
@@ -89,13 +81,29 @@ export function DetailModal({
   const tab = pingAvailable ? requestedTab : 'load';
   const initialPingRef = useRef(false);
   const capabilityScope = pingCapabilitySession.value;
-  const scopeRef = useRef(capabilityScope);
-  const loggedInRef = useRef(loggedIn);
   const [presentationId, setPresentationId] = useState(0);
   const displayedPinned = useRef(pinned);
   const systemLayout = useRef<{
     uuid: string; temperatureRow: boolean; waitingForBootstrap: boolean; bootstrapFrame?: LiveNetworkFrame;
   }>();
+  const hours = open && (!openRef.current || systemLayout.current?.uuid !== node?.uuid)
+    ? initialHours : requestedHours;
+  const historyRequest = useMemo(() => ({ results: {} as HistoryResults, scope: capabilityScope, loggedIn }),
+    [open, node?.uuid, hours, loggedIn, capabilityScope, featuredPingTasks, fetchHistory]);
+  const requestRef = useRef<{ owner: typeof historyRequest; controller: AbortController }>();
+  const outgoingHistory = useRef<{
+    owner: typeof historyRequest; result: HistoryResults[DetailTab];
+    tab: DetailTab; hours: HistoryHours; pingAvailable: boolean;
+  }>();
+  const outgoing = outgoingHistory.current;
+  const exitingChart = !open && renderedNode && outgoing?.owner.scope === capabilityScope
+    && outgoing.owner.loggedIn === loggedIn ? outgoing : undefined;
+  const result = open ? historyRequest.results[tab] : exitingChart?.result;
+  useLayoutEffect(() => {
+    // The exit may paint after another result settles; keep only what was committed.
+    if (open && node) outgoingHistory.current = { owner: historyRequest, result, tab, hours, pingAvailable };
+    else if (!exitingChart) outgoingHistory.current = undefined;
+  }, [open, node?.uuid, historyRequest, result, tab, hours, pingAvailable, exitingChart]);
   if (open && node) {
     const layout = systemLayout.current;
     if (!openRef.current || layout?.uuid !== node.uuid) {
@@ -112,21 +120,19 @@ export function DetailModal({
   onOpenChangeRef.current = onOpenChange;
   initialPingRef.current = requestedTab === 'ping' && !pingAvailable && !tabTouchedRef.current;
   openRef.current = open;
-  if (fetcherRef.current !== fetchHistory || scopeRef.current !== capabilityScope || loggedInRef.current !== loggedIn) {
-    fetcherRef.current = fetchHistory;
-    scopeRef.current = capabilityScope;
-    loggedInRef.current = loggedIn;
-    cacheRef.current.clear();
-    failedKeysRef.current.clear();
-  }
+
+  const cancelHistory = (): void => {
+    const request = requestRef.current;
+    requestRef.current = undefined;
+    request?.controller.abort();
+  };
 
   useEffect(() => {
     if (open && node) setDisplayedNode(node);
   }, [open, node]);
 
   const dismiss = (): void => {
-    sequenceRef.current += 1;
-    requestRef.current?.abort();
+    cancelHistory();
     onOpenChangeRef.current(false);
   };
 
@@ -165,58 +171,48 @@ export function DetailModal({
     wasOpenRef.current = open;
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (!open || !node) return;
+    requestRef.current = { owner: historyRequest, controller: new AbortController() };
+    return cancelHistory;
+  }, [historyRequest]);
+
   useEffect(() => {
-    requestRef.current?.abort();
-    const currentNode = node;
-    if (!open || !currentNode) return;
-    const controller = new AbortController();
-    const sequence = ++sequenceRef.current;
-    requestRef.current = controller;
-    const cache = cacheRef.current;
-    const failedKeys = failedKeysRef.current;
+    const request = requestRef.current;
+    if (!open || !node || request?.owner !== historyRequest) return;
+    const { controller } = request;
+    const currentNodeId = node.uuid;
+    const isCurrent = (): boolean => requestRef.current === request && !capabilityScope.aborted;
     const applyPingCapability = (ping: PingHistory): void => {
-      if (ping.series.length > 0) rememberPingCapability(currentNode.uuid, capabilityScope);
+      if (ping.series.length > 0) rememberPingCapability(currentNodeId, capabilityScope);
       else if (initialPingRef.current && !fallbackNotifiedRef.current) {
         fallbackNotifiedRef.current = true;
         onTabChange?.('load');
       }
     };
-    const cachedPing = cache.get(historyKey(currentNode.uuid, 'ping', hours));
-    if (cachedPing && isPingHistory(cachedPing) && cachedPing.series.length === 0) applyPingCapability(cachedPing);
-
     for (const requestTab of HISTORY_TABS) {
-      const key = historyKey(currentNode.uuid, requestTab, hours);
-      if (cache.has(key)) continue;
-      failedKeys.delete(key);
       void fetchHistory(
-        currentNode.uuid,
+        currentNodeId,
         hours,
         requestTab,
         controller.signal,
         featuredPingTasks,
       ).then(
         (result) => {
-          if (controller.signal.aborted || capabilityScope.aborted || sequence !== sequenceRef.current || loggedInRef.current !== loggedIn) return;
-          cache.set(key, result);
-          failedKeys.delete(key);
+          if (!isCurrent()) return;
+          historyRequest.results[requestTab] = result;
           if (requestTab === 'ping' && isPingHistory(result)) applyPingCapability(result);
           updateHistory((revision) => revision + 1);
         },
         (error: unknown) => {
-          if (controller.signal.aborted || capabilityScope.aborted || sequence !== sequenceRef.current || loggedInRef.current !== loggedIn) return;
+          if (!isCurrent()) return;
           if (error instanceof DOMException && error.name === 'AbortError') return;
-          failedKeys.add(key);
+          historyRequest.results[requestTab] = false;
           updateHistory((revision) => revision + 1);
         },
       );
     }
-    return () => controller.abort();
-  }, [open, node?.uuid, hours, loggedIn, capabilityScope, featuredPingTasks, fetchHistory]);
-
-  useEffect(() => () => {
-    sequenceRef.current += 1;
-    requestRef.current?.abort();
-  }, []);
+  }, [historyRequest]);
 
   const changeTab = (next: DetailTab): void => {
     if (!open) return;
@@ -226,9 +222,8 @@ export function DetailModal({
     onTabChange?.(next);
   };
   const changeHours = (next: HistoryHours): void => {
-    if (!open) return;
-    sequenceRef.current += 1;
-    requestRef.current?.abort();
+    if (!open || next === hours) return;
+    cancelHistory();
     setHours(next);
     onHoursChange?.(next);
   };
@@ -237,9 +232,8 @@ export function DetailModal({
     onPinnedChange?.(node.uuid, next);
   };
 
-  const key = renderedNode ? historyKey(renderedNode.uuid, tab, hours) : '';
-  const history = cacheRef.current.get(key);
-  const status: DetailHistoryStatus = history ? 'ready' : failedKeysRef.current.has(key) ? 'error' : 'loading';
+  const history = result || undefined;
+  const status: DetailHistoryStatus = history ? 'ready' : result === false ? 'error' : 'loading';
   if (open && node) displayedPinned.current = pinned;
 
   return (
@@ -249,7 +243,10 @@ export function DetailModal({
           <DetailHeader open={open} presentationId={presentationId} node={renderedNode} lang={lang} loggedIn={loggedIn} pinned={displayedPinned.current} onPinnedChange={changePinned} onClose={dismiss} copyLink={copyLink} />
           <div class="sg-detail-sheet-body sg-scroll-thin">
             <DetailKpis node={renderedNode} lang={lang} />
-            <DetailHistoryCard key={renderedNode.uuid} active={open} node={renderedNode} tab={tab} hours={hours} hasPing={pingAvailable} status={status} history={history} theme={theme} lang={lang} onTabChange={changeTab} onHoursChange={changeHours} />
+            <DetailHistoryCard key={renderedNode.uuid} active={open} node={renderedNode}
+              tab={exitingChart?.tab ?? tab} hours={exitingChart?.hours ?? hours}
+              hasPing={exitingChart?.pingAvailable ?? pingAvailable} status={status} history={history}
+              theme={theme} lang={lang} onTabChange={changeTab} onHoursChange={changeHours} />
             <div class="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-[1.06fr_1.18fr]">
               <DetailLiveNetCard active={open} node={renderedNode} frames={frames} theme={theme} lang={lang} keepBootstrapHeight={keepBootstrapHeight} />
               <DetailSystemCard node={renderedNode} lang={lang} temperatureRow={systemLayout.current?.temperatureRow ?? false} />

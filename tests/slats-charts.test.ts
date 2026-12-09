@@ -170,7 +170,9 @@ describe('network and detail chart geometry', () => {
     expect(hitNetworkSlats(meta.hitOriginX - 0.01, meta.upBarTopY, meta)).toEqual(miss);
     expect(hitNetworkSlats(meta.hitOriginX + meta.plotColumns * meta.pitchX, meta.upBarTopY, meta)).toEqual(miss);
     expect(hitNetworkSlats(validX, meta.originY - 0.01, meta)).toEqual(miss);
-    expect(hitNetworkSlats(validX, meta.downBaseLineY + 0.01, meta)).toEqual(miss);
+    expect(hitNetworkSlats(validX, meta.upBaseLineY + 0.01, meta)).toEqual({ direction: 'up', column: 3 });
+    expect(hitNetworkSlats(validX, meta.downBaseLineY + 0.01, meta)).toEqual({ direction: 'down', column: 3 });
+    expect(hitNetworkSlats(validX, meta.downBaseLineY + meta.pitchY - meta.slatWidth + 0.01, meta)).toEqual(miss);
     expect(hitNetworkSlats(validX, meta.upBarTopY, meta)).toEqual({ direction: 'up', column: 3 });
     expect(hitNetworkSlats(validX, meta.downBarTopY, meta)).toEqual({ direction: 'down', column: 3 });
   });

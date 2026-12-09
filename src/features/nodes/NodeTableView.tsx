@@ -1,4 +1,4 @@
-import type { JSX } from 'preact';
+import { activateNodeFromKeyboard } from './nodeKeyboard';
 import { FlagBadge } from '../../data/flags';
 import {
   formatPriceLabel,
@@ -62,17 +62,6 @@ function Billing({ node, lang }: { node: NormalizedNode; lang: LangCode }) {
       {node.expireDays !== null && <span data-expire-days>{node.expireDays}d</span>}
     </div>
   );
-}
-
-function activate(
-  event: JSX.TargetedKeyboardEvent<HTMLDivElement>,
-  nodeId: string,
-  onOpenDetail: NodeTableViewProps['onOpenDetail'],
-): void {
-  if (event.target !== event.currentTarget
-    || event.key !== 'Enter' && event.key !== ' ') return;
-  event.preventDefault();
-  onOpenDetail(nodeId, event.currentTarget);
 }
 
 export function NodeTableView({
@@ -155,7 +144,7 @@ export function NodeTableView({
                       aria-label={en ? `Open ${node.name}` : `打开 ${node.name}`}
                       class={`km-ui-table-row sg-table-row sg-table-grid cursor-pointer items-center ${compact ? 'py-1.5' : roomy ? 'py-2.5' : 'py-2'} ${node.online === true ? '' : 'sg-node-offline'}`}
                       onClick={(event) => onOpenDetail(node.uuid, event.currentTarget)}
-                      onKeyDown={(event) => activate(event, node.uuid, onOpenDetail)}
+                      onKeyDown={(event) => activateNodeFromKeyboard(event, node.uuid, onOpenDetail)}
                     >
                       <div role="cell" class="min-w-0 px-2.5">
                         <div class="flex items-center gap-2">

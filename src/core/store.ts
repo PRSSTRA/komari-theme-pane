@@ -1,16 +1,15 @@
 import { batch, computed, effect, signal } from '@preact/signals';
+import { authorizedNodes, createAuthorization } from './authorization';
 import { loadDashboard as loadKomariDashboard, normalizeNodes, readFeaturedNodes, saveThemeSettings, watchTelemetry as startTelemetryWatcher, type TelemetryWatcher } from './komari';
 import { createTelemetryEventState, diffTelemetryEvents, formatEventTime } from './events';
 import { filterAndSortNodes } from './nodes';
 import { clearPingCapabilities, readPingTaskOrder, refreshPingCapabilities } from './ping-capability';
-import { PREFERENCES_KEY, cacheLoadingEffect, createDefaultSiteSettings, mergeDisplayPreferences, normalizeLoadingEffect, normalizeRefreshInterval, pickDisplayPreferences, readSiteDisplayDefaults, readSiteMobileWordmarkDefault, readStoredAppearance, readStoredDisplayOverrides, readStoredLanguage, writePreferences, type DisplayPreferenceOverrides, type PreferenceStorage } from './preferences';
+import { PREFERENCES_KEY, cacheLoadingEffect, createDefaultSiteSettings, mergeDisplayPreferences, pickDisplayPreferences, readSiteDisplayDefaults, readSiteMobileWordmarkDefault, readStoredAppearance, readStoredDisplayOverrides, readStoredLanguage, writePreferences, type DisplayPreferenceOverrides, type PreferenceStorage } from './preferences';
+import { normalizeLoadingEffect, normalizeRefreshInterval } from './preference-values';
 import { createInstanceRouter, type InstanceRouter } from './route';
 import type { ActiveModal, ActivePopover, AppearanceMode, ConnectionStatus, DetailTab, DevPreviewBridge, DisplayPreferences, EventFilter, HistoryHours, LangCode, LiveNetworkFrame, LoadingEffect, NormalizedNode, RawNode, RawThemeSettings, ResolvedTheme, SiteManagedSettings, SortKey, TelemetryEventItem, TelemetrySnapshot } from './types';
 import { devPreviewBridge } from '../dev/preview-session';
 export { devPreviewBridge };
-export interface SummaryStats {
-  total: number; online: number; offline: number; highCpu: number; up: number; down: number; totalTrafficGB: number;
-}
 export interface StoreBootstrapOptions {
   storage?: PreferenceStorage | null; target?: Window | null; basePath?: string; mobileAppMode?: boolean;
   loadDashboard?: typeof loadKomariDashboard; watchTelemetry?: typeof startTelemetryWatcher;
@@ -34,7 +33,8 @@ export const events = signal<readonly TelemetryEventItem[]>([]);
 export const siteSettings = signal<SiteManagedSettings>(createDefaultSiteSettings(null));
 export const siteDisplayDefaults = signal<DisplayPreferenceOverrides>({});
 export const displayOverrides = signal<DisplayPreferenceOverrides>({});
-export const mobileAppMode = signal(false), systemDark = signal(true);
+export const mobileAppMode = signal(false);
+const systemDark = signal(true);
 export const historyOverride = signal<HistoryOverride>(null);
 let currentRawSettings: RawThemeSettings = {};
 export const effectiveSettings = computed<SiteManagedSettings & DisplayPreferences>(() => ({
@@ -49,42 +49,17 @@ export const filteredNodes = computed(() => filterAndSortNodes(nodes.value, {
   featuredNodes: siteSettings.value.featured_nodes,
   showOfflineFirst: effectiveSettings.value.show_offline_first, lang: lang.value,
 }));
-export const summaryStats = computed<SummaryStats>(() => {
-  const onlineNodes = nodes.value.filter((node) => node.online);
-  return {
-    total: nodes.value.length, online: onlineNodes.length,
-    offline: nodes.value.filter((node) => node.online === false).length,
-    highCpu: onlineNodes.filter((node) => node.cpu >= 88).length,
-    up: onlineNodes.reduce((sum, node) => sum + node.netOut, 0),
-    down: onlineNodes.reduce((sum, node) => sum + node.netIn, 0),
-    totalTrafficGB: nodes.value.reduce((sum, node) => sum + node.totalUpGB + node.totalDownGB, 0),
-  };
-});
-export const visibleEvents = computed(() => events.value.filter((item) =>
-  (loggedIn.value || item.type !== 'expiring') && (eventFilter.value === 'all' || item.isAlert)));
 let rawNodes: readonly RawNode[] = [], sourceNodes: readonly NormalizedNode[] = [];
 let eventState = createTelemetryEventState(), telemetryWatcher: TelemetryWatcher | null = null;
 let router: InstanceRouter | null = null, runtimeStorage: PreferenceStorage | null = null;
 let releaseRuntime: (() => void) | undefined;
 let telemetryFactory: typeof startTelemetryWatcher = startTelemetryWatcher;
 let bootstrapOptions: StoreBootstrapOptions | null = null, bootstrapController: AbortController | null = null;
-let loadVersion = 0, nodesReady = false, siteRequiresAuth = false, receivedSnapshot = false;
+let loadVersion = 0, nodesReady = false, siteRequiresAuth = false, receivedSnapshot = false, resumePrivateRoute = false;
 let devRestoreNodes: readonly NormalizedNode[] | null = null;
 let devRestoreState: { loggedIn: boolean; display: DisplayPreferenceOverrides; settings: SiteManagedSettings; appearance: AppearanceMode; lang: LangCode; loading: boolean; connection: ConnectionStatus; stage: 'connecting' | 'telemetry' } | null = null;
-function redactBilling(node: NormalizedNode): NormalizedNode {
-  if (!node.price && !node.billingAmount && node.expireDays === null && !node.expiredDate
-    && node.billingCycleDays === 0 && !node.autoRenewal) return node;
-  return {
-    ...node, price: '', billingAmount: '', billingCycleDays: 0, autoRenewal: false,
-    expiredDate: '', expireDays: null,
-  };
-}
 function publishNodes(): void {
-  if (privateSite.value) nodes.value = [];
-  else if (loggedIn.value) nodes.value = sourceNodes;
-  else if (sourceNodes.some((node) => redactBilling(node) !== node)) {
-    nodes.value = sourceNodes.map(redactBilling);
-  } else nodes.value = sourceNodes;
+  nodes.value = authorizedNodes(sourceNodes, loggedIn.value, privateSite.value);
 }
 function stopTelemetry(): void { telemetryWatcher?.stop(); telemetryWatcher = null; }
 function clearPrivateData(closeRoute = selectedNodeId.value !== null || activeModal.value === 'detail'): void {
@@ -124,10 +99,12 @@ function applySurface(target: Window): void {
   stage?.setAttribute('data-private-locked', String(privateSite.value));
   telemetryWatcher?.setIntervalMs(settings.refresh_interval * 1_000);
 }
-function syncRoute(nodeId: string | null | undefined): void {
-  detailRouteMissing.value = false;
+function syncRoute(nodeId: string | null | undefined, validateOnly = false): void {
+  if (!validateOnly) detailRouteMissing.value = false;
   if (nodeId !== null && (privateSite.value || !nodesReady && !(import.meta.env.DEV && devPreviewBridge.peek()))) return;
+  resumePrivateRoute = false;
   if (typeof nodeId === 'string' && nodes.value.some((node) => node.uuid === nodeId)) {
+    if (validateOnly) return;
     if (selectedNodeId.peek() !== nodeId) detailTab.value = 'load';
     activePopover.value = null; selectedNodeId.value = nodeId; activeModal.value = 'detail';
     return;
@@ -195,19 +172,30 @@ function startTelemetry(): void {
     if (status === 'disconnected' || status === 'stale') loading.value = false;
   }, { intervalMs: effectiveSettings.value.refresh_interval * 1_000, pauseWhenHidden: true });
 }
-export async function bootstrap(options: StoreBootstrapOptions = {}): Promise<boolean> {
-  dispose(); bootstrapOptions = options;
-  rawNodes = []; sourceNodes = []; eventState = createTelemetryEventState();
-  nodesReady = false; receivedSnapshot = false;
-  nodes.value = []; events.value = []; liveNetworkFrames.value = [];
-  selectedNodeId.value = null; activeModal.value = null;
-  const version = ++loadVersion, controller = new AbortController();
+export async function bootstrap(options: StoreBootstrapOptions = {}, refreshAuth = false): Promise<boolean> {
+  if (refreshAuth) {
+    bootstrapController?.abort();
+    stopTelemetry();
+    clearPingCapabilities();
+  } else {
+    dispose();
+    bootstrapOptions = options;
+    nodesReady = false; nodes.value = []; selectedNodeId.value = null; activeModal.value = null;
+    rawNodes = []; sourceNodes = [];
+    initializeRuntime(options);
+    telemetryFactory = options.watchTelemetry ?? startTelemetryWatcher;
+  }
+  eventState = createTelemetryEventState(); receivedSnapshot = false;
+  batch(() => {
+    events.value = []; liveNetworkFrames.value = [];
+    if (refreshAuth) { connection.value = 'connecting'; lastSyncAt.value = 0; }
+  });
+  const controller = new AbortController();
   bootstrapController = controller;
-  initializeRuntime(options);
-  telemetryFactory = options.watchTelemetry ?? startTelemetryWatcher;
   try {
     const dashboard = await (options.loadDashboard ?? loadKomariDashboard)(controller.signal);
-    if (version !== loadVersion) return false;
+    if (controller.signal.aborted) return false;
+    resumePrivateRoute = refreshAuth && privateSite.peek() && dashboard.loggedIn;
     rawNodes = dashboard.nodes; currentRawSettings = dashboard.settings;
     siteRequiresAuth = dashboard.publicSettings.private_site === true;
     sourceNodes = normalizeNodes(rawNodes, null, { loggedIn: true });
@@ -219,11 +207,17 @@ export async function bootstrap(options: StoreBootstrapOptions = {}): Promise<bo
     });
     cacheLoadingEffect(siteSettings.value.loading_effect, runtimeStorage);
     if (privateSite.value) clearPrivateData();
-    else { nodesReady = true; publishNodes(); router?.sync(); startTelemetry(); refreshPingCapabilities(); }
+    else {
+      nodesReady = true; publishNodes();
+      if (!refreshAuth) router?.sync();
+      else if (activeModal.peek() === 'detail') syncRoute(selectedNodeId.peek(), true);
+      else resumeInstance();
+      startTelemetry(); refreshPingCapabilities();
+    }
     return dashboard.loggedIn;
   } catch (error) {
     controller.abort();
-    if (version === loadVersion) { loading.value = false; connection.value = 'disconnected'; }
+    if (bootstrapController === controller) { loading.value = false; connection.value = 'disconnected'; }
     throw error;
   } finally {
     if (bootstrapController === controller) bootstrapController = null;
@@ -258,42 +252,44 @@ export function setLanguage(value: LangCode, persist = true): void {
   lang.value = value;
   if (persist) writePreferences({ lang: value }, runtimeStorage);
 }
-export function setLoggedIn(value: boolean): void {
-  const preview = import.meta.env.DEV && devPreviewBridge.peek();
-  if (preview) {
-    if (loggedIn.peek() !== value) preview.toggleLoggedIn();
-    return;
-  }
-  // Refresh authenticated node metadata and rebuild events from the first authenticated snapshot.
-  if (value && !loggedIn.value && (bootstrapOptions || privateSite.value)) {
-    if (bootstrapOptions) void bootstrap({ ...bootstrapOptions, mobileAppMode: mobileAppMode.value }).catch(() => undefined);
-    return;
-  }
-  const authChanged = loggedIn.peek() !== value;
-  if (!value) { loadVersion++; bootstrapController?.abort(); bootstrapController = null; }
+export const { authenticateSession, confirmAuthorization } = createAuthorization(
+  () => loadVersion, () => loggedIn.peek(), () => {
+    const preview = import.meta.env.DEV && devPreviewBridge.peek();
+    if (preview) { preview.toggleLoggedIn(); return Promise.resolve(true); }
+    if (bootstrapOptions) return bootstrap(bootstrapOptions, true);
+  },
+);
+export function signOut(): void {
+  invalidateDashboard();
+  const authChanged = loggedIn.peek();
   if (authChanged) clearPingCapabilities();
-  loggedIn.value = value; privateSite.value = siteRequiresAuth && !value;
+  loggedIn.value = false; privateSite.value = siteRequiresAuth;
   if (privateSite.value) { clearPrivateData(); return; }
-  if (!value) {
-    eventState = { ...eventState, items: eventState.items.filter((item) => item.type !== 'expiring') };
-    events.value = eventState.items;
-  }
+  eventState = { ...eventState, items: eventState.items.filter((item) => item.type !== 'expiring') };
+  events.value = eventState.items;
   if (authChanged && nodesReady) refreshPingCapabilities();
   publishNodes(); startTelemetry();
 }
 function clearDetailRoute(): void { selectedNodeId.value = null; router?.close(); }
+function resumeInstance(): void { if (resumePrivateRoute && !activeModal.peek() && !activePopover.peek()) router?.sync(); }
+export function dismissPopover(value: Exclude<ActivePopover, null>, trigger?: HTMLElement | null, pressed = false): void {
+  // Defer to the click while a private route might resume, so a new surface can claim it first.
+  if (activePopover.peek() !== value || pressed && (privateSite.peek() || resumePrivateRoute)) return;
+  togglePopover(value); if (!activeModal.peek()) trigger?.focus({ preventScroll: true });
+}
 export function togglePopover(value: Exclude<ActivePopover, null>): void {
   activePopover.value = activePopover.value === value ? null : value;
   if (activePopover.value !== null) {
     if (activeModal.value === 'detail') clearDetailRoute();
     activeModal.value = null;
-  }
+  } else resumeInstance();
 }
 export function toggleModal(value: Exclude<ActiveModal, null>): void {
   const previous = activeModal.value;
   activeModal.value = previous === value ? null : value;
   if (activeModal.value !== null) activePopover.value = null;
   if (previous === 'detail' && activeModal.value !== 'detail') clearDetailRoute();
+  else resumeInstance();
 }
 export function openDetail(nodeId: string): boolean {
   if (!nodes.value.some((node) => node.uuid === nodeId)) return false;
@@ -369,8 +365,13 @@ export function registerDevPreviewBridge(bridge: DevPreviewBridge): () => void {
     }
   };
 }
+function invalidateDashboard(): void {
+  loadVersion++;
+  bootstrapController?.abort(); bootstrapController = null;
+  resumePrivateRoute = false;
+}
 export function dispose(): void {
-  loadVersion++; bootstrapController?.abort(); bootstrapController = null; bootstrapOptions = null; stopTelemetry();
+  invalidateDashboard(); bootstrapOptions = null; stopTelemetry();
   clearPingCapabilities();
   releaseRuntime?.(); releaseRuntime = undefined; detailRouteMissing.value = false;
   if (import.meta.env.DEV) {
@@ -395,6 +396,4 @@ export function resetStoreForTest(): void {
     displayOverrides.value = {}; mobileAppMode.value = false; systemDark.value = true;
   });
 }
-function browserStorage(target?: Window | null): PreferenceStorage | null {
-  try { return target?.localStorage ?? globalThis.window?.localStorage ?? null; } catch { return null; }
-}
+function browserStorage(target?: Window | null): PreferenceStorage | null { try { return target?.localStorage ?? globalThis.window?.localStorage ?? null; } catch { return null; } }

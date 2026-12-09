@@ -31,12 +31,12 @@ import {
   resetStoreForTest,
   resolvedTheme,
   selectedNodeId,
-  setLoggedIn,
+  confirmAuthorization,
+  signOut,
   setRefreshInterval,
   siteSettings,
   toggleModal,
   togglePopover,
-  visibleEvents,
   type StoreBootstrapOptions,
 } from '../src/core/store';
 
@@ -60,7 +60,7 @@ function makeNode(overrides: Partial<NormalizedNode> = {}): NormalizedNode {
     updatedAt: null, weight: 1, tags: [], price: 'USD 12', billingAmount: 'USD 12',
     billingCycleDays: 30, autoRenewal: true, expiredDate: '2030-01-01', expireDays: 5,
     uptimeSec: 1_000, cpu: 20, ramUsed: 1, ramTotal: 2, diskUsed: 1, diskTotal: 4,
-    swapUsed: 0, swapTotal: 0, swapUsedGB: 0, swapTotalGB: 0, netIn: 2, netOut: 3,
+    swapUsedGB: 0, swapTotalGB: 0, netIn: 2, netOut: 3,
     trafficUsedTB: 0.2, trafficLimitTB: 1, totalUpGB: 4, totalDownGB: 5,
     load: 0.2, load5: 0.1, load15: 0.1, temp: 40, proc: 10, tcp: 2, udp: 1,
     ...overrides,
@@ -279,13 +279,14 @@ describe('signals store', () => {
       .mockImplementationOnce(dashboard({}, false, true))
       .mockImplementationOnce(reauthenticate);
     await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard });
-    setLoggedIn(true);
+    const confirming = confirmAuthorization();
     await vi.waitFor(() => expect(loadDashboard).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => {
       expect(loggedIn.value).toBe(false);
       expect(privateSite.value).toBe(true);
       expect(loading.value).toBe(false);
     });
+    expect(await confirming).toBe(_case === 'rejects' ? 'server_error' : 'protocol_error');
     expect(nodes.value).toEqual([]);
     expect(harness.starts()).toBe(0);
   });
@@ -306,11 +307,12 @@ describe('signals store', () => {
         return reauthentication;
       });
     await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard });
-    setLoggedIn(true);
+    const confirming = confirmAuthorization();
     await vi.waitFor(() => expect(requestSignal).toBeDefined());
-    setLoggedIn(false);
+    signOut();
     expect(requestSignal?.aborted).toBe(true);
     resolveReauthentication(await dashboard({}, true, true)());
+    expect(await confirming).toBeNull();
     await vi.waitFor(() => expect(loading.value).toBe(false));
     expect(loggedIn.value).toBe(false);
     expect(privateSite.value).toBe(true);
@@ -427,7 +429,7 @@ describe('signals store', () => {
     await bootstrap({ target: window, watchTelemetry: watcherHarness().watch, loadDashboard });
     expect(detailRouteMissing.value).toBe(false);
     expect(window.location.pathname).toBe(path);
-    setLoggedIn(true);
+    await confirmAuthorization();
     await vi.waitFor(() => expect(detailRouteMissing.value).toBe(true));
     expect(window.location.pathname).toBe('/');
   });
@@ -471,7 +473,7 @@ describe('signals store', () => {
     expect(window.location.pathname).toBe('/instance/node-1');
     expect(nodes.value).toEqual([]);
     expect(selectedNodeId.value).toBeNull();
-    setLoggedIn(true);
+    await confirmAuthorization();
     await vi.waitFor(() => expect(selectedNodeId.value).toBe('node-1'));
     expect(window.location.pathname).toBe('/instance/node-1');
     expect(activeModal.value).toBe('detail');
@@ -487,7 +489,7 @@ describe('signals store', () => {
     expect(liveNetworkFrames.value).toHaveLength(1);
     expect(selectedNodeId.value).toBe('node-1');
 
-    setLoggedIn(false);
+    signOut();
     expect(privateSite.value).toBe(true);
     expect(nodes.value).toEqual([]);
     expect(events.value).toEqual([]);
@@ -496,7 +498,7 @@ describe('signals store', () => {
     expect(lastSyncAt.value).toBe(0);
     expect(harness.stops()).toBe(1);
 
-    setLoggedIn(true);
+    await confirmAuthorization();
     await vi.waitFor(() => {
       expect(loadDashboard).toHaveBeenCalledTimes(2);
       expect(nodes.value[0]).toMatchObject({ price: 'USD 12', billingAmount: 'USD 12' });
@@ -509,8 +511,8 @@ describe('signals store', () => {
     const { price: _price, expired_at: _expiry, ...publicNode } = RAW_NODE;
     const loadDashboard = vi.fn()
       .mockImplementationOnce(dashboard({}, false, false, [publicNode]))
-      .mockImplementationOnce(dashboard({}, true));
-    const expiries = () => visibleEvents.value.filter((item) => item.type === 'expiring');
+      .mockImplementationOnce(dashboard({}, true, false, [{ ...RAW_NODE, price: '12.00' }]));
+    const expiries = () => events.value.filter((item) => item.type === 'expiring');
 
     await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard });
     harness.emit(snapshot());
@@ -518,18 +520,18 @@ describe('signals store', () => {
     expect(expiries()).toEqual([]);
 
     mobileAppMode.value = true;
-    setLoggedIn(true);
+    await confirmAuthorization();
     await vi.waitFor(() => expect(nodes.value[0]).toMatchObject({
-      price: 'USD 12', billingAmount: 'USD 12', expireDays: 5,
+      price: 'USD 12.00', billingAmount: 'USD 12.00', expireDays: 5,
     }));
     expect(mobileAppMode.value).toBe(true);
     harness.emit(snapshot());
-    expect(expiries()).toEqual([expect.objectContaining({ nodeUuid: 'node-1', days: 5, price: 'USD 12' })]);
+    expect(expiries()).toEqual([expect.objectContaining({ nodeUuid: 'node-1', days: 5, price: 'USD 12.00' })]);
     harness.emit(snapshot());
     harness.emit(snapshot());
     expect(expiries()).toHaveLength(1);
 
-    setLoggedIn(false);
+    signOut();
     harness.emit(snapshot());
     expect(nodes.value[0]).toMatchObject({ price: '', billingAmount: '', expireDays: null });
     expect(expiries()).toEqual([]);
@@ -540,9 +542,8 @@ describe('signals store', () => {
       id: 1, nodeUuid: 'node-1', nodeName: 'Tokyo', type: 'expiring', severity: 'warn',
       isAlert: true, timeStr: '00:00:00', days: 3,
     } satisfies TelemetryEventItem];
-    setLoggedIn(false);
+    signOut();
     expect(events.value).toEqual([]);
-    expect(visibleEvents.value).toEqual([]);
   });
 
   it('provides all bridge hooks and restores injected nodes and history overrides on cleanup', async () => {

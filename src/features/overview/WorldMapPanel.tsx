@@ -1,5 +1,6 @@
 import type { LangCode, MapOverlapMode, NormalizedNode, ResolvedTheme } from '../../core/types';
 import { bilingual, t } from '../../core/i18n';
+import { activePopover } from '../../core/store';
 import {
   buildMapClusters, renderWorldMap, type MapCluster, type MapHit,
 } from '../../canvas/world-map-renderer';
@@ -13,7 +14,7 @@ import {
 export type WorldMapViewportMode = 'grid' | 'carousel' | 'standalone';
 
 
-export interface WorldMapPanelProps {
+interface WorldMapPanelProps {
   readonly nodes: readonly NormalizedNode[];
   readonly filteredNodeIds?: ReadonlySet<string>;
   readonly overlapMode: MapOverlapMode;
@@ -69,8 +70,8 @@ export function WorldMapPanel({
   const tooltipRef = useRef<HTMLDivElement>(null);
   const keyboardRef = useRef<HTMLButtonElement>(null);
   const hitsRef = useRef<readonly MapHit[]>([]);
+  const drawnSizeRef = useRef({ width: 0, height: 0 });
   const rafRef = useRef(0);
-  const tooltipScrollRef = useRef(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [resizeVersion, setResizeVersion] = useState(0);
   const [positionVersion, setPositionVersion] = useState(0);
@@ -83,9 +84,11 @@ export function WorldMapPanel({
   const clusters = useMemo(
     () => buildMapClusters(nodes, activeNodeIds, overlapMode), [activeNodeIds, nodes, overlapMode],
   );
-  const focusedElement = typeof document === 'undefined' ? null : document.activeElement;
-  const focusedNodeId = focusedElement instanceof HTMLElement
-    ? focusedElement.dataset.pickNode ?? null : null;
+  const active = typeof document === 'undefined' ? null : document.activeElement;
+  const focusedRow = active instanceof HTMLButtonElement && tooltipRef.current?.contains(active)
+    ? active : null;
+  const focusedNodeId = focusedRow?.dataset.pickNode ?? null;
+  const hadKeyboardFocus = active !== null && active === keyboardRef.current;
   const selectedClusters = useMemo(
     () => selection ? trackedClusters(selection, clusters, focusedNodeId) : [],
     [clusters, focusedNodeId, selection],
@@ -125,18 +128,6 @@ export function WorldMapPanel({
     };
   }, []);
 
-  useEffect(() => {
-    const closeOutside = (event: PointerEvent): void => {
-      const target = event.target;
-      if (!(target instanceof Node) || !selection?.pinned) return;
-      if (viewportRef.current?.contains(target) || tooltipRef.current?.contains(target)
-        || keyboardRef.current?.contains(target)) return;
-      setSelection(null);
-    };
-    document.addEventListener('pointerdown', closeOutside, true);
-    return () => document.removeEventListener('pointerdown', closeOutside, true);
-  }, [selection?.pinned]);
-
   useLayoutEffect(() => {
     if (!selection || selectedClusters.length === 0) return;
     const nextClusters = selectedClusters.map((cluster) => ({
@@ -158,7 +149,6 @@ export function WorldMapPanel({
   }, [selectedClusters, selection]);
 
   useEffect(() => {
-    if (selection && selectedClusters.length === 0) setSelection(null);
     if (clusters.length === 0) {
       if (keyboardNodeId !== null) setKeyboardNodeId(null);
     } else if (keyboardIndex < 0) {
@@ -168,9 +158,8 @@ export function WorldMapPanel({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const viewport = viewportRef.current;
-    if (!canvas || !viewport) return;
-    const rect = viewport.getBoundingClientRect();
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) {
       hitsRef.current = [];
       return;
@@ -183,13 +172,13 @@ export function WorldMapPanel({
       canvas.height = Math.round(rect.height * dpr);
       const context = canvas.getContext('2d');
       if (!context) return;
+      drawnSizeRef.current = { width: rect.width, height: rect.height };
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
       context.clearRect(0, 0, rect.width, rect.height);
       hitsRef.current = renderWorldMap(context, {
         width: rect.width,
         height: rect.height,
-        nodes,
-        activeNodeIds,
+        clusters,
         overlapMode,
         isLight: theme === 'light',
         showTerminator: showSolarTerminator,
@@ -203,7 +192,7 @@ export function WorldMapPanel({
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = 0;
     };
-  }, [activeNodeIds, keyboardCluster?.key, keyboardFocused, minuteBucket, nodes, overlapMode,
+  }, [clusters, keyboardCluster?.key, keyboardFocused, minuteBucket, overlapMode,
     resizeVersion, selectedKeys, showSolarTerminator, theme]);
 
 
@@ -211,30 +200,39 @@ export function WorldMapPanel({
     const tooltip = tooltipRef.current;
     const viewport = viewportRef.current;
     if (!tooltip || !viewport || !selection) return;
-    const anchor = hitsRef.current.find((hit) => hit.cluster.key === selectedClusters[0]?.key);
-    if (!anchor) return;
-    tooltip.scrollTop = tooltipScrollRef.current;
-    const width = viewport.clientWidth;
-    const height = viewport.clientHeight;
-    const gap = 12;
-    const pad = 8;
-    let left = anchor.xPct > 58 ? anchor.cx - tooltip.offsetWidth - gap : anchor.cx + gap;
-    if (left < pad) left = anchor.cx + gap;
-    left = Math.max(pad, Math.min(left, width - tooltip.offsetWidth - pad));
-    let top = anchor.yPct < 42 ? anchor.cy + gap : anchor.cy - tooltip.offsetHeight - gap;
-    if (top < pad) top = anchor.cy + gap;
-    top = Math.max(pad, Math.min(top, height - tooltip.offsetHeight - pad));
-    tooltip.style.left = `${Math.round(left)}px`;
-    tooltip.style.top = `${Math.round(top)}px`;
-    if (selection.keyboard && document.activeElement === keyboardRef.current) {
+    if (focusedRow && document.activeElement === document.body && !activePopover.peek()
+      && !viewport.closest('#sg-stage')?.querySelector('dialog[open]')) {
+      const next = tooltip.contains(focusedRow) ? focusedRow : selection.keyboard
+        ? tooltip.querySelector<HTMLButtonElement>('[data-pick-node]') : canvasRef.current;
+      next?.focus({ preventScroll: true });
+    } else if (selection.keyboard && document.activeElement === keyboardRef.current) {
       tooltip.querySelector<HTMLButtonElement>('[data-pick-node]')?.focus({ preventScroll: true });
     }
+    const anchor = hitsRef.current.find((hit) => hit.cluster.key === selectedClusters[0]?.key);
+    if (!anchor) return;
+    const width = viewport.clientWidth;
+    const height = viewport.clientHeight;
+    const x = anchor.xPct * width / 100;
+    const y = anchor.yPct * height / 100;
+    const gap = 12;
+    const pad = 8;
+    const tipWidth = tooltip.offsetWidth;
+    const tipHeight = tooltip.offsetHeight;
+    let left = anchor.xPct > 58 ? x - tipWidth - gap : x + gap;
+    if (left < pad) left = x + gap;
+    left = Math.max(pad, Math.min(left, width - tipWidth - pad));
+    let top = anchor.yPct < 42 ? y + gap : y - tipHeight - gap;
+    if (top < pad) top = y + gap;
+    top = Math.max(pad, Math.min(top, height - tipHeight - pad));
+    tooltip.style.left = `${Math.round(left)}px`;
+    tooltip.style.top = `${Math.round(top)}px`;
   }, [positionVersion, selectedClusters, selection]);
 
   const tooltipInteractive = Boolean(selection
     && (selection.interactive || selection.pinned || selection.keyboard));
   const interaction = useWorldMapInteraction({
     hitsRef,
+    drawnSizeRef,
     canvasRef,
     tooltipRef,
     keyboardRef,
@@ -248,6 +246,22 @@ export function WorldMapPanel({
     setSelection,
     setKeyboardNodeId,
   });
+
+  useLayoutEffect(() => {
+    if (clusters.length || !hadKeyboardFocus || activePopover.peek()
+      || viewportRef.current?.closest('#sg-stage')?.querySelector('dialog[open]')) return;
+    if (document.activeElement === document.body || document.activeElement === keyboardRef.current) {
+      canvasRef.current?.focus({ preventScroll: true });
+    }
+  }, [clusters.length, hadKeyboardFocus]);
+
+  useLayoutEffect(() => {
+    if (!selection || selectedClusters.length) return;
+    const invoker = selection.keyboard && !keyboardRef.current?.hidden ? keyboardRef.current : canvasRef.current;
+    const lostFocus = focusedRow && document.activeElement === document.body && !activePopover.peek()
+      && !viewportRef.current?.closest('#sg-stage')?.querySelector('dialog[open]');
+    interaction.closeSelection(lostFocus ? invoker ?? undefined : undefined);
+  }, [selection, selectedClusters.length]);
 
   const clock = new Date(nowMs);
   const offsetMinutes = -clock.getTimezoneOffset();
@@ -271,7 +285,7 @@ export function WorldMapPanel({
     onPointerCancel={interaction.onCanvasPointerCancel}
     onPointerMove={interaction.onCanvasPointerMove}
     onPointerLeave={interaction.onCanvasPointerLeave}
-    onClick={interaction.onCanvasClick}/>;
+    onClick={supportsNativeTactileSwitch() ? undefined : interaction.onCanvasClick}/>;
 
   return <div id="world-map-panel" data-slot="panel"
     class="glass-panel relative flex flex-col overflow-hidden rounded-lg px-4 pt-3.5 pb-4">
@@ -309,7 +323,8 @@ export function WorldMapPanel({
       style={viewportMode === 'grid'
         ? { aspectRatio: '1024 / 473', maxHeight: '400px' }
         : undefined}>
-      {supportsNativeTactileSwitch() ? <label class="absolute inset-0 block" aria-hidden="true">
+      {supportsNativeTactileSwitch() ? <label class="absolute inset-0 block"
+        onClick={interaction.onCanvasClick}>
         {canvas}
         <input {...NATIVE_SWITCH_PROPS} class="sg-tactile-switch" type="checkbox"
           tabIndex={-1} aria-hidden="true"/>
@@ -331,12 +346,12 @@ export function WorldMapPanel({
         data-pinned={String(selection.pinned)}
         aria-label={bilingual(lang, '节点详情', 'Node details')}
         class={`bg-popover sg-scroll-thin absolute z-20 w-56 max-w-[calc(100%-16px)] max-h-[calc(100%-16px)] overflow-y-auto rounded-lg px-2.5 py-2 text-[11px] ${tooltipInteractive ? 'pointer-events-auto' : 'pointer-events-none'}`}
-        onScroll={(event) => { tooltipScrollRef.current = event.currentTarget.scrollTop; }}
         onPointerEnter={interaction.onTooltipPointerEnter}
         onPointerLeave={interaction.onTooltipPointerLeave}
         onFocusCapture={interaction.onTooltipFocus}
         onBlurCapture={interaction.onTooltipBlur}>
-        <WorldMapTooltip nodes={selectedNodes} lang={lang} touchMode={selection.touchMode}
+        <WorldMapTooltip nodes={selectedNodes} lang={lang} interactive={tooltipInteractive}
+          touchMode={selection.touchMode || mobileAppMode}
           onSelect={interaction.selectTooltipNode}/>
       </div>}
     </div>

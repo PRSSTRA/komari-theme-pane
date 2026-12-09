@@ -73,7 +73,7 @@ function dotLattice(
   return gradient[0] * fx + gradient[1] * fy + gradient[2] * fz;
 }
 
-export function pwGradientNoise(px: number, py: number, pz: number): number {
+function pwGradientNoise(px: number, py: number, pz: number): number {
   const ix = Math.floor(px);
   const iy = Math.floor(py);
   const iz = Math.floor(pz);
@@ -110,10 +110,6 @@ export function getSolarSubpoint(nowMs: number): SolarSubpoint {
     + date.getUTCSeconds() / 3600;
   const longitude = ((12 - utcHours) * 15 + 540) % 360 - 180;
   return { declRad, subsolarLngRad: longitude * Math.PI / 180 };
-}
-
-export function clearPatternWavesFieldCache(): void {
-  cachedField = null;
 }
 
 export function ensurePatternWavesField(

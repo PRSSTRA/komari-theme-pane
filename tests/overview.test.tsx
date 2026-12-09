@@ -135,8 +135,6 @@ function node(uuid: string, overrides: Partial<NormalizedNode> = {}): Normalized
     ramTotal: 0,
     diskUsed: 0,
     diskTotal: 0,
-    swapUsed: 0,
-    swapTotal: 0,
     swapUsedGB: 0,
     swapTotalGB: 0,
     netIn: 0,
@@ -366,12 +364,44 @@ describe('NetworkPanel', () => {
     expect(newDownTick).toBeGreaterThan(oldDownTick);
     expect(newDownTick).toBeGreaterThanOrEqual(Number.parseFloat(down.style.top) + size.downHeight + 2);
 
+    vi.spyOn(document, 'elementFromPoint').mockImplementation((x) => x >= 0 ? canvas : null);
     fireEvent.pointerMove(canvas, { clientX: 270, clientY: 80 });
+    act(() => flushAnimationFrames());
     expect(view.container.querySelector('#net-unified-tip')).not.toBeNull();
     expect(canvas.dataset.tooltip).toMatch(/12:0\d:\d{2} · ↑ /);
     fireEvent.pointerMove(canvas, { clientX: -5, clientY: 80 });
+    act(() => flushAnimationFrames());
     expect(view.container.querySelector('#net-unified-tip')).toBeNull();
     expect(canvas.hasAttribute('title')).toBe(false);
+  });
+
+  it('resamples a stationary pointer and clamps the tooltip at both chart edges', () => {
+    const input = { nodes: [], theme: 'dark', lang: 'en' } as const;
+    const frames = Array.from({ length: 52 }, () => frame('OLD', 1, 2));
+    const view = render(<NetworkPanel {...input} frames={frames}/>);
+    const { canvas, cell, size, resize } = networkLayout(view.container);
+    const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(canvas);
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.id === 'net-unified-tip' ? 240 : 0;
+    });
+    const tip = () => view.container.querySelector<HTMLElement>('#net-unified-tip');
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 2, clientY: 40 });
+    act(() => flushAnimationFrames());
+    expect(tip()?.style.left).toBe('10px');
+    expect(tip()?.textContent).toContain('OLD');
+    view.rerender(<NetworkPanel {...input} frames={frames.map(() => frame('NEW', 3, 4))}/>);
+    act(() => flushAnimationFrames());
+    expect(tip()?.textContent).toBe('NEW · ↑ 3.0 MB/s');
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 230, clientY: 40 });
+    act(() => flushAnimationFrames());
+    expect(tip()?.style.left).toBe('152px');
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 245, clientY: 40 });
+    act(() => flushAnimationFrames());
+    expect(tip()?.style.left).toBe('8px');
+    hit.mockReturnValue(null);
+    size.width = 360;
+    resize(cell);
+    expect(tip()).toBeNull();
   });
 
   it('releases its exact animation, observer, pointer, and resize resources', () => {

@@ -150,9 +150,9 @@ export function networkColumnAtX(x: number, meta: NetworkSlatsMeta): number {
 export function hitNetworkSlats(x: number, y: number, meta: NetworkSlatsMeta): NetworkSlatsHover {
   const column = networkColumnAtX(x, meta);
   if (column < 0) return { direction: null, column: -1 };
-  const downTopY = meta.originY + (meta.splitRow + 1) * meta.pitchY;
-  if (y >= meta.originY && y <= meta.upBaseLineY) return { direction: 'up', column };
-  if (y >= downTopY && y <= meta.downBaseLineY) return { direction: 'down', column };
+  const row = Math.floor((y - meta.originY) / meta.pitchY);
+  if (row >= 0 && row <= meta.upBaseRow) return { direction: 'up', column };
+  if (row > meta.splitRow && row <= meta.downBaseRow) return { direction: 'down', column };
   return { direction: null, column: -1 };
 }
 

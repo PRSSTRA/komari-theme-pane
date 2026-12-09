@@ -9,13 +9,15 @@ import {
   detailRouteMissing,
   displayOverrides,
   historyOverride,
+  connection,
+  lastSyncAt,
   initializeRuntime,
   lang,
   loading,
   nodes,
   registerDevPreviewBridge,
   resetStoreForTest,
-  setLoggedIn,
+  signOut,
   siteSettings,
 } from '../src/core/store';
 import type { NormalizedNode } from '../src/core/types';
@@ -49,7 +51,7 @@ function node(): NormalizedNode {
     cores: 4, physicalCores: 4, gpuName: '', public_remark: '', online: true, hasTelemetry: true,
     updatedAt: null, weight: 1, tags: [], price: '', billingAmount: '', billingCycleDays: 0,
     autoRenewal: false, expiredDate: '', expireDays: null, uptimeSec: 1_000, cpu: 20,
-    ramUsed: 1, ramTotal: 2, diskUsed: 1, diskTotal: 4, swapUsed: 0, swapTotal: 0,
+    ramUsed: 1, ramTotal: 2, diskUsed: 1, diskTotal: 4,
     swapUsedGB: 0, swapTotalGB: 0, netIn: 2, netOut: 3, trafficUsedTB: 0.2,
     trafficLimitTB: 1, totalUpGB: 4, totalDownGB: 5, load: 0.2, load5: 0.1,
     load15: 0.1, temp: 40, proc: 10, tcp: 2, udp: 1,
@@ -212,6 +214,7 @@ describe('App integration', () => {
     const pingData = (uuid: string) => ok({ tasks, records: tasks.map(({ id }) => ({
       client: uuid, task_id: id, time: new Date(Date.now() - 60_000).toISOString(), value: 20 + id,
     })) });
+    let emptyRequests = 0;
     const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
       const { pathname, searchParams } = new URL(url, 'http://localhost');
       if (pathname === '/api/login') { signedIn = true; return ok(null); }
@@ -227,7 +230,10 @@ describe('App integration', () => {
           oldSignal = init?.signal;
           return oldHistory;
         }
-        if (searchParams.get('hours') === '24') return pendingEmpty;
+        if (searchParams.get('hours') === '24') {
+          emptyRequests += 1;
+          return emptyRequests === 1 ? pendingEmpty : ok({ records: [], tasks: [] });
+        }
         if (searchParams.get('hours') === '1') return new Response(null, { status: 503 });
         return ok({ tasks, records: [] });
       }
@@ -284,6 +290,7 @@ describe('App integration', () => {
     expect(button('[data-dhours="24"]').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(button('[data-dtab="ping"]'));
     await screen.findByText('暂无历史记录');
+    expect(emptyRequests).toBe(2);
     expect(button('[data-ping-focus]')).toBeNull();
 
     fireEvent.click(button('[data-dhours="1"]'));
@@ -329,9 +336,291 @@ describe('App integration', () => {
       fireEvent.click(button('#btn-close-detail'));
       await waitFor(() => expect(container.querySelector('#detail-modal[open]')).toBeNull());
     }
-    act(() => setLoggedIn(false));
+    act(signOut);
     expect(button('#btn-admin').hidden).toBe(true);
     window.history.replaceState({}, '', '/');
+  });
+
+  it.each(['fast', 'slow', 'cancelled', 'other-focus', 'rejected', 'guest', 'logout'] as const)('settles login focus after %s authorization', async (order) => {
+    const guest = { nodes: [], loggedIn: false, publicSettings: {}, settings: {} };
+    const authorized = { ...guest, loggedIn: true };
+    let finish!: (dashboard: typeof guest) => void;
+    let fail!: (error: Error) => void;
+    const pending = new Promise<typeof guest>((resolve, reject) => { finish = resolve; fail = reject; });
+    const loadDashboard = vi.fn().mockResolvedValueOnce(guest)
+      .mockImplementationOnce(() => order === 'fast' ? Promise.resolve(authorized) : pending);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'success', data: [] }))));
+    const { container } = render(<App bootstrapApp={() => bootstrap({
+      target: window, storage: null, loadDashboard,
+      watchTelemetry: () => ({ stop() {}, setIntervalMs() {}, refreshNow() {} }),
+    })} />);
+    await waitFor(() => expect(loadDashboard).toHaveBeenCalledOnce());
+    connection.value = 'live';
+    lastSyncAt.value = 123;
+    const el = (s: string) => container.querySelector<HTMLElement>(s)!;
+    el('#mobile-dock').style.display = 'none'; // Desktop CSS is not loaded in the DOM test.
+    const dialog = el('#auth-modal') as HTMLDialogElement;
+    // Model native close and its later event separately, as in the browser.
+    vi.spyOn(dialog, 'close').mockImplementation(() => { dialog.open = false; });
+    const guestButton = el('#btn-auth');
+    guestButton.focus();
+    fireEvent.click(guestButton);
+    await waitFor(() => expect(dialog.dataset.open).toBe('true'));
+    fireEvent.input(el('#auth-user'), { target: { value: 'viewer' } });
+    fireEvent.input(el('#auth-pass'), { target: { value: 'fixture-only' } });
+    fireEvent.submit(el('#auth-dialog'));
+    await waitFor(() => expect(loadDashboard).toHaveBeenCalledTimes(2));
+    if (order !== 'fast') {
+      expect(dialog.open).toBe(true);
+      expect(dialog.dataset.open).not.toBe('false');
+      expect(el('#btn-admin').hidden).toBe(true);
+      expect(connection.value).toBe('connecting');
+      expect(lastSyncAt.value).toBe(0);
+      if (order === 'rejected' || order === 'guest' || order === 'logout') {
+        if (order === 'logout') signOut();
+        await act(async () => {
+          if (order === 'rejected') fail(new Error('dashboard unavailable'));
+          else finish(order === 'guest' ? guest : authorized);
+        });
+        expect(dialog.open).toBe(true);
+        expect(el('#btn-admin').hidden).toBe(true);
+        await waitFor(() => expect((el('#btn-auth-submit') as HTMLButtonElement).disabled).toBe(false));
+        expect(el('#auth-error').textContent).toBe({
+          rejected: '服务器暂时无法处理登录，请稍后重试。',
+          guest: '服务器返回了无法识别的登录响应。',
+          logout: '',
+        }[order]);
+        return;
+      }
+      if (order === 'cancelled') {
+        fireEvent.click(el('#btn-auth-cancel'));
+        await waitFor(() => expect(dialog.open).toBe(false));
+        fireEvent(dialog, new Event('close'));
+        expect(document.activeElement).toBe(guestButton);
+        el('#search-input').focus();
+      }
+      await act(async () => { finish(authorized); });
+    }
+    await waitFor(() => expect(el('#btn-admin').hidden).toBe(false));
+    await waitFor(() => expect(dialog.open).toBe(false));
+    if (order !== 'cancelled') {
+      if (order === 'other-focus') el('#search-input').focus();
+      fireEvent(dialog, new Event('close'));
+    }
+    expect(guestButton.hidden).toBe(true);
+    expect(document.activeElement).toBe(el(order === 'cancelled' || order === 'other-focus' ? '#search-input' : '#btn-admin'));
+  });
+
+  it.each(['A', 'B'] as const)('shares authorization when %s returns first across two Auth presentations', async (first) => {
+    const guest = { nodes: [], loggedIn: false, publicSettings: {}, settings: {} };
+    let authorize!: (dashboard: typeof guest) => void;
+    const confirming = new Promise<typeof guest>((resolve) => { authorize = resolve; });
+    let signal: AbortSignal | undefined;
+    const loadDashboard = vi.fn().mockResolvedValueOnce(guest)
+      .mockImplementationOnce((request: AbortSignal) => { signal = request; return confirming; });
+    const replies: Array<(response: Response) => void> = [];
+    vi.stubGlobal('fetch', vi.fn((input: string) => input === '/api/login'
+      ? new Promise<Response>((resolve) => { replies.push(resolve); })
+      : Promise.resolve(Response.json({ status: 'success', data: [] }))));
+    const { container } = render(<App bootstrapApp={() => bootstrap({
+      target: window, storage: null, loadDashboard,
+      watchTelemetry: () => ({ stop() {}, setIntervalMs() {}, refreshNow() {} }),
+    })} />);
+    await waitFor(() => expect(loadDashboard).toHaveBeenCalledOnce());
+    const el = (id: string) => container.querySelector<HTMLElement>(`#${id}`)!;
+    el('mobile-dock').style.display = 'none';
+    const dialog = el('auth-modal') as HTMLDialogElement;
+    const submit = (user: string) => {
+      fireEvent.click(el('btn-auth'));
+      fireEvent.input(el('auth-user'), { target: { value: user } });
+      fireEvent.input(el('auth-pass'), { target: { value: 'fixture-only' } });
+      fireEvent.submit(el('auth-dialog'));
+    };
+    const deliver = async (index: number) => act(async () => { replies[index]!(Response.json({ status: 'success' })); });
+    submit('A');
+    expect(replies).toHaveLength(1);
+    fireEvent.click(el('btn-auth-cancel'));
+    await waitFor(() => expect(dialog.open).toBe(false));
+    if (first === 'A') {
+      await deliver(0);
+      await waitFor(() => expect(loadDashboard).toHaveBeenCalledTimes(2));
+    }
+    submit('B');
+    expect(replies).toHaveLength(2);
+    await deliver(1);
+    await waitFor(() => expect(loadDashboard).toHaveBeenCalledTimes(2));
+    if (first === 'B') await deliver(0);
+    expect(signal?.aborted).toBe(false);
+    expect(loadDashboard).toHaveBeenCalledTimes(2);
+    expect(dialog.open).toBe(true);
+    expect((el('btn-auth-submit') as HTMLButtonElement).disabled).toBe(true);
+    expect(el('btn-admin').hidden).toBe(true);
+    await act(async () => { authorize({ ...guest, loggedIn: true }); });
+    await waitFor(() => expect(document.activeElement).toBe(el('btn-admin')));
+    expect(dialog.open).toBe(false);
+  });
+
+  it.each(['without competition', 'drawer', 'auth', 'new route'] as const)('resumes an authorized private route %s', async (owner) => {
+    window.history.replaceState({}, '', '/instance/node-a');
+    try {
+      const guest = { nodes: [], loggedIn: false, publicSettings: { private_site: true }, settings: {} };
+      const authorized = { ...guest, loggedIn: true, nodes: [{ uuid: 'node-a', name: 'Tokyo Edge', region: 'JP' }] };
+      let finish!: (dashboard: typeof authorized) => void;
+      const pending = new Promise<typeof authorized>((resolve) => { finish = resolve; });
+      const loadDashboard = vi.fn().mockResolvedValueOnce(guest).mockImplementationOnce(() => pending);
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'success', data: [] })));
+      const { container } = render(<App bootstrapApp={() => bootstrap({
+        target: window, storage: null, loadDashboard,
+        watchTelemetry: () => ({ stop() {}, setIntervalMs() {}, refreshNow() {} }),
+      })} />);
+      const el = (selector: string) => container.querySelector<HTMLElement>(selector)!;
+      await waitFor(() => expect(el('#sg-stage').dataset.privateLocked).toBe('true'));
+      fireEvent.click(el('#btn-auth'));
+      fireEvent.input(el('#auth-user'), { target: { value: 'viewer' } });
+      fireEvent.input(el('#auth-pass'), { target: { value: 'fixture-only' } });
+      fireEvent.submit(el('#auth-dialog'));
+      await waitFor(() => expect(loadDashboard).toHaveBeenCalledTimes(2));
+      if (owner !== 'without competition') {
+        fireEvent.click(el('#btn-auth-cancel'));
+        await waitFor(() => expect(el('#auth-modal[open]')).toBeNull());
+        fireEvent.click(el(owner === 'auth' ? '#btn-auth' : '#btn-managed'));
+        const sheet = owner === 'auth' ? '#auth-modal' : '#managed-drawer';
+        await waitFor(() => expect(el(`${sheet}[open][data-open=true]`)).not.toBeNull());
+        const focused = document.activeElement;
+        if (owner === 'new route') {
+          window.history.replaceState({}, '', '/');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }
+        await act(async () => { finish(authorized); });
+        expect(el('#sg-stage').dataset.privateLocked).toBe('false');
+        expect(el(`${sheet}[open]`)).not.toBeNull();
+        expect(el('#detail-modal[open]')).toBeNull();
+        expect(document.activeElement).toBe(focused);
+        fireEvent.click(el(owner === 'auth' ? '#btn-auth-cancel' : '#btn-drawer-close'));
+        if (owner === 'new route') {
+          await waitFor(() => expect(el(`${sheet}[open]`)).toBeNull());
+          expect(el('#detail-modal[open]')).toBeNull();
+          expect(window.location.pathname).toBe('/');
+          return;
+        }
+      } else await act(async () => { finish(authorized); });
+      await waitFor(() => expect(el('#detail-modal[open] #detail-title')?.textContent).toBe('Tokyo Edge'));
+      expect(window.location.pathname).toBe('/instance/node-a');
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
+  it.each(['escape', 'outside', 'sort', 'portal', 'navigate', 'switch'] as const)(
+    'settles a private direct link at the menu %s boundary', async (action) => {
+      window.history.replaceState({}, '', '/instance/node-a');
+      const guest = { nodes: [], loggedIn: false, publicSettings: { private_site: true }, settings: {} };
+      const authorized = { ...guest, loggedIn: true, nodes: [{ uuid: 'node-a', name: 'Tokyo Edge', region: 'JP' }] };
+      let finish!: (dashboard: typeof authorized) => void;
+      const pending = new Promise<typeof authorized>((resolve) => { finish = resolve; });
+      const loadDashboard = vi.fn().mockResolvedValueOnce(guest).mockImplementationOnce(() => pending);
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'success', data: [] })));
+      if (action === 'portal') vi.stubGlobal('matchMedia', (query: string) => ({
+        ...mediaQuery(query), matches: query.includes('pointer: coarse') || mediaQuery(query).matches,
+      }));
+      try {
+        const { container } = render(<App bootstrapApp={() => bootstrap({
+          target: window, storage: null, loadDashboard,
+          watchTelemetry: () => ({ stop() {}, setIntervalMs() {}, refreshNow() {} }),
+        })} />);
+        const el = (selector: string) => container.querySelector<HTMLElement>(selector)!;
+        await waitFor(() => expect(el('#sg-stage').dataset.privateLocked).toBe('true'));
+        fireEvent.click(el('#btn-auth'));
+        fireEvent.input(el('#auth-user'), { target: { value: 'viewer' } });
+        fireEvent.input(el('#auth-pass'), { target: { value: 'fixture-only' } });
+        fireEvent.submit(el('#auth-dialog'));
+        await waitFor(() => expect(loadDashboard).toHaveBeenCalledTimes(2));
+        fireEvent.click(el('#btn-auth-cancel'));
+        await waitFor(() => expect(el('#auth-modal[open]')).toBeNull());
+        const trigger = action === 'sort' ? '#sort-select-trigger' : '#btn-view-options';
+        fireEvent.click(el(trigger));
+        await waitFor(() => expect(el(trigger).getAttribute('aria-expanded')).toBe('true'));
+        if (action === 'switch') fireEvent.pointerDown(el('#btn-managed'));
+        await act(async () => { finish(authorized); });
+        expect(el(trigger).getAttribute('aria-expanded')).toBe('true');
+        expect(el('#detail-modal[open]')).toBeNull();
+        if (action === 'switch') {
+          fireEvent.click(el('#btn-managed'));
+          await waitFor(() => expect(el('#managed-drawer[open]')).not.toBeNull());
+          expect(el('#detail-modal[open]')).toBeNull();
+          fireEvent.click(el('#btn-drawer-close'));
+        } else if (action === 'outside') {
+          fireEvent.pointerDown(el('#search-input'));
+          fireEvent.click(el('#search-input'));
+        } else if (action === 'sort') {
+          fireEvent.click(el('[data-sort-val="cpu"]'));
+          expect(el('#sort-select-label').textContent).toBe('CPU 占用');
+        } else if (action === 'portal') {
+          fireEvent.click(el('[data-header-popover-backdrop][data-open=true]'));
+        } else {
+          if (action === 'navigate') {
+            window.history.replaceState({}, '', '/');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }
+          fireEvent.keyDown(document, { key: 'Escape' });
+        }
+        expect(el(trigger).getAttribute('aria-expanded')).toBe('false');
+        if (action === 'navigate') {
+          expect(el('#detail-modal[open]')).toBeNull();
+          expect(window.location.pathname).toBe('/');
+        } else {
+          await waitFor(() => expect(el('#detail-modal[open] #detail-title')?.textContent).toBe('Tokyo Edge'));
+          expect(document.activeElement).not.toBe(el(trigger));
+        }
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    },
+  );
+
+  it.each(['removed', 'retained'] as const)('validates an open public node %s by authorization', async (nodeStatus) => {
+    const raw = { uuid: 'node-a', name: 'Tokyo Edge', region: 'JP' };
+    const guest = { nodes: [raw], loggedIn: false, publicSettings: {}, settings: {} };
+    let finish!: (dashboard: typeof guest) => void;
+    const pending = new Promise<typeof guest>((resolve) => { finish = resolve; });
+    const loadDashboard = vi.fn().mockResolvedValueOnce(guest).mockImplementationOnce(() => pending);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'success', data: [] })));
+    try {
+      const { container } = render(<App bootstrapApp={() => bootstrap({
+        target: window, storage: null, loadDashboard,
+        watchTelemetry: () => ({ stop() {}, setIntervalMs() {}, refreshNow() {} }),
+      })} />);
+      const el = (selector: string) => container.querySelector<HTMLElement>(selector)!;
+      await waitFor(() => expect(el('.km-node-card')).not.toBeNull());
+      fireEvent.click(el('#btn-auth'));
+      fireEvent.input(el('#auth-user'), { target: { value: 'viewer' } });
+      fireEvent.input(el('#auth-pass'), { target: { value: 'fixture-only' } });
+      fireEvent.submit(el('#auth-dialog'));
+      await waitFor(() => expect(loadDashboard).toHaveBeenCalledTimes(2));
+      fireEvent.click(el('#btn-auth-cancel'));
+      await waitFor(() => expect(el('#auth-modal[open]')).toBeNull());
+      fireEvent.click(el('[data-node="node-a"]'));
+      await waitFor(() => expect(el('#detail-modal[open] #detail-title')?.textContent).toBe('Tokyo Edge'));
+      const dialog = el('#detail-modal') as HTMLDialogElement;
+      const showModal = vi.spyOn(dialog, 'showModal');
+      fireEvent.click(el('[data-dhours="24"]'));
+      const next = nodeStatus === 'removed' ? [] : [{ ...raw, name: 'Tokyo Updated' }];
+      await act(async () => { finish({ ...guest, loggedIn: true, nodes: next }); });
+      expect(showModal).not.toHaveBeenCalled();
+      if (nodeStatus === 'removed') {
+        await waitFor(() => expect(dialog.open).toBe(false));
+        expect(window.location.pathname).toBe('/');
+        expect(el('#detail-route-status').textContent).toBe('找不到该节点。');
+      } else {
+        expect(el('#detail-modal[open]')).toBe(dialog);
+        expect(el('#detail-title').textContent).toBe('Tokyo Updated');
+        expect(el('[data-dhours="24"]').getAttribute('aria-pressed')).toBe('true');
+        expect(window.location.pathname).toBe('/instance/node-a');
+        expect(el('#detail-route-status').textContent).toBe('');
+      }
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
   });
 
   it('neither requests Ping tasks nor opens detail for a locked private-site deep link', async () => {

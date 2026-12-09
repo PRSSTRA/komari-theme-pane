@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   drawNetworkSlats,
   formatNetworkRateTick,
@@ -26,7 +26,7 @@ export interface NetworkPanelProps {
 
 interface NetworkTooltip {
   readonly anchorX: number;
-  readonly alignLeft: boolean;
+  readonly width: number;
   readonly top: number;
   readonly text: string;
 }
@@ -42,10 +42,6 @@ interface AxisLayout {
 }
 
 const EMPTY_HOVER: NetworkSlatsHover = { direction: null, column: -1 };
-
-function sameHover(left: NetworkSlatsHover, right: NetworkSlatsHover): boolean {
-  return left.direction === right.direction && left.column === right.column;
-}
 
 function axisLayout(meta: NetworkSlatsMeta, topClearY: number, downHeaderHeight: number): AxisLayout {
   return {
@@ -71,8 +67,7 @@ export function NetworkPanel({
   const topHeaderRef = useRef<HTMLDivElement>(null);
   const downHeaderRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const metaRef = useRef<NetworkSlatsMeta | null>(null);
-  const hoverRef = useRef<NetworkSlatsHover>(EMPTY_HOVER);
+  const tipRef = useRef<HTMLDivElement>(null);
   const renderInputRef = useRef({ frames, theme });
   const scheduleRef = useRef<(() => void) | null>(null);
   const [tooltip, setTooltip] = useState<NetworkTooltip | null>(null);
@@ -89,6 +84,15 @@ export function NetworkPanel({
   const upParts = formatRateParts(up);
   const downParts = formatRateParts(down);
 
+  useLayoutEffect(() => {
+    const tip = tipRef.current;
+    if (!tip || !tooltip) return;
+    const { width, anchorX } = tooltip;
+    const tipWidth = tip.offsetWidth;
+    const left = anchorX > width * 0.58 ? anchorX - tipWidth - 6 : anchorX + 6;
+    tip.style.left = `${Math.round(Math.max(8, Math.min(width - tipWidth - 8, left)))}px`;
+  }, [tooltip]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     const cell = cellRef.current;
@@ -96,12 +100,24 @@ export function NetworkPanel({
     const downHeader = downHeaderRef.current;
     if (!canvas || !cell || !topHeader || !downHeader) return;
     let raf = 0;
+    let clientX: number | null = null;
+    let clientY = 0;
+    let hover = EMPTY_HOVER;
+    const resolveHover = (meta: NetworkSlatsMeta): NetworkSlatsHover => {
+      if (clientX === null || canvas.ownerDocument.elementFromPoint(clientX, clientY) !== canvas) return EMPTY_HOVER;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return EMPTY_HOVER;
+      const x = (clientX - rect.left) * meta.width / rect.width;
+      const y = (clientY - rect.top) * meta.height / rect.height;
+      return hitNetworkSlats(x, y, meta);
+    };
+    const resolveDrawHover = (meta: NetworkSlatsMeta): NetworkSlatsHover => (hover = resolveHover(meta));
     const draw = (): void => {
       raf = 0;
       const width = cell.offsetWidth;
       const height = cell.offsetHeight;
       if (width < 10 || height < 10) {
-        metaRef.current = null;
+        setTooltip(null);
         setAxis(null);
         return;
       }
@@ -116,9 +132,21 @@ export function NetworkPanel({
         frames: input.frames,
         windowFrames: liveNetworkWindowForLayout(cell.ownerDocument, width),
         theme: input.theme,
-        hover: hoverRef.current,
+        hover: resolveDrawHover,
       });
-      metaRef.current = meta;
+      if (!meta || hover.direction === null) setTooltip(null);
+      else {
+        const { column } = hover;
+        const isUp = hover.direction === 'up';
+        const value = (isUp ? meta.upSamples : meta.downSamples)[column];
+        const time = (isUp ? meta.upTimes : meta.downTimes)[column];
+        const text = `${time || '—'} · ${isUp ? '↑' : '↓'} ${value == null ? '—' : formatRateParts(value).text}`;
+        const anchorX = meta.originX + column * meta.pitchX + meta.slatWidth * 0.5;
+        const top = isUp ? Math.max(46, Math.round(meta.upBarTopY - 4))
+          : Math.max(meta.downHeaderY + 20, Math.round(meta.downBarTopY - 4));
+        setTooltip((current) => current?.text === text && current.top === top && current.anchorX === anchorX
+          && current.width === width ? current : { anchorX, width, top, text });
+      }
       setAxis(meta ? axisLayout(meta, topClearY, downHeader.offsetHeight) : null);
     };
     const schedule = (): void => {
@@ -127,40 +155,15 @@ export function NetworkPanel({
     };
     scheduleRef.current = schedule;
     const clearHover = (): void => {
-      hoverRef.current = EMPTY_HOVER;
+      clientX = null;
       setTooltip(null);
       schedule();
     };
     const onPointerMove = (event: PointerEvent): void => {
-      const meta = metaRef.current;
-      if (!meta) return;
-      const rect = canvas.getBoundingClientRect();
-      const x = (event.clientX - rect.left) * meta.width / rect.width;
-      const y = (event.clientY - rect.top) * meta.height / rect.height;
-      const hover = hitNetworkSlats(x, y, meta);
-      if (hover.direction === null) {
-        clearHover();
-        return;
-      }
-      const value = hover.direction === 'up'
-        ? meta.upSamples[hover.column] : meta.downSamples[hover.column];
-      const time = hover.direction === 'up'
-        ? meta.upTimes[hover.column] : meta.downTimes[hover.column];
-      const isUp = hover.direction === 'up';
-      const text = `${time || '—'} · ${isUp ? '↑' : '↓'} ${value == null ? '—' : formatRateParts(value).text}`;
-      if (!sameHover(hoverRef.current, hover)) {
-        hoverRef.current = hover;
-        schedule();
-      }
-      const barCenter = meta.originX + hover.column * meta.pitchX + meta.slatWidth * 0.5;
-      const alignLeft = barCenter > meta.width * 0.58;
-      setTooltip({
-        anchorX: Math.round(barCenter + (alignLeft ? -6 : 6)),
-        alignLeft,
-        top: isUp ? Math.max(46, Math.round(meta.upBarTopY - 4))
-          : Math.max(meta.downHeaderY + 20, Math.round(meta.downBarTopY - 4)),
-        text,
-      });
+      if (event.pointerType === 'touch') return;
+      clientX = event.clientX;
+      clientY = event.clientY;
+      schedule();
     };
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
     observer?.observe(cell);
@@ -226,9 +229,9 @@ export function NetworkPanel({
         <AxisTick id="net-down-ymid" top={axis.downTicks[1]} value={axis.downMax * 0.5}/>
         <TimeAxis direction="down" axis={axis.downTime}/>
       </>}
-      {tooltip && <div id="net-unified-tip" role="tooltip"
+      {tooltip && <div id="net-unified-tip" ref={tipRef} role="tooltip"
         class="bg-popover pointer-events-none absolute z-20 rounded-sm px-1.5 py-0.5 mono-num text-[9.5px] whitespace-nowrap"
-        style={{ left: tooltip.anchorX, top: tooltip.top, transform: tooltip.alignLeft ? 'translateX(-100%)' : undefined }}>{tooltip.text}</div>}
+        style={{ top: tooltip.top }}>{tooltip.text}</div>}
     </div>
   </div>;
 }

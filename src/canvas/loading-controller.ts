@@ -1,5 +1,6 @@
 import type { LoadingEffect } from '../core/types';
-import { EFFECT_META, buildSlatLayout, drawLoadingEffectFrame, normalizeEffect } from './loading-effects';
+import { normalizeLoadingEffect } from '../core/preference-values';
+import { EFFECT_META, buildSlatLayout, drawLoadingEffectFrame } from './loading-effects';
 import type { LayoutOptions, SlatLayout } from './loading-effects';
 export { mountLoadingEffectPreviews } from './loading-previews';
 export const LOADING_INDICATOR_DELAY_MS = 120;
@@ -114,7 +115,7 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
   const canvas = ensureElement(card, '.sg-loading-canvas', 'canvas', 'sg-loading-canvas');
   const labelElement = ensureElement(card, '.sg-loading-label', 'span', 'sg-loading-label');
   const elapsedElement = ensureElement(card, '.sg-loading-elapsed', 'span', 'sg-loading-elapsed mono-num');
-  let currentEffect = normalizeEffect(options.effect);
+  let currentEffect = normalizeLoadingEffect(options.effect);
   let currentLabel = options.label ?? '';
   let visible = false, cardVisible = false, destroyed = false;
   let startedAt = 0, shownAt = 0, sequence = 0;
@@ -231,7 +232,7 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
   };
   const setEffect = (effect: LoadingEffect): void => {
     if (currentEffect === effect && card.dataset.effect === effect) return;
-    currentEffect = normalizeEffect(effect);
+    currentEffect = normalizeLoadingEffect(effect);
     card.dataset.effect = currentEffect;
     if (cardVisible) animator.start(true);
   };
@@ -326,56 +327,6 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
       cardVisible = false;
       overlay.hidden = true;
       setStageActive(false);
-    },
-  };
-}
-export interface EmbeddedLoader {
-  readonly start: (effect?: LoadingEffect) => void; readonly stop: () => void;
-  readonly setEffect: (effect: LoadingEffect) => void; readonly isVisible: () => boolean;
-  readonly destroy: () => void;
-}
-export function createEmbeddedLoader(
-  host: HTMLElement,
-  options: { readonly effect?: LoadingEffect; readonly delayMs?: number } = {},
-): EmbeddedLoader {
-  const canvas = ensureElement(host, 'canvas', 'canvas', 'sg-loading-canvas');
-  let effect = normalizeEffect(options.effect);
-  let visible = false;
-  let destroyed = false;
-  let timer: Timer | null = null;
-  const animator = createCanvasAnimator(canvas, host, () => effect, { compact: true });
-  const stop = (): void => {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-    visible = false;
-    host.hidden = true;
-    animator.stop();
-  };
-  host.hidden = true;
-  return {
-    start: (nextEffect) => {
-      if (destroyed) return;
-      stop();
-      if (nextEffect) effect = normalizeEffect(nextEffect);
-      timer = setTimeout(() => {
-        timer = null;
-        if (destroyed) return;
-        visible = true;
-        host.hidden = false;
-        animator.start(true);
-      }, options.delayMs ?? LOADING_INDICATOR_DELAY_MS);
-    },
-    stop,
-    setEffect: (nextEffect) => {
-      effect = normalizeEffect(nextEffect);
-      if (visible) animator.start(true);
-    },
-    isVisible: () => visible,
-    destroy: () => {
-      if (destroyed) return;
-      destroyed = true;
-      stop();
-      animator.dispose();
     },
   };
 }
