@@ -27,7 +27,8 @@ export interface AuthModalProps {
   readonly authenticate?: typeof authenticateSession;
 }
 
-const INPUT_CLASS = 'rounded-lg border transition-colors h-9 w-full px-3 text-xs outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
+const FIELD_SHELL_CLASS = 'rounded-lg border transition-colors flex h-9 w-full items-center';
+const INPUT_CLASS = 'h-full w-full min-w-0 bg-transparent px-3 text-xs outline-none placeholder:text-muted-foreground';
 
 export function AuthModal({
   open,
@@ -169,7 +170,11 @@ export function AuthModal({
           <AuthField id="auth-pass" name="password" type="password" label={bilingual(lang, '密码', 'Password')} value={state.values.password} error={fieldErrorText(lang, state.fieldErrors.password)} describedBy={descriptionId(state, 'password')} disabled={!secure} autoComplete="current-password" enterKeyHint={state.showTwoFactor ? 'next' : 'done'} onInput={(value) => edit('password', value)} />
           <div id="auth-otp-field" hidden={!state.showTwoFactor} class="space-y-1.5">
             <label for="auth-otp" class="block text-[11px] font-medium text-muted-foreground">{bilingual(lang, '两步验证码', 'Two-factor code')}</label>
-            <input id="auth-otp" name="twoFactorCode" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} data-slot="input" aria-required="true" disabled={!secure || !state.showTwoFactor} aria-invalid={Boolean(state.fieldErrors.twoFactorCode)} aria-describedby={descriptionId(state, 'twoFactorCode')} value={state.values.twoFactorCode} class={INPUT_CLASS} onInput={(event) => edit('twoFactorCode', event.currentTarget.value)} />
+            <div data-slot="input-group" class={FIELD_SHELL_CLASS}>
+              <span class="sg-input-scale-slot">
+                <input id="auth-otp" name="twoFactorCode" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} data-slot="input" aria-required="true" disabled={!secure || !state.showTwoFactor} aria-invalid={Boolean(state.fieldErrors.twoFactorCode)} aria-describedby={descriptionId(state, 'twoFactorCode')} value={state.values.twoFactorCode} class={INPUT_CLASS} onInput={(event) => edit('twoFactorCode', event.currentTarget.value)} />
+              </span>
+            </div>
             <p id="auth-otp-error" class="empty:hidden text-xs text-(--sg-danger)">{fieldErrorText(lang, state.fieldErrors.twoFactorCode)}</p>
           </div>
           <p id="auth-error" role="alert" class="empty:sr-only text-xs text-(--sg-danger)">{formError}</p>
@@ -207,7 +212,11 @@ function AuthField(props: AuthFieldProps) {
   const errorId = `${props.id}-error`;
   return <div class="space-y-1.5">
     <label for={props.id} class="block text-[11px] font-medium text-muted-foreground">{props.label}</label>
-    <input id={props.id} name={props.name} type={props.type} data-slot="input" aria-required="true" disabled={props.disabled} autoComplete={props.autoComplete} enterKeyHint={props.enterKeyHint} autoCorrect="off" autoCapitalize="none" spellcheck={false} aria-invalid={Boolean(props.describedBy)} aria-describedby={props.describedBy} value={props.value} class={INPUT_CLASS} onInput={(event) => props.onInput(event.currentTarget.value)} />
+    <div data-slot="input-group" class={FIELD_SHELL_CLASS}>
+      <span class="sg-input-scale-slot">
+        <input id={props.id} name={props.name} type={props.type} data-slot="input" aria-required="true" disabled={props.disabled} autoComplete={props.autoComplete} enterKeyHint={props.enterKeyHint} autoCorrect="off" autoCapitalize="none" spellcheck={false} aria-invalid={Boolean(props.describedBy)} aria-describedby={props.describedBy} value={props.value} class={INPUT_CLASS} onInput={(event) => props.onInput(event.currentTarget.value)} />
+      </span>
+    </div>
     <p id={errorId} class="empty:hidden text-xs text-(--sg-danger)">{props.error}</p>
   </div>;
 }

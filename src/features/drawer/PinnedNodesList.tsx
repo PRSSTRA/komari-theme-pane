@@ -44,9 +44,11 @@ export function PinnedNodesList({
         </button>
       </div>
       <label class="sr-only" for="input-pinned-search">{bilingual(lang, '筛选服务器', 'Filter servers')}</label>
-      <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 items-center gap-2 px-2.5">
+      <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 min-w-0 items-center gap-2 px-2.5">
         <Icon name="search" class="h-3.5 w-3.5 shrink-0 text-(--sg-subtle-fg)" />
-        <input data-slot="input-group-control" id="input-pinned-search" type="search" value={query} placeholder={bilingual(lang, '筛选服务器…', 'Filter servers…')} class="w-full bg-transparent text-xs outline-none placeholder:text-muted-foreground" onInput={(event) => setQuery(event.currentTarget.value)} />
+        <span class="sg-input-scale-slot">
+          <input data-slot="input-group-control" id="input-pinned-search" type="search" value={query} placeholder={bilingual(lang, '筛选服务器…', 'Filter servers…')} class="h-full w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" onInput={(event) => setQuery(event.currentTarget.value)} />
+        </span>
       </div>
       <div id="pinned-nodes-list" class="sg-scroll-thin max-h-44 space-y-1 overflow-y-auto pr-0.5">
         {visible.map((node) => {

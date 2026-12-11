@@ -118,7 +118,7 @@ export function ProbeStatusPopover() {
   const clearFeedback = () => {
     if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
     feedbackTimer.current = undefined;
-    const group = customInputRef.current?.parentElement;
+    const group = customInputRef.current?.closest<HTMLElement>('[data-slot="input-group"]');
     if (group) clearTactileError(group);
     setFeedback('');
     setApplied(false);
@@ -141,7 +141,8 @@ export function ProbeStatusPopover() {
         ? bilingual(lang.value, '仅支持 1–60 秒的整数', 'Use an integer between 1 and 60 seconds')
         : bilingual(lang.value, '请输入 1–60 之间的整数秒数', 'Enter a whole number between 1 and 60'));
       input.focus();
-      showTactileError(input.parentElement!, touch);
+      const group = input.closest<HTMLElement>('[data-slot="input-group"]');
+      if (group) showTactileError(group, touch);
       return;
     }
     if (!setRefreshInterval(seconds)) return;
@@ -239,26 +240,28 @@ export function ProbeStatusPopover() {
         <form id="probe-custom-refresh-form" noValidate class="space-y-1.5 pt-0.5" onSubmit={applyCustom}>
           <label for="probe-custom-seconds" class="block text-[11px] text-muted-foreground">{isZh ? '自定义秒数（1–60 秒）' : 'Custom seconds (1–60s)'}</label>
           <div class="flex items-center gap-1.5">
-            <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 flex-1 items-center gap-1.5 px-2.5">
-              <input
-                ref={customInputRef}
-                id="probe-custom-seconds"
-                name="seconds"
-                type="text"
-                inputMode="numeric"
-                data-slot="input-group-control"
-                enterKeyHint="go"
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellcheck={false}
-                value={customSeconds}
-                aria-invalid={error ? 'true' : undefined}
-                aria-describedby="probe-custom-error"
-                placeholder="1–60"
-                class="mono-num w-full min-w-0 bg-transparent text-xs outline-none"
-                onInput={(event) => { setCustomSeconds(event.currentTarget.value); setError(''); clearFeedback(); }}
-              />
+            <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 min-w-0 flex-1 items-center gap-1.5 px-2.5">
+              <span class="sg-input-scale-slot">
+                <input
+                  ref={customInputRef}
+                  id="probe-custom-seconds"
+                  name="seconds"
+                  type="text"
+                  inputMode="numeric"
+                  data-slot="input-group-control"
+                  enterKeyHint="go"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellcheck={false}
+                  value={customSeconds}
+                  aria-invalid={error ? 'true' : undefined}
+                  aria-describedby="probe-custom-error"
+                  placeholder="1–60"
+                  class="mono-num h-full w-full min-w-0 bg-transparent text-xs outline-none"
+                  onInput={(event) => { setCustomSeconds(event.currentTarget.value); setError(''); clearFeedback(); }}
+                />
+              </span>
             </div>
             <TactileButton
               id="probe-custom-apply"

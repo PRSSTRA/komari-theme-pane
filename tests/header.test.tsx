@@ -116,7 +116,9 @@ describe('probe refresh controls', () => {
     const input = screen.getByLabelText('自定义秒数（1–60 秒）');
     const form = document.querySelector<HTMLFormElement>('#probe-custom-refresh-form');
     expect(form).not.toBeNull();
-    const group = input.parentElement!;
+    const group = input.closest<HTMLElement>('[data-slot="input-group"]')!;
+    expect(input.parentElement?.classList.contains('sg-input-scale-slot')).toBe(true);
+    expect(input.parentElement?.parentElement).toBe(group);
 
     // The native submit event is shared by implicit Enter and the Apply button.
     fireEvent.submit(form!);
@@ -372,7 +374,11 @@ describe('mutually exclusive header popovers', () => {
     const input = screen.getByRole('textbox') as HTMLInputElement;
     fireEvent.input(input, { target: { value: 'Osaka' } });
     expect(search.value).toBe('Osaka');
-    expect([...input.parentElement!.children].map((entry) => entry.localName)).toEqual(['svg', 'input']);
+    const group = input.closest<HTMLElement>('[data-slot="input-group"]')!;
+    expect(input.parentElement?.classList.contains('sg-input-scale-slot')).toBe(true);
+    expect([...group.children].map((entry) => entry.localName)).toEqual(['svg', 'span']);
+    expect([...input.parentElement!.children].map((entry) => entry.localName)).toEqual(['input']);
+    expect(group.querySelector('button')).toBeNull();
     fireEvent.input(input, { target: { value: '' } });
     expect(search.value).toBe('');
   });

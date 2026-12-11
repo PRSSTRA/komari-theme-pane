@@ -64,6 +64,11 @@ function closingAnimations(dialog: HTMLDialogElement, panel: HTMLElement): Anima
   });
 }
 
+const SHEET_TOP = '--sg-ios-sheet-top';
+const SHEET_HEIGHT = '--sg-ios-sheet-vh';
+const SHEET_BLEED = '--sg-ios-sheet-bleed';
+const VIEWPORT_EVENTS = ['resize', 'scroll'] as const;
+
 export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLifecycleController {
   const { dialog, panel } = options;
   const view = dialog.ownerDocument.defaultView ?? window;
@@ -73,6 +78,8 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
   let invoker: HTMLElement | null = null;
   let previousFocus: Element | null = null;
   let sheetStage: HTMLElement | null = null;
+  let authBrowseY: number | null = null;
+  let authKeyboardHeight = 0;
   let signedIn = false;
   let closeTimer: number | null = null;
   let openingFrames: number[] = [];
@@ -93,47 +100,59 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     closeTimer = null;
   };
   const activeStage = () => options.stage ?? dialog.closest<HTMLElement>('#sg-stage');
+  const restoreAuthScroll = (): void => {
+    if (authBrowseY !== null && view.scrollY !== authBrowseY) view.scrollTo(view.scrollX, authBrowseY);
+  };
 
-  const syncViewport = (): void => {
+  const syncViewport = (event?: Event): void => {
     const stage = sheetStage;
     if (stage?.dataset.mobileApp !== 'true') return;
     const innerHeight = Math.round(view.innerHeight || 0);
     const viewport = view.visualViewport;
     const viewportHeight = viewport ? Math.round(viewport.height) : innerHeight;
+    // Safari reports both heights in the same CSS pixels, including after a pinch.
     const keyboardOpen = Boolean(viewport && innerHeight - viewportHeight > 100);
-    const top = keyboardOpen
-      ? Math.max(0, Math.round(viewport?.pageTop ?? viewport?.offsetTop ?? 0))
-      : Math.max(0, Math.round(view.scrollY || 0));
+    if (!keyboardOpen && authBrowseY !== null) {
+      if (authKeyboardHeight) restoreAuthScroll();
+      // Keep the position the user reached while panning the zoomed document.
+      if (viewport && viewport.scale !== 1) authBrowseY = view.scrollY;
+    }
+    const revealCode = authBrowseY !== null && keyboardOpen
+      && (authKeyboardHeight !== viewportHeight || event?.type === 'focusin');
+    if (authBrowseY !== null) authKeyboardHeight = keyboardOpen ? viewportHeight : 0;
+    const top = keyboardOpen ? viewport?.pageTop ?? viewport?.offsetTop ?? 0 : view.scrollY;
     const bleed = keyboardOpen ? 0 : iosSheetBleed(stage, view.innerHeight || 0, view.screen.height);
-    dialog.style.setProperty('--sg-ios-sheet-top', `${top}px`);
-    dialog.style.setProperty('--sg-ios-sheet-vh', `${keyboardOpen ? viewportHeight : innerHeight}px`);
-    dialog.style.setProperty('--sg-ios-sheet-bleed', `${bleed}px`);
+    dialog.style.setProperty(SHEET_TOP, `${Math.max(0, Math.round(top))}px`);
+    dialog.style.setProperty(SHEET_HEIGHT, `${keyboardOpen ? viewportHeight : innerHeight}px`);
+    dialog.style.setProperty(SHEET_BLEED, `${bleed}px`);
+    // Leave room for the native caret reveal at the end of the form without
+    // moving the document. Don't override a manual scroll or act on each key.
+    if (revealCode && panel.querySelector('#auth-otp:focus')) {
+      panel.scrollTop = panel.scrollHeight - panel.clientHeight;
+    }
   };
-  const addViewportListeners = (): void => {
-    if (viewportListening) return;
-    viewportListening = true;
-    view.addEventListener('resize', syncViewport, { passive: true });
-    view.addEventListener('scroll', syncViewport, { passive: true });
-    view.visualViewport?.addEventListener('resize', syncViewport, { passive: true });
-    view.visualViewport?.addEventListener('scroll', syncViewport, { passive: true });
-  };
-  const removeViewportListeners = (): void => {
-    if (!viewportListening) return;
-    viewportListening = false;
-    view.removeEventListener('resize', syncViewport);
-    view.removeEventListener('scroll', syncViewport);
-    view.visualViewport?.removeEventListener('resize', syncViewport);
-    view.visualViewport?.removeEventListener('scroll', syncViewport);
+  const setViewportListening = (listen: boolean): void => {
+    if (viewportListening === listen) return;
+    viewportListening = listen;
+    const method = listen ? 'addEventListener' : 'removeEventListener';
+    for (const event of VIEWPORT_EVENTS) {
+      view[method](event, syncViewport);
+      view.visualViewport?.[method](event, syncViewport);
+    }
+    if (authBrowseY !== null) dialog[method]('focusin', syncViewport);
   };
   const clearSheetState = (): void => {
-    removeViewportListeners();
+    setViewportListening(false);
     if (!sheetStage) return;
     unregisterIOSSheet(sheetStage, dialog);
     sheetStage = null;
+    if (authKeyboardHeight) restoreAuthScroll();
+    authKeyboardHeight = 0;
+    authBrowseY = null;
     dialog.removeAttribute('aria-modal');
-    dialog.style.removeProperty('--sg-ios-sheet-top');
-    dialog.style.removeProperty('--sg-ios-sheet-vh');
-    dialog.style.removeProperty('--sg-ios-sheet-bleed');
+    dialog.style.removeProperty(SHEET_TOP);
+    dialog.style.removeProperty(SHEET_HEIGHT);
+    dialog.style.removeProperty(SHEET_BLEED);
   };
   const restoreFocus = (): void => {
     const stage = activeStage();
@@ -199,7 +218,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     panel.inert = true;
     pressedOutside = false;
     swipe?.stopInput();
-    removeViewportListeners();
+    setViewportListening(false);
     const isMobile = activeStage()?.dataset.mobileApp === 'true';
     const drawer = dialog.id === 'managed-drawer';
     const animations = closingAnimations(dialog, panel);
@@ -245,6 +264,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
         if (stage?.dataset.mobileApp === 'true' && stage.dataset.iosSafari === 'true'
           && typeof dialog.show === 'function') {
           sheetStage = stage;
+          if (dialog.id === 'auth-modal') authBrowseY = view.scrollY;
           registerIOSSheet(stage, dialog, active);
           dialog.setAttribute('aria-modal', 'true');
           syncViewport();
@@ -259,7 +279,7 @@ export function createDialogLifecycle(options: DialogLifecycleOptions): DialogLi
     }
     if (sheetStage) {
       if (reentering) syncViewport();
-      addViewportListeners();
+      setViewportListening(true);
     }
     if (stage) syncIOSSheetStack(stage);
     if (stage?.dataset.mobileApp === 'true' && panel !== dialog) {

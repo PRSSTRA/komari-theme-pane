@@ -381,6 +381,31 @@ html[data-theme-switching="true"] *::after {
 :is([data-slot="input"], [data-slot="input-group"], [data-slot="select-trigger"]) {
   --field-rim: var(--glass-control-rim);
 }
+.sg-input-scale-slot {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  align-self: stretch;
+  align-items: center;
+}
+[data-slot="input-group"] [data-slot="input"] {
+  background-color: transparent;
+  border: 0;
+  box-shadow: none;
+}
+[data-slot="input-group"]:has([data-slot="input"]:focus-visible):not(:has([aria-invalid="true"])) {
+  border-color: var(--focus-line);
+}
+#auth-fields .sg-input-scale-slot {
+  border-radius: max(0px, calc(var(--radius) - 1px));
+}
+/* Thicken the error edge on focus without drawing a second perimeter. */
+#auth-fields [data-slot="input-group"]:has([data-slot="input"][aria-invalid="true"]:focus-visible) {
+  outline: 2px solid var(--sg-danger);
+  outline-offset: -2px;
+}
 
 @media (pointer: coarse) {
   /* Match the native placeholder's leading without overriding each field's type scale. */
@@ -393,8 +418,45 @@ html[data-theme-switching="true"] *::after {
   }
 
   /* Keep the grouped input's hit area independent of the height of its text line. */
-  #sg-stage input[data-slot="input-group-control"] {
+  #sg-stage input:is([data-slot="input"], [data-slot="input-group-control"]) {
     align-self: stretch;
+  }
+}
+
+/* iOS/iPadOS touch WebKit auto-zooms editable inputs whose computed font-size is below 16px.
+   Render the borderless input at 16px inside an unscaled flex slot and scale it back to the
+   visual type scale (12px -> 0.75, 11px -> 0.6875) without altering borders, flex siblings,
+   or user pinch-to-zoom. */
+@media (any-pointer: coarse) {
+  @supports (-webkit-touch-callout: none) {
+    #sg-stage .sg-input-scale-slot {
+      --sg-input-scale: 0.75;
+      --sg-input-pad-x: 0px;
+      overflow: hidden;
+    }
+
+    #sg-stage .sg-input-scale-slot:has(> #probe-custom-seconds) {
+      --sg-input-scale: 0.6875;
+    }
+
+    #sg-stage #auth-fields .sg-input-scale-slot {
+      --sg-input-pad-x: calc(var(--spacing, 0.25rem) * 3);
+    }
+
+    #sg-stage .sg-input-scale-slot > input:is([data-slot="input"], [data-slot="input-group-control"]):is(:not([type]), [type="text"], [type="search"], [type="password"]) {
+      position: absolute;
+      inset: 0 auto auto 0;
+      width: calc(100% / var(--sg-input-scale));
+      height: calc(100% / var(--sg-input-scale));
+      margin: 0;
+      padding: 0 calc(var(--sg-input-pad-x) / var(--sg-input-scale));
+      border: 0;
+      border-radius: 0;
+      font-size: 16px;
+      line-height: normal;
+      transform: scale(var(--sg-input-scale));
+      transform-origin: 0 0;
+    }
   }
 }
 
@@ -1099,6 +1161,7 @@ html:not(.dark) .sg-flag {
   color: var(--sg-danger);
 }
 [data-slot="input-group"]:has(#probe-custom-seconds[aria-invalid="true"]),
+#auth-fields [data-slot="input-group"]:has([data-slot="input"][aria-invalid="true"]),
 #auth-fields [data-slot="input"][aria-invalid="true"] {
   border-color: var(--sg-danger);
 }
@@ -2043,7 +2106,7 @@ button:disabled + .sg-tactile-label {
     max-height: calc(var(--sg-ios-sheet-vh, 100dvh) * 0.90 + var(--sg-ios-sheet-bleed, 100px));
     padding-bottom: calc(var(--sg-ios-sheet-bleed, 100px) + 1.25rem);
   }
-  #sg-stage[data-mobile-app="true"] #auth-dialog input {
+  #sg-stage[data-mobile-app="true"] #auth-dialog [data-slot="input-group"] {
     height: 44px;
   }
   #sg-stage[data-mobile-app="true"] #btn-auth-cancel,

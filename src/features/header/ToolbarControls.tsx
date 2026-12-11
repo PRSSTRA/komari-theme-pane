@@ -253,15 +253,17 @@ export function ToolbarControls() {
     <div class="sg-toolbar-controls flex w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 md:contents">
       <div data-slot="input-group" class="rounded-lg border transition-colors flex h-9 min-w-[180px] flex-1 items-center gap-2 px-3 md:w-56 md:min-w-0 md:max-w-full md:flex-none">
         <Icon name="search" class="h-3.5 w-3.5 shrink-0 text-(--sg-subtle-fg)" />
-        <input
-          id="search-input"
-          data-slot="input-group-control"
-          type="text"
-          value={search.value}
-          placeholder={bilingual(lang.value, '搜索节点、地区、CPU、标签…', 'Search nodes, region, CPU, tags…')}
-          class="w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
-          onInput={(event) => { search.value = event.currentTarget.value; }}
-        />
+        <span class="sg-input-scale-slot">
+          <input
+            id="search-input"
+            data-slot="input-group-control"
+            type="text"
+            value={search.value}
+            placeholder={bilingual(lang.value, '搜索节点、地区、CPU、标签…', 'Search nodes, region, CPU, tags…')}
+            class="h-full w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+            onInput={(event) => { search.value = event.currentTarget.value; }}
+          />
+        </span>
       </div>
       <div class="sg-toolbar-actions flex max-w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 md:w-max">
         <TactileButton

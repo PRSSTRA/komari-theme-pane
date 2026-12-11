@@ -134,6 +134,23 @@ describe('source design-contract gate', () => {
     );
     expectGateFailure(runGate(root), /contract-probe\.ts has 401 lines/);
   });
+  it('keeps the iOS touch input scale-slot anti-zoom CSS contract and unrestricted viewport', () => {
+    const paneCss = fs.readFileSync(path.join(REPOSITORY_ROOT, 'src/pane.css'), 'utf8');
+    const indexHtml = fs.readFileSync(path.join(REPOSITORY_ROOT, 'index.html'), 'utf8');
+    expect(indexHtml).toContain('content="width=device-width, initial-scale=1, viewport-fit=cover"');
+    expect(indexHtml).not.toMatch(/maximum-scale|user-scalable\s*=\s*no/i);
+    expect(paneCss).toContain('@media (any-pointer: coarse)');
+    expect(paneCss).toContain('@supports (-webkit-touch-callout: none)');
+    expect(paneCss).toContain('--sg-input-scale: 0.75;');
+    expect(paneCss).toContain('--sg-input-scale: 0.6875;');
+    expect(paneCss).toContain('width: calc(100% / var(--sg-input-scale));');
+    expect(paneCss).toContain('height: calc(100% / var(--sg-input-scale));');
+    expect(paneCss).toContain('font-size: 16px;');
+    expect(paneCss).toContain('transform: scale(var(--sg-input-scale));');
+    expect(paneCss).toContain('transform-origin: 0 0;');
+    expect(paneCss).toContain('#sg-stage[data-mobile-app="true"] #auth-dialog [data-slot="input-group"]');
+    expect(paneCss).not.toMatch(/#sg-stage\[data-mobile-app="true"\]\s+#auth-dialog\s+input\s*\{/);
+  });
 });
 
 describe('--dist design-contract gate', () => {

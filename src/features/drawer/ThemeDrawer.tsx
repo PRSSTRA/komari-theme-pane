@@ -138,11 +138,13 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
               <PreferenceSwitch id="sw-hero-wordmark" field="show_hero_wordmark" labelId="drawer-hero-label" />
             </div>
             {admin && <div id="hero-title-editor" inert={!settings.show_hero_wordmark} class={`mt-3 flex items-center gap-2 transition-opacity duration-200${settings.show_hero_wordmark ? '' : ' pointer-events-none opacity-45'}`}>
-              <div id="hero-title-input-wrap" data-slot="input-group" class="rounded-lg border transition-colors flex h-8 flex-1 items-center px-2.5">
-                <input data-slot="input-group-control" id="input-hero-title" type="text" maxLength={32} aria-labelledby="drawer-hero-label" placeholder="Komari Pane"
-                  class="w-full bg-transparent text-xs outline-none placeholder:text-muted-foreground" value={settings.hero_title}
-                  onInput={(event) => setTitle(event.currentTarget.value)}
-                  onKeyDown={(event) => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); replayHero(); } }} />
+              <div id="hero-title-input-wrap" data-slot="input-group" class="rounded-lg border transition-colors flex h-8 min-w-0 flex-1 items-center px-2.5">
+                <span class="sg-input-scale-slot">
+                  <input data-slot="input-group-control" id="input-hero-title" type="text" maxLength={32} aria-labelledby="drawer-hero-label" placeholder="Komari Pane"
+                    class="h-full w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" value={settings.hero_title}
+                    onInput={(event) => setTitle(event.currentTarget.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); replayHero(); } }} />
+                </span>
               </div>
               <button id="btn-replay-hero" type="button" data-slot="button" data-variant="outline"
                 class={`${BUTTON} border border-transparent inline-flex h-8 shrink-0 items-center whitespace-nowrap px-2.5 text-[11px] font-medium`}

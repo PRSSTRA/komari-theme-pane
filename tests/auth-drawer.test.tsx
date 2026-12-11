@@ -285,7 +285,12 @@ describe('AuthModal', () => {
     expect(screen.getByText('Enter your password.')).not.toBeNull();
     expect(document.activeElement).toBe(screen.getByLabelText('Username'));
     expect(container.querySelector('#auth-fields')?.classList.contains('sg-tactile-error')).toBe(true);
-    expect(container.querySelectorAll('input[data-slot="input"]')).toHaveLength(3);
+    const authInputs = [...container.querySelectorAll<HTMLInputElement>('input[data-slot="input"]')];
+    expect(authInputs).toHaveLength(3);
+    for (const field of authInputs) {
+      expect(field.parentElement?.classList.contains('sg-input-scale-slot')).toBe(true);
+      expect(field.parentElement?.parentElement?.dataset.slot).toBe('input-group');
+    }
     expect(container.querySelector('input[required]')).toBeNull();
     expect(container.querySelector('#btn-auth-cancel')).not.toBeNull();
     expect(container.querySelector('#btn-auth-submit')?.getAttribute('data-tactile')).toBe('error');
@@ -405,6 +410,67 @@ describe('AuthModal', () => {
     fireEvent.submit(mount.querySelector<HTMLFormElement>('#auth-dialog') as HTMLFormElement);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Two-factor code')));
   });
+
+  it.each([
+    [0, 695, 363, 1],
+    [310, 695, 363, 1],
+    [133, 420, 219.58, 1.65],
+  ])('reveals the iOS code and returns to page position %i (viewport %i → %i, scale %s)', async (origin, innerHeight, keyboardHeight, scale) => {
+    let rootY = origin;
+    let viewportHeight = innerHeight;
+    const viewport = new EventTarget();
+    Object.defineProperties(viewport, {
+      height: { get: () => viewportHeight },
+      pageTop: { get: () => rootY },
+      scale: { get: () => scale },
+    });
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('innerHeight', innerHeight);
+    vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => rootY);
+    const scrollPage = vi.spyOn(window, 'scrollTo').mockImplementation((_, top) => {
+      rootY = top!;
+    });
+    const stage = document.createElement('div');
+    stage.id = 'sg-stage';
+    stage.dataset.mobileApp = stage.dataset.iosSafari = 'true';
+    const invoker = document.createElement('button');
+    const mount = document.createElement('div');
+    stage.append(invoker, mount);
+    document.body.append(stage);
+    const props = { invoker, lang: 'en' as const, onOpenChange: vi.fn(),
+      authenticate: vi.fn(async () => ({ status: '2fa_required' as const })) };
+    const view = render(<AuthModal open {...props} />, { container: mount });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' })));
+    fireEvent.input(screen.getByLabelText('Username'), { target: { value: 'fixture' } });
+    fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'fixture' } });
+    const form = mount.querySelector<HTMLFormElement>('#auth-dialog')!;
+    fireEvent.submit(form);
+    const otp = screen.getByLabelText('Two-factor code');
+    await waitFor(() => expect(document.activeElement).toBe(otp));
+    vi.spyOn(form, 'scrollHeight', 'get').mockReturnValue(391);
+    vi.spyOn(form, 'clientHeight', 'get').mockReturnValue(327);
+
+    viewport.dispatchEvent(new Event('resize')); // The scaled viewport still fills the layout without a keyboard.
+    expect(form.scrollTop).toBe(0);
+    viewportHeight = keyboardHeight;
+    rootY = origin + 250; // Safari's initial keyboard pan.
+    viewport.dispatchEvent(new Event('resize'));
+    expect(form.scrollTop).toBe(64);
+    expect(scrollPage).not.toHaveBeenCalled();
+    form.scrollTop = 24; // Leave the user's panel scroll alone when only the viewport position changes.
+    viewport.dispatchEvent(new Event('scroll'));
+    expect(form.scrollTop).toBe(24);
+
+    viewportHeight = innerHeight;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(rootY).toBe(origin);
+
+    rootY = origin + 90;
+    viewport.dispatchEvent(new Event('scroll')); // User pans after dismissing the keyboard.
+    view.rerender(<AuthModal open={false} {...props} />);
+    await waitFor(() => expect(document.activeElement).toBe(invoker));
+    expect(rootY).toBe(origin + 90);
+  });
 });
 
 describe('ThemeDrawer', () => {
@@ -454,6 +520,11 @@ describe('ThemeDrawer', () => {
     loggedIn.value = true;
     const view = render(<ThemeDrawer {...drawerProps} />);
     const title = screen.getByLabelText('顶部标语', { selector: 'input' });
+    expect(title.parentElement?.classList.contains('sg-input-scale-slot')).toBe(true);
+    expect(title.parentElement?.parentElement?.id).toBe('hero-title-input-wrap');
+    const pinnedSearch = screen.getByLabelText('筛选服务器', { selector: 'input' });
+    expect(pinnedSearch.parentElement?.classList.contains('sg-input-scale-slot')).toBe(true);
+    expect(pinnedSearch.parentElement?.parentElement?.dataset.slot).toBe('input-group');
     const replay = vi.fn();
     window.addEventListener(HERO_REPLAY_EVENT, replay, { once: true });
     fireEvent.input(title, { target: { value: 'Fleet' } });
