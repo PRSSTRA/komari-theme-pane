@@ -7,7 +7,7 @@ import { bilingual } from '../../core/i18n';
 import type { DetailTab, HistoryHours, LangCode, NormalizedNode, ResolvedTheme } from '../../core/types';
 import { DetailHistoryLegend, DetailHistoryToolbar, DetailPingExpand, PING_SWATCHES } from './DetailHistoryChrome';
 import { buildLoadReadout, buildPingReadout, type HistoryReadout } from './detailReadout';
-import { useHistoryMotion } from './useHistoryMotion';
+import { historyWhisperOpacity, REDUCED_MOTION_QUERY, useHistoryMotion } from './useHistoryMotion';
 
 export type DetailHistoryStatus = 'loading' | 'ready' | 'error';
 
@@ -108,7 +108,9 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   const plotRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const legendRef = useRef<HTMLDivElement>(null);
-  const statusRef = useRef<HTMLSpanElement>(null);
+  const whisperRef = useRef<HTMLSpanElement>(null);
+  const whisperKey = useRef(0);
+  const keepWhisper = useRef<boolean>();
   const tipRef = useRef<HTMLDivElement>(null);
   const metaRef = useRef<DetailSlatsMeta | null>(null);
   const sampleRef = useRef<SampleView>({});
@@ -128,7 +130,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
     : empty ? bilingual(lang, '暂无历史记录', 'No history records') : '';
   const layer = { tab, hours, status, history, focus, height: plotHeight, notice: statusText, valid, series,
     expansion: expanded && focus < 0 ? 1 : 0, legendKey: series };
-  const motionFrame = useHistoryMotion(active, layer, { plot: plotRef, card: hostRef, legend: legendRef, status: statusRef });
+  const motionFrame = useHistoryMotion(active, layer, { plot: plotRef, card: hostRef, legend: legendRef, status: whisperRef });
   const motion = motionFrame ?? { height: plotHeight, expansion: layer.expansion, reveal: 1 };
   const drawing = motionFrame?.drawing ?? layer;
   const axis = drawing.history ? drawnAxis : null;
@@ -270,6 +272,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   };
   const selectHours = (next: HistoryHours): void => {
     if (!active || next === hours) return;
+    if (historyWhisperOpacity(whisperRef.current) * (motionFrame?.statusOpacity ?? 1) <= 0.01) whisperKey.current++;
     setFocus(-1);
     setHoverColumn(-1);
     setTip(null);
@@ -284,12 +287,14 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
     setTip(null);
   };
   const loading = status === 'loading';
-  const wasLoading = useRef(false);
   const whisper = bilingual(lang, tab === 'ping' ? '正在读取 Ping 延迟…' : '正在读取负载历史…',
     tab === 'ping' ? 'Loading ping records…' : 'Loading load history…');
+  // Sample the entry animation before the settled render pauses it.
+  if (loading) keepWhisper.current = undefined;
+  else keepWhisper.current ??= historyWhisperOpacity(whisperRef.current) > 0.01;
   const displayWhisper = loading || motionFrame?.statusText === whisper
-    || wasLoading.current && !motionFrame && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  wasLoading.current = loading;
+    || active && keepWhisper.current && !window.matchMedia?.(REDUCED_MOTION_QUERY).matches;
+  if (!loading && !motionFrame?.fadeOut) keepWhisper.current = false;
 
   return (
     <div ref={hostRef} id="detail-chart-card" class="km-load-chart glass-panel relative mt-4 overflow-hidden rounded-lg">
@@ -303,11 +308,11 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
         </div>
       </div>
       <div ref={plotRef} id="detail-plot-area" class="pointer-events-none relative z-10 w-full" style={{ height: motion.height }}>
-        <span ref={statusRef} id="detail-history-status" class="pointer-events-none absolute inset-0 z-10 grid place-items-center pb-7 text-xs text-muted-foreground empty:hidden" role="status"
+        <span id="detail-history-status" class="pointer-events-none absolute inset-0 z-10 grid place-items-center pb-7 text-xs text-muted-foreground empty:hidden" role="status"
           style={{ opacity: motionFrame?.statusOpacity, transform: motionFrame?.statusTranslateY === undefined ? undefined : `translateY(${motionFrame.statusTranslateY}px)` }}>
-          {displayWhisper ? <span class="sg-detail-loading-whisper" style={`--sg-loading-delay:${LOADING_INDICATOR_DELAY_MS}ms;animation-play-state:${active && loading ? 'running' : 'paused'}`}>
+          {displayWhisper ? <span ref={whisperRef} key={whisperKey.current} class="sg-detail-loading-whisper" style={`--sg-loading-delay:${LOADING_INDICATOR_DELAY_MS}ms;animation-play-state:${active && loading ? 'running' : 'paused'}`}>
             <span aria-hidden="true" class="sg-skel-dot h-[6px] w-[6px] shrink-0" /><span>{whisper}</span>
-          </span> : motionFrame?.statusText ?? statusText}
+          </span> : motionFrame?.statusText ?? (motionFrame?.fadeOut ? '' : statusText)}
         </span>
         <div id="detail-yticks" data-axis="value" class="absolute inset-0">{axis?.y.map((tick, index) => (
           <span key={index} class={`absolute right-3.5 text-right mono-num leading-none ${tick.inset ? 'text-[9px]' : '-translate-y-1/2 text-[9.5px]'} ${tick.swatch ? 'inline-flex items-center justify-end gap-1 text-(--sg-tick-fg)' : 'text-(--sg-subtle-fg)'}`} style={{ top: tick.top, opacity: (tick.opacity ?? 1) * motion.reveal, textShadow: 'var(--sg-tick-shadow)' }}>

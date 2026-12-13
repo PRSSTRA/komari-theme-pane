@@ -38,14 +38,18 @@ type ChartElements = {
   readonly status: RefObject<HTMLSpanElement>;
 };
 
+export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+export function historyWhisperOpacity(whisper: HTMLSpanElement | null): number {
+  return whisper ? Number(getComputedStyle(whisper).opacity) : 0;
+}
+
 export function useHistoryMotion<T extends ChartTarget>(active: boolean, target: T, elements: ChartElements) {
   const controller = useRef<DetailTransitionController>();
   const previous = useRef<T>();
   const isActive = useRef(active);
   isActive.current = active;
   const [frame, setFrame] = useState<HistoryMotion<T>>();
-  const rendered = useRef(frame);
-  rendered.current = frame;
   const measured = useRef<{ legend: number; plot: number; top: number; card: number; dialog?: number }>();
 
   useLayoutEffect(() => {
@@ -56,7 +60,7 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
     elements.legend.current?.style.removeProperty('height');
     elements.card.current?.closest<HTMLElement>('#detail-dialog')?.style.removeProperty('height');
     setFrame(undefined);
-    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const media = window.matchMedia?.(REDUCED_MOTION_QUERY);
     const reduced = (): void => {
       if (media?.matches) {
         motion.cancel();
@@ -85,29 +89,29 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
       top: plot.offsetTop, card: card.offsetHeight, dialog: panel?.offsetHeight });
     const old = previous.current;
     const from = measured.current;
-    const current = rendered.current;
     // Keep the outgoing DOM intact until the fade commits its handoff.
-    if (current?.fadeOut) return;
+    if (frame?.fadeOut) return;
     previous.current = target;
     if (!old || !from) { measured.current = measure(); return; }
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (window.matchMedia?.(REDUCED_MOTION_QUERY).matches) {
       motion.cancel();
       measured.current = measure();
       setFrame(undefined);
       return;
     }
-    if (current && !current.drawing && target.tab === 'ping' && target.status === 'loading') return;
+    if (frame && !frame.drawing && target.tab === 'ping' && target.status === 'loading') return;
     const switching = old.tab !== target.tab || old.hours !== target.hours;
     const hasGeometry = old.height !== target.height || old.expansion !== target.expansion;
     const stateChanged = old.status !== target.status;
     const focusChanged = old.focus !== target.focus;
-    if (!switching && !hasGeometry && !stateChanged && !focusChanged && old.legendKey === target.legendKey) {
-      if (!current) measured.current = measure();
+    const settled = stateChanged && old.status === 'loading';
+    if (!switching && !hasGeometry && !settled && !focusChanged) {
+      if (!frame || stateChanged || old.legendKey !== target.legendKey) measured.current = measure();
       return;
     }
-    const fromPlot = current?.height ?? from.plot;
-    const fromDialog = (current ? panel?.offsetHeight : from.dialog) ?? 0;
-    const oldDrawing = current?.drawing ?? old;
+    const fromPlot = frame?.height ?? from.plot;
+    const fromDialog = (frame ? panel?.offsetHeight : from.dialog) ?? 0;
+    const oldDrawing = frame?.drawing ?? old;
     const fadeOut = switching && target.status === 'loading' && oldDrawing.valid;
     const reserve = fadeOut && oldDrawing.tab === 'ping' && target.tab === 'ping';
     const clear = (): void => {
@@ -124,55 +128,50 @@ export function useHistoryMotion<T extends ChartTarget>(active: boolean, target:
     const toDialog = to.dialog ?? fromDialog;
     const syncDialog = panel && !mobile && fromDialog > 0 && Math.abs(toDialog - fromDialog) >= 0.75;
     const expanding = !switching && !stateChanged && hasGeometry;
-    const settled = old.status === 'loading' && target.status !== 'loading';
-    const fromExpansion = current?.expansion ?? old.expansion;
-    const start = (model: T, outgoing = false, reveal = false, entering = false): void => {
-      const drawing = outgoing ? oldDrawing : model;
-      const fromReveal = outgoing ? current?.reveal ?? 1 : reveal ? 0 : 1;
-      const toReveal = outgoing ? 0 : 1;
-      const toHeight = outgoing ? fromPlot : model.height;
-      const fadeLegend = !expanding && drawing.tab === 'ping';
-      const whisper = elements.status.current?.querySelector<HTMLElement>('.sg-detail-loading-whisper');
-      const status = entering && whisper && Number(getComputedStyle(whisper).opacity) > 0.01
-        ? { from: whisper.textContent ?? '', to: model.notice } : undefined;
-      const update = (value: Pick<DetailTransitionFrame, 'channels' | 'reveal' | 'pingExpandProgress' | 'statusText' | 'statusOpacity' | 'statusTranslateY'>): void => {
-        legend.style.height = from.legend === to.legend ? '' : `${value.channels.legend}px`;
-        if (syncDialog) panel.style.height = `${value.channels.dialog}px`;
-        setFrame({ drawing, height: value.channels.plot!, expansion: value.pingExpandProgress,
-          reveal: value.reveal, statusOpacity: value.statusOpacity, statusTranslateY: value.statusTranslateY,
-          statusText: value.statusText, fadingLegend: fadeLegend, fadeOut: outgoing,
-          anchorTop: outgoing ? from.top : expanding && !focusChanged ? undefined : to.top,
-          anchorHeight: outgoing || !expanding || focusChanged ? toHeight : undefined,
-          minimumHeight: Math.max(from.card, to.card), chevron: expanding });
-      };
-      const request = { fromReveal, toReveal, fromPingExpand: fromExpansion,
-        toPingExpand: outgoing ? fromExpansion : model.expansion, status,
-        channels: { plot: { from: fromPlot, to: toHeight }, legend: { from: from.legend, to: to.legend },
-          dialog: { from: fromDialog, to: toDialog } },
-        onFrame: update, onCancel: () => { if (isActive.current) clear(); }, onComplete: () => {
-          clear();
-          if (outgoing && reserve) {
-            // Drop the old drawing, keeping only its measured layout until the current request settles.
-            const held = measure(fromPlot);
-            measured.current = held;
-            legend.style.height = `${held.legend}px`;
-            setFrame({ height: held.plot, expansion: model.expansion, reveal: 1, fadeOut: false,
-              fadingLegend: false, chevron: false });
-          } else {
-            measured.current = outgoing ? { ...from, plot: fromPlot, dialog: fromDialog } : to;
-            setFrame(undefined);
-          }
-        } };
-      if (outgoing) previous.current = { ...model, height: fromPlot };
-      if (entering || outgoing) motion.fadeState(outgoing ? 'loading' : 'ready', request);
-      else if (expanding) motion.setPingExpanded(model.expansion > 0, request);
-      else if (old.hours !== model.hours) motion.switchRange(model.hours, request);
-      else motion.switchTab(model.tab, request);
-      if (motion.running) update({ channels: { plot: fromPlot, legend: from.legend, dialog: fromDialog },
-        reveal: fromReveal, pingExpandProgress: fromExpansion, statusText: status?.from, statusOpacity: status ? 1 : undefined });
+    const fromExpansion = frame?.expansion ?? old.expansion;
+    const drawing = fadeOut ? oldDrawing : target;
+    const fromReveal = fadeOut ? frame?.reveal ?? 1 : settled || switching || focusChanged ? 0 : 1;
+    const toReveal = fadeOut ? 0 : 1;
+    const toHeight = fadeOut ? fromPlot : target.height;
+    const fadeLegend = !expanding && drawing.tab === 'ping';
+    const whisper = elements.status.current;
+    const status = settled && whisper && historyWhisperOpacity(whisper) > 0.01
+      ? { from: whisper.textContent ?? '', to: target.notice } : undefined;
+    const update = (value: Pick<DetailTransitionFrame, 'channels' | 'reveal' | 'pingExpandProgress' | 'statusText' | 'statusOpacity' | 'statusTranslateY'>): void => {
+      legend.style.height = from.legend === to.legend ? '' : `${value.channels.legend}px`;
+      if (syncDialog) panel.style.height = `${value.channels.dialog}px`;
+      setFrame({ drawing, height: value.channels.plot!, expansion: value.pingExpandProgress,
+        reveal: value.reveal, statusOpacity: value.statusOpacity, statusTranslateY: value.statusTranslateY,
+        statusText: value.statusText, fadingLegend: fadeLegend, fadeOut,
+        anchorTop: fadeOut ? from.top : expanding && !focusChanged ? undefined : to.top,
+        anchorHeight: fadeOut || !expanding || focusChanged ? toHeight : undefined,
+        minimumHeight: Math.max(from.card, to.card), chevron: expanding });
     };
-    if (switching || hasGeometry || settled || focusChanged) start(target, fadeOut, settled || switching && !fadeOut || focusChanged, settled);
-    else measured.current = measure();
+    const request = { fromReveal, toReveal, fromPingExpand: fromExpansion,
+      toPingExpand: fadeOut ? fromExpansion : target.expansion, status,
+      channels: { plot: { from: fromPlot, to: toHeight }, legend: { from: from.legend, to: to.legend },
+        dialog: { from: fromDialog, to: toDialog } },
+      onFrame: update, onCancel: () => { if (isActive.current) clear(); }, onComplete: () => {
+        clear();
+        if (reserve) {
+          // Drop the old drawing, keeping only its measured layout until the current request settles.
+          const held = measure(fromPlot);
+          measured.current = held;
+          legend.style.height = `${held.legend}px`;
+          setFrame({ height: held.plot, expansion: target.expansion, reveal: 1, fadeOut: false,
+            fadingLegend: false, chevron: false });
+        } else {
+          measured.current = fadeOut ? { ...from, plot: fromPlot, dialog: fromDialog } : to;
+          setFrame(undefined);
+        }
+      } };
+    if (fadeOut) previous.current = { ...target, height: fromPlot };
+    if (settled || fadeOut) motion.fadeState(fadeOut ? 'loading' : 'ready', request);
+    else if (expanding) motion.setPingExpanded(target.expansion > 0, request);
+    else if (old.hours !== target.hours) motion.switchRange(target.hours, request);
+    else motion.switchTab(target.tab, request);
+    if (motion.running) update({ channels: { plot: fromPlot, legend: from.legend, dialog: fromDialog },
+      reveal: fromReveal, pingExpandProgress: fromExpansion, statusText: status?.from, statusOpacity: status ? 1 : undefined });
   }, [active, target.tab, target.hours, target.height, target.expansion, target.focus, target.status, target.legendKey, frame?.fadeOut]);
 
   return frame;

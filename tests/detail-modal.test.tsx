@@ -829,6 +829,119 @@ describe('DetailModal', () => {
     expect(tip.textContent).toContain('Route A');
   });
 
+  it('gives each rapidly selected range its own delay while the loading notice is invisible', async () => {
+    const one = deferred<LoadHistory>();
+    const six = deferred<LoadHistory>();
+    const day = deferred<LoadHistory>();
+    const requests = new Map<number, AbortSignal>();
+    const fetchHistory: DetailHistoryFetcher = (_uuid, hours, tab, signal) => {
+      if (tab === 'ping') return Promise.resolve(routes([]));
+      requests.set(hours, signal);
+      return (hours === 1 ? one : hours === 6 ? six : day).promise;
+    };
+    render(<>
+      <style>{'.sg-detail-loading-whisper { opacity: 0 }'}</style>
+      <DetailModal open node={node()} loggedIn={false} lang="en" initialHours={1} onOpenChange={() => {}} fetchHistory={fetchHistory} />
+    </>);
+    const whisper = () => screen.getByText('Loading load history…').parentElement!;
+    const first = whisper();
+    fireEvent.click(screen.getByRole('button', { name: '6h' }));
+    const second = whisper();
+    expect(second).not.toBe(first);
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    const latest = whisper();
+    expect(latest).not.toBe(second);
+    expect(latest.style.getPropertyValue('--sg-loading-delay')).toBe('120ms');
+    expect([...requests].map(([hours, signal]) => [hours, signal.aborted])).toEqual([[1, true], [6, true], [24, false]]);
+    await act(async () => {
+      one.resolve(loadHistory());
+      six.reject(new Error('503'));
+      await Promise.allSettled([one.promise, six.promise]);
+    });
+    expect(whisper()).toBe(latest);
+    await act(async () => {
+      day.resolve(loadHistory(null));
+      await day.promise;
+    });
+    expect(screen.queryByText('Loading load history…')).toBeNull();
+    expect(screen.getByText('No history records')).toBeTruthy();
+  });
+
+  it.each([
+    ['ready', ''], ['empty', 'No history records'], ['failed', 'Could not load records'],
+  ] as const)('clears an unshown loading notice while the old chart is still fading (%s)', async (result, notice) => {
+    vi.mocked(matchMedia).mockReturnValue({ matches: false, addEventListener: media.add, removeEventListener: media.remove } as unknown as MediaQueryList);
+    const incoming = deferred<LoadHistory>();
+    const fetchHistory: DetailHistoryFetcher = (_uuid, hours, tab) =>
+      tab === 'ping' ? Promise.resolve(routes([])) : hours === 24 ? incoming.promise : Promise.resolve(loadHistory());
+    const { container } = render(<>
+      <style>{'.sg-detail-loading-whisper { opacity: 0 }'}</style>
+      <DetailModal open node={node()} loggedIn={false} lang="en" onOpenChange={() => {}} fetchHistory={fetchHistory} />
+    </>);
+    await act(async () => { await Promise.resolve(); });
+    flushAllRafs();
+    let now = performance.now() + 10_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const status = container.querySelector('#detail-history-status[role="status"]')!;
+    const legend = container.querySelector('#detail-legend-slot')!;
+
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    flushRafs(now += 100);
+    expect(status.textContent).toBe('Loading load history…');
+    expect(Number(getComputedStyle(status.firstElementChild!).opacity)).toBe(0);
+    await act(async () => {
+      if (result === 'failed') incoming.reject(new Error('503'));
+      else incoming.resolve(loadHistory(result === 'empty' ? null : 42));
+      await Promise.allSettled([incoming.promise]);
+    });
+    expect(legend.hasAttribute('inert')).toBe(true);
+    expect(status.textContent).toBe('');
+    flushRafs(now += 60);
+    expect(legend.hasAttribute('inert')).toBe(true);
+    expect(status.textContent).toBe('');
+    flushRafs(now += 200);
+    flushRafs(now += 450);
+    expect(legend.hasAttribute('inert')).toBe(false);
+    expect(status.textContent).toBe(notice);
+  });
+
+  it.each(['load', 'ping'] as const)('fades the visible %s notice after the outgoing chart hands off', async (tab) => {
+    vi.mocked(matchMedia).mockReturnValue({ matches: false, addEventListener: media.add, removeEventListener: media.remove } as unknown as MediaQueryList);
+    const incoming = deferred<LoadHistory | PingHistory>();
+    const fetchHistory: DetailHistoryFetcher = (_uuid, hours, requestedTab) =>
+      hours === 24 && requestedTab === tab ? incoming.promise
+        : Promise.resolve(requestedTab === 'load' ? loadHistory() : routes(['Old route']));
+    const { container } = render(<>
+      <style>{'.sg-detail-loading-whisper { opacity: 0.6 }'}</style>
+      <DetailModal open node={node()} loggedIn={false} lang="en" hasPing initialTab={tab} onOpenChange={() => {}} fetchHistory={fetchHistory} />
+    </>);
+    await act(async () => { await Promise.resolve(); });
+    flushAllRafs();
+    let now = performance.now() + 10_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const advance = (ms: number) => { now += ms; flushRafs(now); };
+    const status = container.querySelector<HTMLElement>('#detail-history-status')!;
+
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    advance(200);
+    const whisper = screen.getByText(tab === 'load' ? 'Loading load history…' : 'Loading ping records…').parentElement!;
+    expect(Number(getComputedStyle(whisper).opacity)).toBe(0.6);
+    await act(async () => {
+      incoming.resolve(tab === 'load' ? loadHistory(42) : routes(['New route']));
+      await incoming.promise;
+    });
+    expect(status.firstElementChild).toBe(whisper);
+    expect(whisper.style.animationPlayState).toBe('paused');
+    advance(145);
+    expect(status.firstElementChild).toBe(whisper);
+    advance(100);
+    expect(status.firstElementChild).toBe(whisper);
+    expect(Number(status.style.opacity)).toBeGreaterThan(0);
+    expect(Number(status.style.opacity)).toBeLessThan(1);
+    advance(420);
+    expect(status.textContent).toBe('');
+  });
+
   it.each([
     ['empty', true], ['failed', true], ['four tracks', true], ['four tracks', false],
   ] as const)(
