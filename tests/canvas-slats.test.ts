@@ -1,14 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCubicBezier, invertEasing, sgSmoothstep } from '../src/canvas/easing';
-import { EFFECT_META } from '../src/canvas/loading-effects';
-import { LOADING_EFFECTS, normalizeLoadingEffect } from '../src/core/preference-values';
+import {
+  BREATH_PERIOD_MS,
+  DOT_SIZE,
+  HALO_FALLBACK_STOPS,
+  MAX_HALO_RADIUS,
+  REDUCED_MOTION_PULSE,
+  drawLoadingBreathFrame,
+  evaluateHaloProfile,
+  interleavedGradientNoise,
+  quantizeDitheredAlpha,
+  sampleBreathPulse,
+} from '../src/canvas/loading-effects';
 import { fadeDetailSlats } from '../src/canvas/detail-dormant';
 import { fadeNetworkSlats } from '../src/canvas/network-slats';
 import {
   GLOBAL_MIN_DWELL_MS,
   LOADING_INDICATOR_DELAY_MS,
   createGlobalLoader,
-  mountLoadingEffectPreviews,
 } from '../src/canvas/loading-controller';
 const fadePaths = [
   ['network', 5, (context: CanvasRenderingContext2D) => fadeNetworkSlats(context, {
@@ -76,15 +85,171 @@ describe('Canvas easing', () => {
   });
 });
 
-describe('loading effects', () => {
-  it('normalizes every supported effect and falls back to drive', () => {
-    expect(LOADING_EFFECTS).toEqual(['drive', 'blade', 'radar', 'ripple', 'chart', 'telemetry']);
-    for (const effect of LOADING_EFFECTS) {
-      expect(normalizeLoadingEffect(effect.toUpperCase())).toBe(effect);
-      expect(EFFECT_META[effect].periodMs).toBeGreaterThan(0);
+function createMockCanvasContext() {
+  const fills: string[] = [];
+  const gradients: Array<{ radius: number; stops: Array<[number, string]> }> = [];
+  const rects: Array<{ x: number; y: number }> = [];
+  let lastPath = { x: 0, y: 0 };
+  const ctx = {
+    clearRect: vi.fn(),
+    setTransform: vi.fn(),
+    beginPath: vi.fn(),
+    closePath: vi.fn(),
+    moveTo: vi.fn((x: number, y: number) => { lastPath = { x, y }; }),
+    lineTo: vi.fn(),
+    quadraticCurveTo: vi.fn(),
+    arc: vi.fn(),
+    createRadialGradient: vi.fn((_x0: number, _y0: number, _r0: number, _x1: number, _y1: number, radius: number) => {
+      const stops: Array<[number, string]> = [];
+      gradients.push({ radius, stops });
+      return { addColorStop: vi.fn((offset: number, color: string) => stops.push([offset, color])) };
+    }),
+    set fillStyle(value: string | CanvasGradient) {
+      if (typeof value === 'string') {
+        fills.push(value);
+        rects.push(lastPath);
+      }
+    },
+    fill: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
+  return { ctx, fills, gradients, rects };
+}
+
+describe('loading breath renderer', () => {
+  it('samples a smooth 2800ms breathing pulse in [0, 1] with calm trough dwell', () => {
+    expect(BREATH_PERIOD_MS).toBe(2800);
+    expect(sampleBreathPulse(0)).toBeCloseTo(0, 6);
+    expect(sampleBreathPulse(BREATH_PERIOD_MS * 0.5)).toBeCloseTo(1, 6);
+    expect(sampleBreathPulse(BREATH_PERIOD_MS)).toBeCloseTo(0, 6);
+    expect(sampleBreathPulse(BREATH_PERIOD_MS * 0.125)).toBeLessThan(0.1);
+    expect(sampleBreathPulse(BREATH_PERIOD_MS * 0.25)).toBeLessThan(0.5);
+    expect(sampleBreathPulse(-100)).toBeCloseTo(sampleBreathPulse(BREATH_PERIOD_MS - 100), 6);
+  });
+
+  it.each([true, false] as const)('reveals slats only as pulse rises and skips center overlap (dark=%s)', (isDark) => {
+    const trough = createMockCanvasContext();
+    drawLoadingBreathFrame(trough.ctx, { width: 800, height: 600, dotX: 400, dotY: 286, isDark, pulse: 0 });
+    expect(trough.fills).toHaveLength(1);
+    expect(trough.gradients).toHaveLength(1);
+    expect(trough.gradients[0]!.radius).toBe(MAX_HALO_RADIUS);
+    expect(trough.gradients[0]!.stops).toHaveLength(HALO_FALLBACK_STOPS + 1);
+
+    const peak = createMockCanvasContext();
+    drawLoadingBreathFrame(peak.ctx, { width: 800, height: 600, dotX: 400, dotY: 286, isDark, pulse: 1 });
+    expect(peak.fills.length).toBeGreaterThan(20);
+    expect(peak.gradients).toHaveLength(1);
+    expect(peak.gradients[0]!.radius).toBe(MAX_HALO_RADIUS);
+    expect(peak.gradients[0]!.stops.at(-1)![1]).toContain(', 0.0000)');
+
+    const dotFill = peak.fills.at(-1)!;
+    const troughDotFill = trough.fills.at(-1)!;
+    expect(dotFill).toContain(isDark ? '226, 228, 236' : '68, 70, 82');
+    expect(troughDotFill).toContain(isDark ? '166, 168, 178' : '108, 110, 122');
+
+    // No slat fill should share the exact center cell coordinate (dotX - slatSize/2).
+    const slatLefts = peak.rects.slice(0, -1).map((r) => `${Math.round(r.x * 10)}:${Math.round(r.y * 10)}`);
+    expect(slatLefts).not.toContain(`${Math.round((400 - 2.75) * 10)}:${Math.round((286 - 2.75) * 10)}`);
+    expect(peak.rects.at(-1)!.x).toBeCloseTo(400 - DOT_SIZE * 0.5 + 1.5, 4);
+  });
+
+  it('keeps background slats symmetric around the center dot with no label cutout', () => {
+    const frame = createMockCanvasContext();
+    drawLoadingBreathFrame(frame.ctx, { width: 800, height: 600, dotX: 400, dotY: 286, isDark: true, pulse: 1 });
+    const parseAlpha = (rgba: string) => Number(rgba.match(/([\d.]+)\)$/)?.[1] ?? '0');
+    const slatRadius = Math.max(0.6, 0.25 * 5.5 * 0.5);
+    const alphaAt = (dx: number, dy: number) => {
+      const idx = frame.rects.slice(0, -1).findIndex(
+        (r) => Math.abs(r.x - (400 + dx - 2.75 + slatRadius)) < 0.2 && Math.abs(r.y - (286 + dy - 2.75)) < 0.2,
+      );
+      return idx >= 0 ? parseAlpha(frame.fills[idx]!) : -1;
+    };
+    const left = alphaAt(-8, 0);
+    const right = alphaAt(8, 0);
+    const aboveNear = alphaAt(0, -7.3);
+    const belowNear = alphaAt(0, 7.3);
+    const aboveLabel = alphaAt(0, -29.2);
+    const behindLabel = alphaAt(0, 29.2);
+    expect(left).toBeGreaterThan(0);
+    expect(Math.abs(left - right)).toBeLessThan(0.01);
+    expect(Math.abs(aboveNear - belowNear)).toBeLessThan(0.01);
+    expect(behindLabel).toBeGreaterThan(0);
+    expect(Math.abs(aboveLabel - behindLabel)).toBeLessThan(0.01);
+  });
+
+  it('uses a monotonic dual-Gaussian halo profile that vanishes smoothly at MAX_HALO_RADIUS', () => {
+    const center = evaluateHaloProfile(0);
+    expect(center.inner).toBe(1);
+    expect(center.outer).toBe(1);
+    let prevInner = center.inner;
+    let prevOuter = center.outer;
+    for (let r = 1; r <= MAX_HALO_RADIUS; r += 1) {
+      const next = evaluateHaloProfile(r);
+      expect(next.inner).toBeLessThanOrEqual(prevInner);
+      expect(next.outer).toBeLessThanOrEqual(prevOuter);
+      prevInner = next.inner;
+      prevOuter = next.outer;
     }
-    expect(normalizeLoadingEffect('unknown')).toBe('drive');
-    expect(normalizeLoadingEffect(null)).toBe('drive');
+    expect(evaluateHaloProfile(MAX_HALO_RADIUS)).toEqual({ inner: 0, outer: 0 });
+    expect(evaluateHaloProfile(MAX_HALO_RADIUS + 10)).toEqual({ inner: 0, outer: 0 });
+  });
+
+  it('produces deterministic unbiased IGN dithering with strict zero floor', () => {
+    expect(quantizeDitheredAlpha(0, 0.99)).toBe(0);
+    expect(quantizeDitheredAlpha(0.001 / 255, 0.99)).toBe(0);
+    const target = 0.006; // ~1.53 / 255: well inside the 8-bit banding zone.
+    let sum = 0;
+    let lowCount = 0;
+    let highCount = 0;
+    const total = 4096;
+    for (let y = 0; y < 64; y += 1) {
+      for (let x = 0; x < 64; x += 1) {
+        const n = interleavedGradientNoise(x, y);
+        expect(n).toBeGreaterThanOrEqual(0);
+        expect(n).toBeLessThan(1);
+        expect(n).toBe(interleavedGradientNoise(x, y));
+        const q = quantizeDitheredAlpha(target, n);
+        sum += q;
+        if (q === 1) lowCount += 1;
+        if (q === 2) highCount += 1;
+      }
+    }
+    expect(lowCount).toBeGreaterThan(1000);
+    expect(highCount).toBeGreaterThan(1000);
+    expect(sum / total).toBeCloseTo(target * 255, 1);
+  });
+
+  it('renders the dithered halo through an offscreen sprite with pixel snapping when available', () => {
+    const putImageData = vi.fn();
+    const createImageData = vi.fn((w: number, h: number) => ({
+      width: w, height: h, data: new Uint8ClampedArray(w * h * 4),
+    } as ImageData));
+    const drawImage = vi.fn();
+    const mockMain = createMockCanvasContext();
+    (mockMain.ctx as unknown as { drawImage: typeof drawImage; imageSmoothingEnabled: boolean }).drawImage = drawImage;
+    (mockMain.ctx as unknown as { imageSmoothingEnabled: boolean }).imageSmoothingEnabled = true;
+
+    const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+      createImageData,
+      putImageData,
+    } as unknown as CanvasRenderingContext2D));
+
+    try {
+      drawLoadingBreathFrame(mockMain.ctx, { width: 800, height: 600, dotX: 400.3, dotY: 286.2, isDark: true, pulse: 0.5, dpr: 2 });
+      expect(drawImage).toHaveBeenCalledOnce();
+      expect(putImageData).toHaveBeenCalledOnce();
+      const imageData = putImageData.mock.calls[0]![0] as ImageData;
+      // Dark halo RGB is pure white (255, 255, 255) across every pixel.
+      expect([imageData.data[0], imageData.data[1], imageData.data[2]]).toEqual([255, 255, 255]);
+      // Corner pixel outside MAX_HALO_RADIUS stays strictly transparent.
+      expect(imageData.data[3]).toBe(0);
+      // Center pixel carries non-zero quantized alpha.
+      const centerIdx = (Math.floor(imageData.height / 2) * imageData.width + Math.floor(imageData.width / 2)) * 4 + 3;
+      expect(imageData.data[centerIdx]!).toBeGreaterThan(10);
+      // Drawing restores imageSmoothingEnabled after the 1:1 physical blit.
+      expect((mockMain.ctx as unknown as { imageSmoothingEnabled: boolean }).imageSmoothingEnabled).toBe(true);
+    } finally {
+      getContextSpy.mockRestore();
+    }
   });
 });
 
@@ -125,6 +290,7 @@ describe('destination-out vignettes', () => {
     expect(() => fade(context)).toThrow('gradient failed');
     expect(restore).toHaveBeenCalledOnce();
   });
+
 });
 
 describe('loading controllers', () => {
@@ -276,48 +442,50 @@ describe('loading controllers', () => {
     expect(animationFrame).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps click focus idle but lets focus-visible drive the preview', () => {
-    const container = document.createElement('div');
-    container.innerHTML = '<button data-loading-effect="drive"><canvas></canvas></button>';
-    const button = container.querySelector('button');
-    if (!button) throw new Error('preview button missing');
-    const focusVisible = vi.spyOn(button, 'matches').mockReturnValue(false);
-    mountLoadingEffectPreviews(container);
-    button.dispatchEvent(new Event('focus'));
+  it('renders frameless dot + label without card or elapsed counter, toggling canvas-active fallback', () => {
+    const overlay = createOverlay();
+    vi.spyOn(overlay, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
+    const loader = createGlobalLoader(overlay, { label: '正在连接 Komari' });
+    expect(overlay.querySelector('.sg-loading-card')).toBeNull();
+    expect(overlay.querySelector('.sg-loading-elapsed')).toBeNull();
+    const canvas = overlay.querySelector('.sg-loading-canvas');
+    const state = overlay.querySelector<HTMLElement>('[data-slot="loading-state"].sg-loading-state');
+    const dot = state?.querySelector('.sg-loading-dot');
+    const label = state?.querySelector('.sg-loading-label');
+    expect(canvas?.parentElement).toBe(overlay);
+    expect(dot?.nextElementSibling).toBe(label);
+    expect(label?.textContent).toBe('正在连接 Komari');
+
+    loader.show({ delayMs: 0 });
+    expect(state?.hasAttribute('data-canvas-active')).toBe(false);
+
+    const mock = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mock.ctx);
+    loader.show({ delayMs: 0, resetTimer: false });
+    expect(state?.getAttribute('data-canvas-active')).toBe('true');
+    expect(mock.ctx.clearRect).toHaveBeenCalled();
+
+    loader.destroy();
+    expect(state?.hasAttribute('data-canvas-active')).toBe(false);
+  });
+
+  it('draws a single static reduced-motion frame without starting requestAnimationFrame', () => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue(createMotionQuery(true));
+    const mock = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mock.ctx);
+    const overlay = createOverlay();
+    vi.spyOn(overlay, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
+    const loader = createGlobalLoader(overlay, { label: 'Syncing live telemetry' });
+    loader.show({ delayMs: 0 });
     expect(animationFrame).not.toHaveBeenCalled();
-    focusVisible.mockReturnValue(true);
-    button.dispatchEvent(new Event('focus'));
-    expect(animationFrame).toHaveBeenCalledOnce();
-  });
-
-  it('cancels a pending preview frame when pointer leaves before progress starts', () => {
-    const container = document.createElement('div');
-    container.innerHTML = '<button data-loading-effect="drive"><canvas></canvas></button>';
-    const button = container.querySelector('button');
-    if (!button) throw new Error('preview button missing');
-    vi.spyOn(button, 'matches').mockReturnValue(false);
-    mountLoadingEffectPreviews(container);
-    button.dispatchEvent(new Event('focus'));
-    button.dispatchEvent(new Event('pointerenter'));
-    expect(animationFrame).toHaveBeenCalledOnce();
-    button.dispatchEvent(new Event('pointerleave'));
-    expect(cancelAnimationFrame).toHaveBeenCalledWith(17);
-    expect(animationFrame).toHaveBeenCalledOnce();
-  });
-
-  it('removes preview listeners and cancels its RAF on destroy', () => {
-    const container = document.createElement('div');
-    container.innerHTML = '<button data-loading-effect="drive"><canvas></canvas></button>';
-    document.body.append(container);
-    const button = container.querySelector('button');
-    if (!button) throw new Error('preview button missing');
-    const previews = mountLoadingEffectPreviews(container);
-    button.dispatchEvent(new Event('pointerenter'));
-    expect(animationFrame).toHaveBeenCalledOnce();
-    previews.destroy();
-    expect(cancelAnimationFrame).toHaveBeenCalledWith(17);
-    button.dispatchEvent(new Event('pointerenter'));
-    expect(animationFrame).toHaveBeenCalledOnce();
-    expect(motionQuery.removeEventListener).toHaveBeenCalledWith('change', expect.any(Function));
+    expect(mock.gradients).toHaveLength(1);
+    expect(mock.gradients[0]!.radius).toBe(MAX_HALO_RADIUS);
+    const centerStop = mock.gradients[0]!.stops[0]![1];
+    expect(centerStop).toContain('rgba(76, 76, 84,');
+    expect(mock.fills.length).toBeGreaterThan(10);
+    // Verify reduced-motion uses static REDUCED_MOTION_PULSE rather than peak or trough.
+    const expectedCenterAlpha = (0.018 + (0.11 - 0.018) * REDUCED_MOTION_PULSE) + (0.005 + (0.038 - 0.005) * REDUCED_MOTION_PULSE);
+    expect(centerStop).toContain(expectedCenterAlpha.toFixed(4));
+    loader.destroy();
   });
 });

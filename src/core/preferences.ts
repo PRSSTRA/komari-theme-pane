@@ -2,15 +2,13 @@ import type {
   AppearanceMode,
   DisplayPreferences,
   LangCode,
-  LoadingEffect,
   MapOverlapMode,
   RawThemeSettings,
   SiteManagedSettings,
 } from './types';
-import { DEFAULT_REFRESH_SECONDS, normalizeLoadingEffect, normalizeRefreshInterval } from './preference-values';
+import { DEFAULT_REFRESH_SECONDS, normalizeRefreshInterval } from './preference-values';
 
 export const PREFERENCES_KEY = 'komari-pane-preferences';
-export const CACHED_LOADING_EFFECT_KEY = 'komari-pane-cached-loading-effect';
 export const REFRESH_PRESET_SECONDS = [1, 2, 5, 10, 0] as const;
 
 export const DEFAULT_PREFERENCES: Readonly<DisplayPreferences> = {
@@ -164,25 +162,11 @@ export function mergeDisplayPreferences(
   return merged;
 }
 
-export function readCachedLoadingEffect(storage: PreferenceStorage | null = browserStorage()): LoadingEffect {
-  return normalizeLoadingEffect(safeGet(storage, CACHED_LOADING_EFFECT_KEY));
-}
-
-export function cacheLoadingEffect(
-  effect: unknown,
-  storage: PreferenceStorage | null = browserStorage(),
-): boolean {
-  return safeSet(storage, CACHED_LOADING_EFFECT_KEY, normalizeLoadingEffect(effect));
-}
-
-export function createDefaultSiteSettings(
-  storage: PreferenceStorage | null = browserStorage(),
-): SiteManagedSettings {
+export function createDefaultSiteSettings(): SiteManagedSettings {
   return {
     hero_title: 'Komari Pane',
     featured_nodes: [],
     site_notice: '',
-    loading_effect: readCachedLoadingEffect(storage),
     featured_ping_tasks: new Map(),
   };
 }

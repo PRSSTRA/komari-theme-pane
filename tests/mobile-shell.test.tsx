@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GlobalLoader } from '../src/canvas/loading-controller';
-import type { DevPreviewBridge, LoadingEffect } from '../src/core/types';
+import type { DevPreviewBridge } from '../src/core/types';
 import { buildPreviewDetailHistory, createPreviewNode, mountLoaderPreview, type PreviewHistorySource } from '../src/dev/loader-preview';
 import { MobileDock } from '../src/features/mobile/MobileDock';
 import { createDialogLifecycle } from '../src/features/mobile/dialogLifecycle';
@@ -981,7 +981,6 @@ function previewBridge(): { bridge: DevPreviewBridge; state: PreviewState } {
     toggleGlass: vi.fn(() => { state.reduceTransparency = !state.reduceTransparency; }),
     toggleLang: vi.fn(() => { state.lang = state.lang === 'zh-CN' ? 'en' : 'zh-CN'; }),
     toggleLoggedIn: vi.fn(() => { state.loggedIn = !state.loggedIn; }),
-    setEffect: vi.fn(),
     finishHomepageReveal: vi.fn(),
     setEmbeddedActive: vi.fn(),
     openDetailLoadingPreview: vi.fn(),
@@ -994,14 +993,11 @@ function previewBridge(): { bridge: DevPreviewBridge; state: PreviewState } {
 }
 
 function previewLoader(): GlobalLoader {
-  let effect: LoadingEffect = 'drive';
   let visible = false;
   return {
-    show: vi.fn((options) => { visible = true; if (options?.effect) effect = options.effect; }),
+    show: vi.fn(() => { visible = true; }),
     hide: vi.fn(async () => { visible = false; }),
     setLabel: vi.fn(),
-    setEffect: vi.fn((next) => { effect = next; }),
-    getEffect: vi.fn(() => effect),
     isVisible: vi.fn(() => visible),
     destroy: vi.fn(),
   };
@@ -1027,8 +1023,7 @@ describe('isolated loader preview', () => {
       expect.objectContaining({ uuid: 'preview-node-1' }),
     ]);
     expect(bridge.setHistoryOverride).toHaveBeenCalledWith(expect.any(Function));
-    fireEvent.click(stage.querySelector<HTMLButtonElement>('[data-preview-effect="radar"]')!);
-    expect(bridge.setEffect).toHaveBeenCalledWith('radar');
+    expect(stage.querySelector('[data-preview-effect]')).toBeNull();
     fireEvent.click(stage.querySelector<HTMLButtonElement>('[data-preview-theme="light"]')!);
     await Promise.resolve();
     expect(bridge.setAppearance).toHaveBeenCalledWith('light');

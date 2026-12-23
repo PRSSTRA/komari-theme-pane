@@ -7,7 +7,6 @@ export type SortKey = 'weight' | 'cpu' | 'ram' | 'net' | 'traffic';
 export type DetailTab = 'load' | 'ping';
 export type HistoryHours = 1 | 6 | 24 | 72 | 168;
 export type ConnectionStatus = 'connecting' | 'live' | 'paused' | 'stale' | 'disconnected';
-export type LoadingEffect = 'drive' | 'blade' | 'radar' | 'ripple' | 'chart' | 'telemetry';
 export type MobileTab = 'nodes' | 'overview';
 export type MapOverlapMode = 'cluster' | 'spread';
 export type EventFilter = 'all' | 'alert';
@@ -38,7 +37,6 @@ export interface SiteManagedSettings {
   hero_title: string;
   featured_nodes: string[];
   site_notice: string;
-  loading_effect: LoadingEffect;
   featured_ping_tasks: ReadonlyMap<number, number>;
 }
 
@@ -156,7 +154,6 @@ export interface DevPreviewBridge {
   toggleGlass: () => void;
   toggleLang: () => void;
   toggleLoggedIn: () => void;
-  setEffect: (effect: LoadingEffect) => void;
   finishHomepageReveal: () => void;
   setEmbeddedActive: (active: boolean) => void;
   openDetailLoadingPreview: () => void;
@@ -172,7 +169,6 @@ export interface RawThemeSettings {
   hero_title?: string;
   featured_nodes?: string[] | string;
   site_notice?: string;
-  loading_effect?: LoadingEffect;
   featured_ping_tasks?: number[] | string;
   default_view?: 'cards' | 'table';
   default_density?: 'compact' | 'standard' | 'roomy';

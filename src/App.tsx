@@ -151,7 +151,6 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     };
     finishRevealRef.current = finishHomepageReveal;
     const loader = createGlobalLoader(overlay, {
-      effect: siteSettings.value.loading_effect,
       label: loaderLabel(),
       statusElement: status,
     });
@@ -188,14 +187,13 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
 
   useEffect(() => {
     if (!globalLoader || import.meta.env.DEV && devPreviewBridge.value) return;
-    globalLoader.setEffect(siteSettings.value.loading_effect);
     if (loading.value) {
       if (globalLoader.isVisible()) globalLoader.setLabel(loaderLabel());
       else globalLoader.show({ label: loaderLabel(), resetTimer: true });
     } else {
       finishRevealRef.current?.(!privateLocked && (connection.value === 'live' || connection.value === 'paused'));
     }
-  }, [globalLoader, lang.value, loading.value, loadingStage.value, connection.value, siteSettings.value.loading_effect]);
+  }, [globalLoader, lang.value, loading.value, loadingStage.value, connection.value]);
 
   useEffect(() => {
     const shell = shellRef.current;

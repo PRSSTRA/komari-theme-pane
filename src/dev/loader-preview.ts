@@ -4,7 +4,6 @@ import type {
   DevPreviewBridge,
   DetailTab,
   HistoryHours,
-  LoadingEffect,
   NormalizedNode,
   ResolvedTheme,
 } from '../core/types';
@@ -12,14 +11,6 @@ import { parseInstancePath } from '../core/route';
 import { activeModal, mobileAppMode } from '../core/store';
 
 const PREVIEW_NODE_ID = 'preview-node-1';
-const EFFECTS = [
-  ['drive', 'Drive'],
-  ['blade', '光刃'],
-  ['radar', '探测'],
-  ['ripple', '涟漪'],
-  ['chart', '流量柱'],
-  ['telemetry', '负载波'],
-] as const satisfies ReadonlyArray<readonly [LoadingEffect, string]>;
 const TAB_CLASS = 'inline-flex h-full cursor-pointer items-center justify-center rounded-sm border border-transparent px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
 const ACTION_CLASS = 'rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) border border-transparent inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 text-xs font-medium';
 const GROUP_CLASS = 'inline-flex h-8 items-center gap-0.5 rounded-lg bg-muted p-[3px]';
@@ -201,7 +192,6 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
   const listeners: EventCleanup[] = [];
   const waits = new Map<number, (active: boolean) => void>();
   let currentStage: PreviewStage = 'connecting';
-  let currentEffect = globalLoader.getEffect();
   let sequence = 0;
   let destroyed = false;
 
@@ -209,15 +199,6 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
   dock.id = 'sg-loader-preview-dock';
   dock.setAttribute('aria-label', '全局加载与详情图表复查面板');
   dock.className = 'bg-popover fixed bottom-5 left-1/2 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col items-center gap-2 rounded-lg p-2 text-xs';
-  const effectGroup = group('扫光动效');
-  effectGroup.className += ' max-w-full flex-nowrap overflow-x-auto sg-scroll-none';
-  const effectButtons = EFFECTS.map(([effect, label]) => {
-    const element = button(label, 'data-preview-effect', effect);
-    element.setAttribute('role', 'tab');
-    effectGroup.append(element);
-    return element;
-  });
-  dock.append(effectGroup);
 
   const controls = document.createElement('div');
   controls.className = 'flex flex-wrap items-center justify-center gap-2';
@@ -264,11 +245,6 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
   });
   const sync = (): void => {
     const state = bridge.getState();
-    for (const element of effectButtons) {
-      const active = element.dataset.previewEffect === currentEffect;
-      element.dataset.active = String(active);
-      element.setAttribute('aria-selected', String(active));
-    }
     for (const element of stageButtons) {
       const active = element.dataset.previewStage === currentStage;
       element.dataset.active = String(active);
@@ -288,7 +264,7 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
     langButton.textContent = state.lang === 'zh-CN' ? '中' : 'EN';
   };
   const showLoader = (resetTimer: boolean, delayMs = 0): void => globalLoader.show({
-    label: bridge.getStageLabel(currentStage), effect: currentEffect, resetTimer, delayMs,
+    label: bridge.getStageLabel(currentStage), resetTimer, delayMs,
   });
   const runSpeed = async (speed: Speed): Promise<void> => {
     const ownSequence = ++sequence;
@@ -328,13 +304,6 @@ export function mountLoaderPreview(options: LoaderPreviewOptions): LoaderPreview
   });
   showLoader(true);
 
-  for (const element of effectButtons) listen(element, 'click', () => {
-    currentEffect = element.dataset.previewEffect as LoadingEffect;
-    bridge.setEffect(currentEffect);
-    if (!globalLoader.isVisible()) showLoader(false);
-    else globalLoader.setEffect(currentEffect);
-    sync();
-  });
   for (const element of stageButtons) listen(element, 'click', () => {
     currentStage = element.dataset.previewStage as PreviewStage;
     if (globalLoader.isVisible()) globalLoader.setLabel(bridge.getStageLabel(currentStage));

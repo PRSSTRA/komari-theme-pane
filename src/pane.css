@@ -2260,49 +2260,49 @@ button:disabled + .sg-tactile-label {
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
+  overflow: hidden;
   background-color: var(--background);
   opacity: 1;
   transition: opacity 500ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-#global-loader .sg-loading-card {
+#global-loader .sg-loading-state {
   position: relative;
+  z-index: 1;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  gap: 0.75rem;
-  min-height: 46px;
-  padding: 12px 16px 12px 50px;
-  max-width: min(92vw, 26rem);
-  overflow: hidden;
+  gap: 14px;
   user-select: none;
   opacity: 1;
-  transform: translateY(0) scale(1);
-  will-change: opacity, transform;
+  transform: translateY(0);
   transition:
-    opacity 280ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 340ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Keep the Solid Glass top light rim and bottom shade crisp above the full-bleed Micro Slats canvas. */
-#global-loader .sg-loading-card::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow:
-    inset 0 1px 0 var(--glass-rim),
-    inset 0 -1px 0 var(--popover-under);
+#global-loader .sg-loading-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 1.5px;
+  background-color: var(--sg-subtle-fg);
+  opacity: 0.62;
+}
+
+/* Hide the fallback DOM square while Canvas draws dot, halo, and slats in one synced frame. */
+#global-loader .sg-loading-state[data-canvas-active="true"] .sg-loading-dot {
+  background-color: transparent;
+  opacity: 0;
 }
 
 @starting-style {
   #global-loader:not([data-startup-pending] > *) {
     opacity: 0;
   }
-  #global-loader:not([data-startup-pending] > *) .sg-loading-card {
+  #global-loader:not([data-startup-pending] > *) .sg-loading-state {
     opacity: 0;
-    transform: translateY(8px) scale(0.965);
   }
 }
 
@@ -2312,12 +2312,12 @@ button:disabled + .sg-tactile-label {
   transition: opacity 500ms cubic-bezier(0.22, 1, 0.36, 1) 70ms;
 }
 
-#global-loader[data-closing] .sg-loading-card {
+#global-loader[data-closing] .sg-loading-state {
   opacity: 0;
-  transform: translateY(-8px) scale(0.975);
+  transform: translateY(-6px);
   transition:
-    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #global-loader[hidden] {
@@ -2392,19 +2392,17 @@ button:disabled + .sg-tactile-label {
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: inherit;
   pointer-events: none;
 }
 
 .sg-loading-label {
   position: relative;
   z-index: 1;
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.3;
   letter-spacing: -0.01em;
-  color: var(--foreground);
-  text-shadow: var(--sg-loader-text-shadow);
+  color: var(--muted-foreground);
   white-space: nowrap;
   opacity: 1;
   transform: translateY(0);
@@ -2424,18 +2422,6 @@ button:disabled + .sg-tactile-label {
   transition: none;
 }
 
-.sg-loading-elapsed {
-  position: relative;
-  z-index: 1;
-  min-width: 2.5rem;
-  text-align: right;
-  font-size: 0.75rem;
-  line-height: 1;
-  color: var(--muted-foreground);
-  text-shadow: var(--sg-tick-shadow);
-  white-space: nowrap;
-}
-
 @media (prefers-reduced-motion: reduce) {
   #sg-stage:is([data-loader-active], [data-reveal-mode]) > :is(.km-navbar, .km-footer),
   #sg-stage:is([data-loader-active], [data-reveal-mode]) :is(#hero-wordmark-wrap, #notice-bar, #overview-carousel-controls, #nodes-panel, #overview-hero > .glass-panel) {
@@ -2451,13 +2437,13 @@ button:disabled + .sg-tactile-label {
   #global-loader[data-closing] {
     transition: opacity 100ms ease-out;
   }
-  #global-loader .sg-loading-card,
-  #global-loader[data-closing] .sg-loading-card {
+  #global-loader .sg-loading-state,
+  #global-loader[data-closing] .sg-loading-state {
     transform: none;
     transition: opacity 100ms ease-out;
   }
   @starting-style {
-    #global-loader .sg-loading-card {
+    #global-loader .sg-loading-state {
       transform: none;
     }
   }
@@ -2468,94 +2454,16 @@ button:disabled + .sg-tactile-label {
 }
 
 @media (forced-colors: active) {
-  .sg-loading-label,
-  .sg-loading-elapsed {
+  .sg-loading-canvas {
+    display: none;
+  }
+  #global-loader .sg-loading-dot,
+  #global-loader .sg-loading-state[data-canvas-active="true"] .sg-loading-dot {
+    background-color: CanvasText;
+    opacity: 0.85;
+  }
+  .sg-loading-label {
     color: CanvasText;
     text-shadow: none;
-  }
-}
-
-/* ---- Drawer Loading-Effect Visual Option Strips ---- */
-.sg-loader-option {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 38px;
-  padding: 0;
-  overflow: hidden;
-  cursor: pointer;
-  border-radius: max(0px, calc(var(--radius) - 6px));
-  background-color: var(--sg-well-surface);
-  box-shadow:
-    inset 0 0 0 1px var(--glass-edge),
-    inset 0 1px 2px var(--well-shade);
-  transition: box-shadow 160ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.sg-loader-option:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
-}
-
-@media (hover: hover) {
-  .sg-loader-option:hover:not([data-active="true"]) {
-    box-shadow:
-      inset 0 1px 0 var(--glass-control-rim),
-      0 0 0 1px var(--glass-state-edge),
-      0 1px 2px var(--glass-contact);
-  }
-}
-
-.sg-loader-option[data-active="true"] {
-  box-shadow:
-    inset 0 1px 0 var(--glass-rim),
-    0 0 0 1.5px var(--focus-line),
-    0 2px 8px -3px var(--glass-lift);
-}
-
-.sg-loader-option-canvas {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-.sg-loader-option-check {
-  position: absolute;
-  top: 50%;
-  right: 8px;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 9999px;
-  transform: translateY(-50%) scale(0.84);
-  opacity: 0;
-  pointer-events: none;
-  background-color: var(--popover);
-  color: var(--foreground);
-  box-shadow:
-    inset 0 1px 0 var(--glass-rim),
-    0 0 0 1px var(--popover-edge),
-    0 1px 3px var(--glass-contact);
-  transition:
-    opacity 150ms ease,
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.sg-loader-option[data-active="true"] .sg-loader-option-check {
-  opacity: 1;
-  transform: translateY(-50%) scale(1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sg-loader-option,
-  .sg-loader-option-check {
-    transition-duration: 1ms;
   }
 }

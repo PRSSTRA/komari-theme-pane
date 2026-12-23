@@ -4,10 +4,10 @@ import { loadDashboard as loadKomariDashboard, normalizeNodes, readFeaturedNodes
 import { createTelemetryEventState, diffTelemetryEvents, formatEventTime } from './events';
 import { filterAndSortNodes } from './nodes';
 import { clearPingCapabilities, readPingTaskOrder, refreshPingCapabilities } from './ping-capability';
-import { PREFERENCES_KEY, cacheLoadingEffect, createDefaultSiteSettings, mergeDisplayPreferences, pickDisplayPreferences, readSiteDisplayDefaults, readSiteMobileWordmarkDefault, readStoredAppearance, readStoredDisplayOverrides, readStoredLanguage, writePreferences, type DisplayPreferenceOverrides, type PreferenceStorage } from './preferences';
-import { normalizeLoadingEffect, normalizeRefreshInterval } from './preference-values';
+import { PREFERENCES_KEY, createDefaultSiteSettings, mergeDisplayPreferences, pickDisplayPreferences, readSiteDisplayDefaults, readSiteMobileWordmarkDefault, readStoredAppearance, readStoredDisplayOverrides, readStoredLanguage, writePreferences, type DisplayPreferenceOverrides, type PreferenceStorage } from './preferences';
+import { normalizeRefreshInterval } from './preference-values';
 import { createInstanceRouter, type InstanceRouter } from './route';
-import type { ActiveModal, ActivePopover, AppearanceMode, ConnectionStatus, DetailTab, DevPreviewBridge, DisplayPreferences, EventFilter, HistoryHours, LangCode, LiveNetworkFrame, LoadingEffect, NormalizedNode, RawNode, RawThemeSettings, ResolvedTheme, SiteManagedSettings, SortKey, TelemetryEventItem, TelemetrySnapshot } from './types';
+import type { ActiveModal, ActivePopover, AppearanceMode, ConnectionStatus, DetailTab, DevPreviewBridge, DisplayPreferences, EventFilter, HistoryHours, LangCode, LiveNetworkFrame, NormalizedNode, RawNode, RawThemeSettings, ResolvedTheme, SiteManagedSettings, SortKey, TelemetryEventItem, TelemetrySnapshot } from './types';
 import { devPreviewBridge } from '../dev/preview-session';
 export { devPreviewBridge };
 export interface StoreBootstrapOptions {
@@ -30,7 +30,7 @@ export const loadingStage = signal<'connecting' | 'telemetry'>('connecting'), la
 export const nodes = signal<readonly NormalizedNode[]>([]);
 export const liveNetworkFrames = signal<readonly LiveNetworkFrame[]>([]);
 export const events = signal<readonly TelemetryEventItem[]>([]);
-export const siteSettings = signal<SiteManagedSettings>(createDefaultSiteSettings(null));
+export const siteSettings = signal<SiteManagedSettings>(createDefaultSiteSettings());
 export const siteDisplayDefaults = signal<DisplayPreferenceOverrides>({});
 export const displayOverrides = signal<DisplayPreferenceOverrides>({});
 export const mobileAppMode = signal(false);
@@ -74,12 +74,11 @@ function clearPrivateData(closeRoute = selectedNodeId.value !== null || activeMo
   if (closeRoute) router?.close();
 }
 function managedSettings(settings: RawThemeSettings): SiteManagedSettings {
-  const defaults = createDefaultSiteSettings(runtimeStorage);
+  const defaults = createDefaultSiteSettings();
   return {
     hero_title: typeof settings.hero_title === 'string' ? settings.hero_title : defaults.hero_title,
     featured_nodes: readFeaturedNodes(settings.featured_nodes),
     site_notice: typeof settings.site_notice === 'string' ? settings.site_notice : defaults.site_notice,
-    loading_effect: normalizeLoadingEffect(settings.loading_effect),
     featured_ping_tasks: readPingTaskOrder(settings.featured_ping_tasks),
   };
 }
@@ -120,7 +119,7 @@ export function initializeRuntime(options: StoreBootstrapOptions = {}): void {
   batch(() => {
     appearance.value = readStoredAppearance(runtimeStorage); lang.value = readStoredLanguage(runtimeStorage);
     displayOverrides.value = readStoredDisplayOverrides(runtimeStorage);
-    siteSettings.value = createDefaultSiteSettings(runtimeStorage);
+    siteSettings.value = createDefaultSiteSettings();
     loading.value = true; loadingStage.value = 'connecting'; connection.value = 'connecting';
   });
   if (!target) return;
@@ -205,7 +204,6 @@ export async function bootstrap(options: StoreBootstrapOptions = {}, refreshAuth
       siteDisplayDefaults.value = readSiteDisplayDefaults(dashboard.settings);
       loadingStage.value = 'telemetry';
     });
-    cacheLoadingEffect(siteSettings.value.loading_effect, runtimeStorage);
     if (privateSite.value) clearPrivateData();
     else {
       nodesReady = true; publishNodes();
@@ -325,10 +323,6 @@ export function createDevPreviewBridge(extensions: DevPreviewExtensions = {}): D
     },
     toggleLang: () => { rememberDevPreviewState(); setLanguage(lang.value === 'zh-CN' ? 'en' : 'zh-CN', false); },
     toggleLoggedIn: () => { rememberDevPreviewState(); loggedIn.value = !loggedIn.value; publishNodes(); },
-    setEffect: (value: LoadingEffect) => {
-      rememberDevPreviewState();
-      siteSettings.value = { ...siteSettings.value, loading_effect: value };
-    },
     finishHomepageReveal: () => { extensions.finishHomepageReveal?.(); },
     setEmbeddedActive: (active) => {
       rememberDevPreviewState();
@@ -392,7 +386,7 @@ export function resetStoreForTest(): void {
     detailTab.value = 'load'; detailHours.value = 6; loggedIn.value = false;
     privateSite.value = false; connection.value = 'connecting'; loading.value = true;
     loadingStage.value = 'connecting'; lastSyncAt.value = 0; nodes.value = []; liveNetworkFrames.value = []; events.value = [];
-    siteSettings.value = createDefaultSiteSettings(null); siteDisplayDefaults.value = {};
+    siteSettings.value = createDefaultSiteSettings(); siteDisplayDefaults.value = {};
     displayOverrides.value = {}; mobileAppMode.value = false; systemDark.value = true;
   });
 }

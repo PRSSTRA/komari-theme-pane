@@ -1,17 +1,14 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { mountLoadingEffectPreviews } from '../../canvas/loading-controller';
-import { EFFECT_META } from '../../canvas/loading-effects';
-import { LOADING_EFFECTS } from '../../core/preference-values';
 import { formatRefreshBadge } from '../../core/format';
 import { bilingual, t } from '../../core/i18n';
 import { pinSaveFailure, saveFeaturedNodes } from '../../core/featured-nodes';
-import { cacheLoadingEffect, REFRESH_PRESET_SECONDS, writePreferences } from '../../core/preferences';
+import { REFRESH_PRESET_SECONDS, writePreferences } from '../../core/preferences';
 import {
   appearance, captureThemeSettingsWrite, displayOverrides, effectiveSettings, lang, loggedIn, mobileAppMode, nodes, privateSite,
   setAppearance, setDisplayPreferences, setRefreshInterval, siteSettings,
 } from '../../core/store';
-import type { DisplayPreferences, LoadingEffect, MapOverlapMode, RawThemeSettings } from '../../core/types';
+import type { DisplayPreferences, MapOverlapMode, RawThemeSettings } from '../../core/types';
 import { Icon, type IconName } from '../../ui/icons';
 import { GlassSwitch, SegmentedTabs } from '../../ui/primitives';
 import { PinnedNodesList } from './PinnedNodesList';
@@ -38,7 +35,6 @@ function replayHero(): void {
 export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMapOverlapModeChange }: ThemeDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const panelRef = useRef<HTMLElement>(null);
-  const previewRef = useRef<HTMLDivElement>(null);
   const lifecycleRef = useRef<DialogLifecycleController | null>(null);
   const invokerRef = useRef(invoker);
   const onOpenChangeRef = useRef(onOpenChange);
@@ -78,12 +74,6 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
     else lifecycle.dismiss();
   }, [open]);
 
-  useEffect(() => {
-    if (!open || !previewRef.current) return;
-    const controller = mountLoadingEffectPreviews(previewRef.current);
-    return () => controller.destroy();
-  }, [open, admin]);
-
   const save = async (changes: RawThemeSettings, write = captureThemeSettingsWrite()): Promise<boolean> => {
     try {
       const saved = await write(changes);
@@ -99,11 +89,6 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
     window.clearTimeout(titleTimer.current);
     const write = captureThemeSettingsWrite();
     titleTimer.current = window.setTimeout(() => void save({ hero_title }, write), 450);
-  };
-  const setEffect = async (loading_effect: LoadingEffect): Promise<void> => {
-    if (!await save({ loading_effect })) return;
-    siteSettings.value = { ...siteSettings.peek(), loading_effect };
-    cacheLoadingEffect(loading_effect);
   };
   const setOverlap = (mode: MapOverlapMode): void => {
     onMapOverlapModeChange(mode);
@@ -206,21 +191,6 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
                 badge={refreshBadge} optionAttribute="data-drawer-refresh" selected={String(refresh)}
                 options={REFRESH_PRESET_SECONDS.map((value) => [String(value), value ? `${value}s` : text('暂停', 'Pause')])}
                 onSelect={setRefreshInterval} />}
-              {admin && <div id="drawer-loading-effects-field" class="space-y-1.5 pb-1">
-                <div id="drawer-loading-effects-label" class="text-[11px] text-muted-foreground">{text('加载动画', 'Loading Animation')}</div>
-                <div ref={previewRef} id="drawer-loading-effects" role="radiogroup" aria-labelledby="drawer-loading-effects-label" class="space-y-1.5">
-                  {LOADING_EFFECTS.map((effect) => {
-                    const active = settings.loading_effect === effect;
-                    return <button key={effect} type="button" role="radio" data-loading-effect={effect} data-active={String(active)} aria-checked={active}
-                      aria-label={text(EFFECT_META[effect].zh, EFFECT_META[effect].en)} class="sg-loader-option" onClick={() => void setEffect(effect)}>
-                      <canvas class="sg-loader-option-canvas" aria-hidden="true" />
-                      <span class="sg-loader-option-check" aria-hidden="true">
-                        <svg class="h-2.5 w-2.5" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 6.2 2.3 2.3 4.7-5" /></svg>
-                      </span>
-                    </button>;
-                  })}
-                </div>
-              </div>}
               <div class={ROW}>
                 <span id="drawer-transparency-label" class="text-muted-foreground">{text('低透明高性能模式', 'Reduce Transparency')}</span>
                 <PreferenceSwitch field="reduce_transparency" labelId="drawer-transparency-label" />

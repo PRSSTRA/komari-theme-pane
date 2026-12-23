@@ -125,18 +125,6 @@
           "zh-CN": "实时探针数据的默认拉取间隔（1–60 秒），设为 0 表示默认暂停。访客可在页面顶部状态胶囊中自行覆盖。",
           "en": "Default live telemetry polling interval in seconds (1–60), or 0 to pause by default. Visitors can override this locally from the top status pill."
         }
-      },
-      { "type": "title", "name": { "zh-CN": "加载外观", "en": "Loading Appearance" } },
-      {
-        "key": "loading_effect",
-        "name": { "zh-CN": "加载动画", "en": "Loading Animation" },
-        "type": "select",
-        "options": "drive,blade,radar,ripple,chart,telemetry",
-        "default": "drive",
-        "help": {
-          "zh-CN": "drive：人字波前扫光；blade：斜切光刃扫光；radar：往返探测扫光；ripple：节点涟漪扫光；chart：流量柱状波；telemetry：双轨负载波。",
-          "en": "drive: chevron sweep; blade: diagonal blade; radar: back-and-forth scan; ripple: radial node ripple; chart: traffic bar stream; telemetry: dual load waveform."
-        }
       }
     ]
   }

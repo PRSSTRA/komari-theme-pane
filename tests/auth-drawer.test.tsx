@@ -1,13 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CACHED_LOADING_EFFECT_KEY, DEFAULT_PREFERENCES, PREFERENCES_KEY } from '../src/core/preferences';
+import { DEFAULT_PREFERENCES, PREFERENCES_KEY } from '../src/core/preferences';
 import { displayOverrides, effectiveSettings, initializeRuntime, loggedIn, nodes, resetStoreForTest, siteDisplayDefaults, siteSettings } from '../src/core/store';
 import type {
   LoginResultStatus,
   NormalizedNode,
   SiteManagedSettings,
 } from '../src/core/types';
-import type * as LoadingControllerModule from '../src/canvas/loading-controller';
 import type * as KomariModule from '../src/core/komari';
 import {
   beginLoginSubmission,
@@ -25,19 +24,6 @@ vi.mock('../src/core/komari', async (importOriginal) => ({
   ...await importOriginal<typeof KomariModule>(),
   saveThemeSettings: saveSettings,
 }));
-
-const preview = vi.hoisted(() => ({
-  destroy: vi.fn(),
-  mount: vi.fn(),
-}));
-
-vi.mock('../src/canvas/loading-controller', async (importOriginal) => {
-  const actual = await importOriginal<typeof LoadingControllerModule>();
-  preview.mount.mockImplementation(() => ({
-    destroy: preview.destroy,
-  }));
-  return { ...actual, mountLoadingEffectPreviews: preview.mount };
-});
 
 const ALL_RESULTS: readonly LoginResultStatus[] = [
   'success',
@@ -76,7 +62,6 @@ const SITE_SETTINGS: SiteManagedSettings = {
   hero_title: 'Komari Pane',
   featured_nodes: [],
   site_notice: '',
-  loading_effect: 'drive',
   featured_ping_tasks: new Map([[8, 1], [4, 0]]),
 };
 
@@ -112,8 +97,6 @@ beforeEach(() => {
   nodes.value = [node()];
   saveSettings.mockReset().mockResolvedValue(true);
   drawerProps.onMapOverlapModeChange.mockClear();
-  preview.destroy.mockClear();
-  preview.mount.mockClear();
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
     if (!this.isConnected || this.closest('[hidden]')) return [] as unknown as DOMRectList;
     return [new DOMRect(0, 0, 1, 1)] as unknown as DOMRectList;
@@ -557,15 +540,11 @@ describe('ThemeDrawer', () => {
     expect(drawerProps.onMapOverlapModeChange).toHaveBeenLastCalledWith('cluster');
   });
 
-  it('destroys loading preview controllers when closed and unmounted', () => {
+  it('does not render the removed loading effect selector for signed-in admins', () => {
     loggedIn.value = true;
-    const { rerender, unmount } = render(<ThemeDrawer {...drawerProps} />);
-    expect(preview.mount).toHaveBeenCalledTimes(1);
-    rerender(<ThemeDrawer {...drawerProps} open={false} />);
-    expect(preview.destroy).toHaveBeenCalledTimes(1);
-    rerender(<ThemeDrawer {...drawerProps} open />);
-    unmount();
-    expect(preview.destroy).toHaveBeenCalledTimes(2);
+    const { container } = render(<ThemeDrawer {...drawerProps} />);
+    expect(container.querySelector('#drawer-loading-effects-field')).toBeNull();
+    expect(container.querySelector('[data-loading-effect]')).toBeNull();
   });
 
   it('disables the title editor when the wordmark is hidden', () => {
@@ -573,23 +552,6 @@ describe('ThemeDrawer', () => {
     const { container } = render(<ThemeDrawer {...drawerProps} />);
     fireEvent.click(screen.getByRole('switch', { name: '顶部标语' }));
     expect(container.querySelector<HTMLElement>('#hero-title-editor')?.inert).toBe(true);
-  });
-
-  it('keeps the selected effect and its cache on failure, then applies a successful write', async () => {
-    loggedIn.value = true;
-    const pending = deferredValue<boolean>();
-    saveSettings.mockRejectedValueOnce(new Error('offline')).mockReturnValueOnce(pending.promise);
-    const { container } = render(<ThemeDrawer {...drawerProps} />);
-    const radar = container.querySelector<HTMLButtonElement>('[data-loading-effect="radar"]')!;
-    fireEvent.click(radar);
-    await screen.findByText('未能保存主题配置');
-    expect(radar.getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(radar);
-    expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBeNull();
-    expect(radar.getAttribute('aria-checked')).toBe('false');
-    pending.resolve(true);
-    await waitFor(() => expect(radar.getAttribute('aria-checked')).toBe('true'));
-    expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBe('radar');
   });
 
   it('changes the map preference locally and writes row pins and clear without a separate save', () => {

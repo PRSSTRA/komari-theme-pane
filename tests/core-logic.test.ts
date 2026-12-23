@@ -1,14 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { NormalizedNode } from '../src/core/types';
 import {
-  CACHED_LOADING_EFFECT_KEY,
   DEFAULT_PREFERENCES,
   LEGACY_SNAPSHOT_KEYS,
   PREFERENCES_KEY,
-  cacheLoadingEffect,
   mergeDisplayPreferences,
   pickDisplayPreferences,
-  readCachedLoadingEffect,
   readDisplayOverrides,
   readPreferences,
   readSiteDisplayDefaults,
@@ -154,15 +151,6 @@ describe('preferences', () => {
     expect(readStoredLanguage(storage)).toBe('en');
   });
 
-  it('normalizes and caches loading effects', () => {
-    expect(readCachedLoadingEffect(storage)).toBe('drive');
-    expect(cacheLoadingEffect('RADAR', storage)).toBe(true);
-    expect(storage.getItem(CACHED_LOADING_EFFECT_KEY)).toBe('radar');
-    expect(readCachedLoadingEffect(storage)).toBe('radar');
-    storage.setItem(CACHED_LOADING_EFFECT_KEY, 'unknown');
-    expect(readCachedLoadingEffect(storage)).toBe('drive');
-  });
-
   it('contains storage read, parse, privacy, and quota failures', () => {
     const broken: PreferenceStorage = {
       getItem: () => { throw new Error('privacy'); },
@@ -171,7 +159,6 @@ describe('preferences', () => {
     expect(() => readPreferences(broken)).not.toThrow();
     expect(readPreferences(broken)).toEqual({});
     expect(writePreferences({ appearance: 'light', lang: 'en' }, broken)).toBe(false);
-    expect(cacheLoadingEffect('blade', broken)).toBe(false);
   });
 });
 

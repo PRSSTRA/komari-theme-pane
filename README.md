@@ -61,7 +61,7 @@
 1. Open your Komari Monitor homepage after activating **Pane** to view live telemetry across the topology map, network panel, live events, and server list.
 2. Click the top-left **Probe Status** pill to inspect online/high-load/offline counts, trigger an immediate refresh, switch between `1s / 2s / 5s / 10s / Pause`, or enter a custom `1–60s` interval.
 3. Click **Theme** in the top-right bar (or in the mobile bottom dock) to adjust local display preferences (hero wordmark, overview merge, view, density, refresh interval, panel visibility, and reduced transparency), or restore site defaults in one click.
-4. For site-wide defaults, configure **Pane Theme Settings** in Komari Admin; signed-in admins can also edit the hero wordmark, pinned servers, and loading animation directly inside the dashboard **Theme** drawer.
+4. For site-wide defaults, configure **Pane Theme Settings** in Komari Admin; signed-in admins can also edit the hero wordmark and pinned servers directly inside the dashboard **Theme** drawer.
 
 ## Configuration
 
@@ -83,7 +83,6 @@ Site-wide defaults are managed through `komari-theme.json` in Komari Admin. Visi
 | `default_show_wordmark` | `switch` | `true` | Show the homepage hero wordmark on desktop by default. |
 | `default_mobile_show_wordmark` | `switch` | `false` | Show the homepage hero wordmark on mobile by default (hidden when `false`). |
 | `default_refresh_interval` | `number` | `2` | Default live telemetry polling interval in seconds (`1–60`), or `0` to pause by default. |
-| `loading_effect` | `select` | `drive` | Global loading sweep style (`drive`, `blade`, `radar`, `ripple`, `chart`, or `telemetry`). |
 
 ## Development & Build
 

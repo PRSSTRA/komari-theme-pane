@@ -121,8 +121,6 @@ describe('App integration', () => {
     fireEvent.click(element('#btn-managed'));
     await waitFor(() => expect(element('#input-hero-title')).not.toBeNull());
     fireEvent.input(element('#input-hero-title'), { target: { value: 'Virtual Fleet' } });
-    fireEvent.click(element('[data-loading-effect="radar"]'));
-    await waitFor(() => expect(element('[data-loading-effect="radar"]').getAttribute('aria-checked')).toBe('true'));
     expect(element('#hero-wordmark').textContent?.replace(/\s/g, ' ')).toContain('Virtual Fleet');
     fireEvent.click(element('#btn-drawer-close'));
     await waitFor(() => expect(element('#managed-drawer').hasAttribute('open')).toBe(false));

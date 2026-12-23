@@ -51,5 +51,5 @@ The `--dist` gate requires zero development-preview markers, no more than 346 KB
 - Komari owns `/admin` and `/terminal`. Managed settings are saved only through `/api/admin/theme/settings`.
 - Private-site data, pricing fields (`price`, `billingAmount`, `expireDays`), and `expiring` events render only when `loggedIn === true`.
 - Keep `komari-theme.json` field names, types, defaults, mappings, and version compatibility intact, including `cards → card` and `standard → comfortable` normalization.
-- Preserve the existing storage contracts: `komari-pane-preferences` (including legacy snapshot migration), `komari-pane-cached-loading-effect`, `appearance`, and `language`.
+- Preserve the existing storage contracts: `komari-pane-preferences` (including legacy snapshot migration), `appearance`, and `language`.
 - Keep `?loader=preview`, `preview-node-1`, and all preview helpers isolated in `src/dev/loader-preview.ts`; production output must contain neither `preview-node-1` nor `loader-preview`.

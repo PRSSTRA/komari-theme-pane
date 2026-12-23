@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NormalizedNode, RawNode, RawPublicSettings, RawThemeSettings, TelemetryEventItem, TelemetrySnapshot } from '../src/core/types';
 import { createTelemetryEventState, diffTelemetryEvents } from '../src/core/events';
 import { buildInstancePath, copyInstanceLink, createInstanceRouter, parseInstancePath } from '../src/core/route';
-import { CACHED_LOADING_EFFECT_KEY } from '../src/core/preferences';
 import {
   activeModal,
   activePopover,
@@ -34,7 +33,6 @@ import {
   confirmAuthorization,
   signOut,
   setRefreshInterval,
-  siteSettings,
   toggleModal,
   togglePopover,
   type StoreBootstrapOptions,
@@ -236,22 +234,6 @@ describe('signals store', () => {
     for (let index = 0; index < 161; index++) harness.emit(snapshot({ uptime: 1_000 + index }));
     expect(liveNetworkFrames.value).toHaveLength(160);
     expect(liveNetworkFrames.value.at(-1)).toMatchObject({ up: 2, down: 3 });
-  });
-
-  it('reads the cached loading effect before the first dashboard request resolves', async () => {
-    const storage = new MemoryStorage();
-    storage.setItem(CACHED_LOADING_EFFECT_KEY, 'radar');
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    const loadDashboard = async () => {
-      await gate;
-      return dashboard()();
-    };
-    const pending = bootstrap({ target: null, storage, loadDashboard, watchTelemetry: watcherHarness().watch });
-    expect(loading.value).toBe(true);
-    expect(siteSettings.value.loading_effect).toBe('radar');
-    release();
-    await pending;
   });
 
   it('retries a failed bootstrap from manual refresh when no watcher exists', async () => {
@@ -551,7 +533,7 @@ describe('signals store', () => {
     await bootstrap({ target: null, watchTelemetry: harness.watch, loadDashboard: dashboard() });
     const bridge = createDevPreviewBridge();
     const cleanup = registerDevPreviewBridge(bridge);
-    expect(Object.keys(bridge)).toHaveLength(13);
+    expect(Object.keys(bridge)).toHaveLength(12);
     bridge.injectVirtualNodes([makeNode({ uuid: 'virtual', name: 'Virtual' })]);
     const fetcher = async () => ({ ok: true });
     bridge.setHistoryOverride(fetcher);
@@ -563,7 +545,7 @@ describe('signals store', () => {
     expect(devPreviewBridge.value).toBeNull();
   });
 
-  it('keeps developer preview login, glass, and effect changes in memory and restores them', async () => {
+  it('keeps developer preview login and glass changes in memory and restores them', async () => {
     const storage = new MemoryStorage();
     const writes = vi.spyOn(storage, 'setItem');
     const harness = watcherHarness();
@@ -573,17 +555,14 @@ describe('signals store', () => {
     const cleanup = registerDevPreviewBridge(bridge);
     bridge.toggleLoggedIn();
     bridge.toggleGlass();
-    bridge.setEffect('radar');
     expect(loggedIn.value).toBe(true);
     expect(effectiveSettings.value.reduce_transparency).toBe(true);
-    expect(siteSettings.value.loading_effect).toBe('radar');
     expect(harness.starts()).toBe(1);
     expect(harness.stops()).toBe(0);
     expect(writes).not.toHaveBeenCalled();
     cleanup();
     expect(loggedIn.value).toBe(false);
     expect(effectiveSettings.value.reduce_transparency).toBe(false);
-    expect(siteSettings.value.loading_effect).toBe('drive');
   });
 
   it('restores preview loading state on cleanup and dispose after bootstrap', async () => {
@@ -610,7 +589,7 @@ describe('signals store', () => {
     const state = () => ({
       loggedIn: loggedIn.value, privateLocked: privateSite.value,
       loading: loading.value, connection: connection.value, loadingStage: loadingStage.value,
-      glass: effectiveSettings.value.reduce_transparency, effect: siteSettings.value.loading_effect,
+      glass: effectiveSettings.value.reduce_transparency,
     });
     const initial = state();
     Object.defineProperty(window, 'localStorage', { configurable: true, value: storage });
@@ -621,12 +600,11 @@ describe('signals store', () => {
       const cleanup = registerDevPreviewBridge(first);
       first.toggleLoggedIn();
       first.toggleGlass();
-      first.setEffect('radar');
       first.setEmbeddedActive(false);
       first.getStageLabel('telemetry');
       expect(state()).toMatchObject({
         loggedIn: true, privateLocked: false, loading: false,
-        connection: 'live', loadingStage: 'telemetry', glass: true, effect: 'radar',
+        connection: 'live', loadingStage: 'telemetry', glass: true,
       });
       cleanup();
       expect(state()).toEqual(initial);
@@ -634,7 +612,6 @@ describe('signals store', () => {
       registerDevPreviewBridge(second);
       second.toggleLoggedIn();
       second.toggleGlass();
-      second.setEffect('chart');
       second.setEmbeddedActive(false);
       second.getStageLabel('telemetry');
       dispose();

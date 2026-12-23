@@ -1,292 +1,301 @@
-import type { LoadingEffect } from '../core/types';
-import { clamp, createCubicBezier, invertEasing, sgSmoothstep } from './easing';
-import { SLAT_GRID, computeSlatWave, drawSlatRoundRect, fillEasedVignette } from './slats';
+import { clamp, sgSmoothstep } from './easing';
+import { SLAT_GRID, computeSlatWave, drawSlatRoundRect } from './slats';
 
-const SWEEP_WIDTH_COLUMNS = 5;
-const SLAT_ROUNDNESS = 0.25;
-const EASE_DRIVE = createCubicBezier(0.38, 0, 0.22, 1);
-const EASE_BLADE = createCubicBezier(0.34, 0, 0.2, 1);
-const EASE_RADAR = createCubicBezier(0.45, 0, 0.55, 1);
-const EASE_RIPPLE = createCubicBezier(0.36, 0, 0.22, 1);
+export const BREATH_PERIOD_MS = 2800;
+export const REDUCED_MOTION_PULSE = 0.55;
+export const DOT_SIZE = 6;
+export const DOT_RADIUS = 1.5;
+export const MAX_HALO_RADIUS = 64;
+export const HALO_FALLBACK_STOPS = 12;
 
-export interface EffectMeta {
-  readonly periodMs: number;
-  readonly midPhase?: number;
-  readonly midSec?: number;
-  readonly isChart: boolean;
-  readonly zh: string;
-  readonly en: string;
-}
+const INNER_SIGMA = 9.5;
+const OUTER_SIGMA = 22.0;
+const EDGE_FADE_START = 0.72;
+const SLAT_SIZE = 5.5;
+const SLAT_PITCH_X = 8.0;
+const SLAT_PITCH_Y = 7.3;
+const SLAT_RADIUS = Math.max(0.6, 0.25 * SLAT_SIZE * 0.5);
+const SLAT_DITHER_AMP = 0.0035;
+const SLAT_DITHER_RAMP = 0.012;
 
-export const EFFECT_META: Readonly<Record<LoadingEffect, EffectMeta>> = {
-  drive: { periodMs: 1650, midPhase: invertEasing(EASE_DRIVE, 0.48), isChart: false, zh: '人字波前扫光', en: 'Chevron Drive Sweep' },
-  blade: { periodMs: 1550, midPhase: invertEasing(EASE_BLADE, 0.48), isChart: false, zh: '斜切光刃扫光', en: 'Diagonal Glass Blade' },
-  radar: { periodMs: 2250, midPhase: 0.25, isChart: false, zh: '往返探测扫光', en: 'Ping-Pong Scanner' },
-  ripple: { periodMs: 1850, midPhase: invertEasing(EASE_RIPPLE, 0.24), isChart: false, zh: '节点涟漪扫光', en: 'Radial Node Ripple' },
-  chart: { periodMs: 1900, midSec: 1.45, isChart: true, zh: '流量柱状波', en: 'Traffic Bar Stream' },
-  telemetry: { periodMs: 1900, midSec: 1.45, isChart: true, zh: '双轨负载波', en: 'Dual Load Waveform' },
-};
-
-interface SlatCell {
-  readonly column: number;
-  readonly row: number;
-  readonly x: number;
-  readonly y: number;
-  readonly centerX: number;
-  readonly light: number;
-  readonly tint: number;
-  readonly chevronX: number;
-  readonly bladeX: number;
-  readonly rippleRadius: number;
-}
-
-export interface SlatLayout {
+export interface LoadingBreathFrame {
   readonly width: number;
   readonly height: number;
-  readonly slatWidth: number;
-  readonly slatHeight: number;
-  readonly columns: number;
-  readonly minimumVisibleRow: number;
-  readonly maximumVisibleRow: number;
-  readonly maximumChevron: number;
-  readonly minimumBlade: number;
-  readonly maximumBlade: number;
-  readonly maximumRipple: number;
-  readonly cells: readonly SlatCell[];
+  readonly dotX: number;
+  readonly dotY: number;
+  readonly isDark: boolean;
+  readonly pulse: number;
+  readonly dpr?: number;
 }
 
-export interface LayoutOptions {
-  readonly rippleOriginRatio?: number | null;
-  readonly compact?: boolean;
+type Rgb = readonly [number, number, number];
+
+interface ThemePalette {
+  readonly dotDim: Rgb;
+  readonly dotDimAlpha: number;
+  readonly dotPeak: Rgb;
+  readonly dotPeakAlpha: number;
+  readonly haloRgb: Rgb;
+  readonly innerMinAlpha: number;
+  readonly innerMaxAlpha: number;
+  readonly outerMinAlpha: number;
+  readonly outerMaxAlpha: number;
+  readonly slatPeakAlpha: number;
 }
 
-export function buildSlatLayout(
-  width: number,
-  height: number,
-  options: LayoutOptions = {},
-): SlatLayout {
-  const compact = options.compact ?? false;
-  const slatWidth = compact ? 4.8 : 5.5;
-  const slatHeight = compact ? 4.8 : 5.5;
-  const gapX = compact ? 2.2 : 2.5;
-  const gapY = compact ? 1.6 : 1.8;
-  const pitchX = slatWidth + gapX;
-  const pitchY = slatHeight + gapY;
-  const columns = Math.max(10, Math.ceil((width + gapX) / pitchX) + 1);
-  const rows = Math.max(4, Math.ceil((height + gapY) / pitchY) + 1);
-  const originX = (width - (columns * pitchX - gapX)) * 0.5;
-  const originY = (height - (rows * pitchY - gapY)) * 0.5;
-  const middleRow = (rows - 1) * 0.5;
-  const rippleOriginX = options.rippleOriginRatio == null
-    ? Math.min(compact ? 19 : 25, width * 0.12)
-    : width * options.rippleOriginRatio;
-  const rippleOriginY = height * 0.5;
-  const cells: SlatCell[] = [];
-  let maximumChevron = 0;
-  let minimumBlade = Number.POSITIVE_INFINITY;
-  let maximumBlade = Number.NEGATIVE_INFINITY;
-  let maximumRipple = 0;
-  let minimumVisibleRow = rows - 1;
-  let maximumVisibleRow = 0;
-  for (let column = 0; column < columns; column += 1) {
-    const x = originX + column * pitchX;
-    const centerX = x + slatWidth * 0.5;
-    for (let row = 0; row < rows; row += 1) {
-      const y = originY + row * pitchY;
-      const centerY = y + slatHeight * 0.5;
-      if (column === 0 && centerY >= 2 && centerY <= height - 2) {
-        minimumVisibleRow = Math.min(minimumVisibleRow, row);
-        maximumVisibleRow = Math.max(maximumVisibleRow, row);
-      }
-      const chevronX = column + Math.abs(row - middleRow) * 0.72;
-      const bladeX = column - (row - middleRow) * 0.68;
-      const rippleRadius = Math.hypot(
-        (centerX - rippleOriginX) / pitchX,
-        (centerY - rippleOriginY) / pitchY,
-      );
-      maximumChevron = Math.max(maximumChevron, chevronX);
-      minimumBlade = Math.min(minimumBlade, bladeX);
-      maximumBlade = Math.max(maximumBlade, bladeX);
-      maximumRipple = Math.max(maximumRipple, rippleRadius);
-      const wave = computeSlatWave(centerX, centerY, width, height);
-      cells.push({ column, row, x, y, centerX, ...wave, chevronX, bladeX, rippleRadius });
-    }
-  }
+// Balanced neutral halo RGB keeps R/G/B stepping equally against the background to avoid chroma banding.
+const PALETTE: Readonly<Record<'dark' | 'light', ThemePalette>> = {
+  dark: {
+    dotDim: [166, 168, 178],
+    dotDimAlpha: 0.28,
+    dotPeak: [226, 228, 236],
+    dotPeakAlpha: 0.9,
+    haloRgb: [255, 255, 255],
+    innerMinAlpha: 0.02,
+    innerMaxAlpha: 0.135,
+    outerMinAlpha: 0.006,
+    outerMaxAlpha: 0.048,
+    slatPeakAlpha: 0.105,
+  },
+  light: {
+    dotDim: [108, 110, 122],
+    dotDimAlpha: 0.24,
+    dotPeak: [68, 70, 82],
+    dotPeakAlpha: 0.86,
+    haloRgb: [76, 76, 84],
+    innerMinAlpha: 0.018,
+    innerMaxAlpha: 0.11,
+    outerMinAlpha: 0.005,
+    outerMaxAlpha: 0.038,
+    slatPeakAlpha: 0.095,
+  },
+};
+
+interface HaloSprite {
+  readonly canvas: HTMLCanvasElement;
+  readonly ctx: CanvasRenderingContext2D;
+  readonly imageData: ImageData;
+  readonly innerProfile: Float32Array;
+  readonly outerProfile: Float32Array;
+  readonly ign: Float32Array;
+  readonly size: number;
+  readonly halfSize: number;
+  readonly dpr: number;
+  isDark: boolean | null;
+}
+
+let cachedSprite: HaloSprite | null = null;
+let spriteUnavailable = false;
+
+export function sampleBreathPulse(elapsedMs: number): number {
+  const normalized = ((elapsedMs % BREATH_PERIOD_MS) + BREATH_PERIOD_MS) % BREATH_PERIOD_MS;
+  const phase = normalized / BREATH_PERIOD_MS;
+  const wave = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+  // Power shaping keeps the trough calm and unhurried while rising gently to peak brightness.
+  return Math.pow(wave, 1.5);
+}
+
+export function interleavedGradientNoise(x: number, y: number): number {
+  const dot = 0.06711056 * x + 0.00583715 * y;
+  const inner = dot - Math.floor(dot);
+  const wave = 52.9829189 * inner;
+  return wave - Math.floor(wave);
+}
+
+export function evaluateHaloProfile(distance: number): { readonly inner: number; readonly outer: number } {
+  const t = distance / MAX_HALO_RADIUS;
+  if (t >= 1) return { inner: 0, outer: 0 };
+  const edgeFade = 1 - sgSmoothstep(EDGE_FADE_START, 1, t);
+  const d2 = distance * distance;
   return {
-    width,
-    height,
-    slatWidth,
-    slatHeight,
-    columns,
-    minimumVisibleRow,
-    maximumVisibleRow,
-    maximumChevron,
-    minimumBlade,
-    maximumBlade,
-    maximumRipple,
-    cells,
+    inner: Math.exp(-0.5 * d2 / (INNER_SIGMA * INNER_SIGMA)) * edgeFade,
+    outer: Math.exp(-0.5 * d2 / (OUTER_SIGMA * OUTER_SIGMA)) * edgeFade,
   };
 }
 
-function fiveSlatPulse(distanceBehindHead: number, width = SWEEP_WIDTH_COLUMNS): number {
-  if (distanceBehindHead <= 0 || distanceBehindHead >= width) return 0;
-  const leadingEdge = Math.min(1, width * 0.22);
-  const crestEnd = Math.min(2, width * 0.4);
-  if (distanceBehindHead < leadingEdge) return sgSmoothstep(0, leadingEdge, distanceBehindHead);
-  if (distanceBehindHead < crestEnd) return 1;
-  return 1 - sgSmoothstep(crestEnd, width, distanceBehindHead);
+export function quantizeDitheredAlpha(normalizedAlpha: number, noise: number): number {
+  const raw = normalizedAlpha * 255;
+  if (raw <= 0.001) return 0;
+  return Math.min(255, Math.max(0, Math.floor(raw + noise)));
 }
 
-function symmetricPulse(distance: number, halfWidth: number): number {
-  const absoluteDistance = Math.abs(distance);
-  return absoluteDistance >= halfWidth ? 0 : 1 - sgSmoothstep(0, halfWidth, absoluteDistance);
+function lerp(from: number, to: number, progress: number): number {
+  return from + (to - from) * progress;
 }
 
-interface ChartBars {
-  readonly heights: Int16Array;
-  readonly series: Uint8Array | null;
-}
-
-function sampleChartBars(columns: number, visibleRows: number, seconds: number, dual: boolean): ChartBars {
-  const heights = new Int16Array(columns);
-  const series = dual ? new Uint8Array(columns) : null;
-  const scroll = seconds * 5.2;
-  const seriesScroll = seconds * 3.4;
-  for (let column = 0; column < columns; column += 1) {
-    const sample = column - scroll;
-    const wave =
-      0.46 +
-      0.26 * Math.sin(sample * 0.42) +
-      0.16 * Math.sin(sample * 0.91 + 1.4) +
-      0.14 * Math.cos(sample * 1.53 - 0.7);
-    const burst = Math.pow(Math.max(0, Math.sin(sample * 0.27 + 0.8)), 4) * 0.42;
-    heights[column] = Math.max(1, Math.min(visibleRows, Math.round(clamp(wave + burst, 0.14, 1) * visibleRows)));
-    if (series) series[column] = Math.sin((column - seriesScroll) * 0.32) >= 0 ? 0 : 1;
+function ensureHaloSprite(dpr: number): HaloSprite | null {
+  if (spriteUnavailable || typeof document === 'undefined') return null;
+  if (cachedSprite && cachedSprite.dpr === dpr) return cachedSprite;
+  const canvas = document.createElement('canvas');
+  let offCtx: CanvasRenderingContext2D | null = null;
+  try {
+    offCtx = canvas.getContext('2d');
+  } catch {
+    spriteUnavailable = true;
+    return null;
   }
-  return { heights, series };
+  if (!offCtx || typeof offCtx.createImageData !== 'function' || typeof offCtx.putImageData !== 'function') {
+    spriteUnavailable = true;
+    return null;
+  }
+  const halfSize = Math.ceil((MAX_HALO_RADIUS + 1) * dpr);
+  const size = halfSize * 2 + 1;
+  canvas.width = size;
+  canvas.height = size;
+  const imageData = offCtx.createImageData(size, size);
+  const count = size * size;
+  const innerProfile = new Float32Array(count);
+  const outerProfile = new Float32Array(count);
+  const ign = new Float32Array(count);
+  for (let py = 0; py < size; py += 1) {
+    const dy = (py - halfSize) / dpr;
+    const rowOffset = py * size;
+    for (let px = 0; px < size; px += 1) {
+      const dx = (px - halfSize) / dpr;
+      const idx = rowOffset + px;
+      const profile = evaluateHaloProfile(Math.hypot(dx, dy));
+      innerProfile[idx] = profile.inner;
+      outerProfile[idx] = profile.outer;
+      ign[idx] = interleavedGradientNoise(px, py);
+    }
+  }
+  cachedSprite = {
+    canvas,
+    ctx: offCtx,
+    imageData,
+    innerProfile,
+    outerProfile,
+    ign,
+    size,
+    halfSize,
+    dpr,
+    isDark: null,
+  };
+  return cachedSprite;
 }
 
-const TELEMETRY_PALETTE = {
-  dark: {
-    cpu: { base: [150, 196, 236], glint: [176, 218, 252], rim: 'rgba(218, 240, 255, 0.52)' },
-    ram: { base: [99, 186, 137], glint: [126, 210, 162], rim: 'rgba(186, 242, 210, 0.52)' },
-  },
-  light: {
-    cpu: { base: [68, 118, 164], glint: [44, 90, 134], rim: 'rgba(255, 255, 255, 0.52)' },
-    ram: { base: [86, 168, 121], glint: [64, 146, 100], rim: 'rgba(255, 255, 255, 0.52)' },
-  },
-} as const;
-
-export interface LoadingEffectFrame {
-  readonly effect: LoadingEffect;
-  readonly isDark: boolean;
-  readonly phase?: number;
-  readonly simSec?: number;
-  readonly staticReduced?: boolean;
-  readonly textVignette?: { readonly startX: number; readonly endX: number } | null;
-}
-
-export function drawLoadingEffectFrame(
+function drawDitheredHalo(
   ctx: CanvasRenderingContext2D,
-  layout: SlatLayout,
-  frame: LoadingEffectFrame,
-): void {
-  const theme = frame.isDark ? 'dark' : 'light';
-  const grid = SLAT_GRID[theme];
-  const phase = frame.phase ?? 0;
-  const visibleRows = Math.max(3, layout.maximumVisibleRow - layout.minimumVisibleRow + 1);
-  const radius = Math.max(0.6, SLAT_ROUNDNESS * Math.min(layout.slatWidth * 0.5, layout.slatHeight * 0.5));
-  const driveHead = EASE_DRIVE(phase) * (layout.maximumChevron + SWEEP_WIDTH_COLUMNS + 2);
-  const bladeHead = layout.minimumBlade + EASE_BLADE(phase) * (layout.maximumBlade - layout.minimumBlade + 5.5);
-  const returning = phase >= 0.5;
-  const radarLeg = returning ? (phase - 0.5) * 2 : phase * 2;
-  const radarPosition = (returning ? 1 - EASE_RADAR(radarLeg) : EASE_RADAR(radarLeg)) * (layout.columns - 1);
-  const rippleHead = EASE_RIPPLE(phase) * (layout.maximumRipple + 5.5);
-  const chartMode = frame.effect === 'chart' || frame.effect === 'telemetry';
-  const chart = chartMode
-    ? sampleChartBars(layout.columns, visibleRows, frame.simSec ?? 0, frame.effect === 'telemetry')
-    : null;
-  const palette = TELEMETRY_PALETTE[theme];
-  const vignetteStart = frame.textVignette ? Math.max(0, frame.textVignette.startX - 5) : 0;
-  const vignetteEnd = frame.textVignette?.endX ?? 0;
-  const baseRim = frame.isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.44)';
-  ctx.clearRect(0, 0, layout.width, layout.height);
-  for (const cell of layout.cells) {
-    drawSlatRoundRect(ctx, cell.x, cell.y, layout.slatWidth, layout.slatHeight, radius);
-    const ramp = frame.textVignette ? sgSmoothstep(vignetteStart, vignetteEnd, cell.centerX) : 0;
-    const sweepVisibility = 1 - ramp * 0.72;
-    const dormantAlpha = grid.alpha * (0.85 + 0.3 * cell.light) * (1 - ramp * 0.45);
-    if (chart && chartMode) {
-      const barHeight = chart.heights[cell.column] ?? 0;
-      const topRow = layout.maximumVisibleRow - barHeight + 1;
-      if (cell.row <= layout.maximumVisibleRow && cell.row >= topRow) {
-        const crest = cell.row === topRow;
-        const colors = frame.effect === 'telemetry'
-          ? ((chart.series?.[cell.column] ?? 0) === 0 ? palette.cpu : palette.ram)
-          : { base: grid.rgb, glint: grid.glint, rim: baseRim };
-        const red = Math.round(colors.base[0] + (colors.glint[0] - colors.base[0]) * cell.tint);
-        const green = Math.round(colors.base[1] + (colors.glint[1] - colors.base[1]) * cell.tint);
-        const blue = Math.round(colors.base[2] + (colors.glint[2] - colors.base[2]) * cell.tint);
-        const litAlpha = crest
-          ? (frame.isDark ? 0.72 : 0.68)
-          : (frame.isDark ? 0.42 : 0.36) + cell.light * 0.22;
-        ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${Math.min(0.88, litAlpha * sweepVisibility).toFixed(3)})`;
-        ctx.fill();
-        if (crest && sweepVisibility > 0.3) drawRim(ctx, cell.x, cell.y, layout.slatWidth, radius, colors.rim, sweepVisibility);
-      } else {
-        ctx.fillStyle = `rgba(${grid.rgb.join(', ')}, ${dormantAlpha.toFixed(4)})`;
-        ctx.fill();
-      }
-      continue;
+  frame: LoadingBreathFrame,
+  palette: ThemePalette,
+  innerAlpha: number,
+  outerAlpha: number,
+  dpr: number,
+): boolean {
+  if (typeof ctx.drawImage !== 'function') return false;
+  const sprite = ensureHaloSprite(dpr);
+  if (!sprite) return false;
+  const data = sprite.imageData.data;
+  if (sprite.isDark !== frame.isDark) {
+    const [red, green, blue] = palette.haloRgb;
+    for (let p = 0; p < data.length; p += 4) {
+      data[p] = red;
+      data[p + 1] = green;
+      data[p + 2] = blue;
     }
-    let energy = 0;
-    if (frame.staticReduced) {
-      const anchor = frame.textVignette ? vignetteStart + 18 : layout.width * 0.5;
-      energy = (1 - sgSmoothstep(layout.width * 0.06, anchor, cell.centerX)) * 0.5 * cell.light;
-    } else if (frame.effect === 'blade') energy = fiveSlatPulse(bladeHead - cell.bladeX, 4.5);
-    else if (frame.effect === 'radar') energy = symmetricPulse(cell.column - radarPosition, 2.6) * (returning ? 0.72 : 1);
-    else if (frame.effect === 'ripple') energy = fiveSlatPulse(rippleHead - cell.rippleRadius, 4.8);
-    else energy = fiveSlatPulse(driveHead - cell.chevronX);
-    if (energy > 0.015) {
-      const tint = Math.min(1, cell.tint + energy * 0.35);
-      const red = Math.round(grid.rgb[0] + (grid.glint[0] - grid.rgb[0]) * tint);
-      const green = Math.round(grid.rgb[1] + (grid.glint[1] - grid.rgb[1]) * tint);
-      const blue = Math.round(grid.rgb[2] + (grid.glint[2] - grid.rgb[2]) * tint);
-      const peakAlpha = (frame.isDark ? 0.48 + cell.light * 0.28 : 0.42 + cell.light * 0.28) * sweepVisibility;
-      const alpha = dormantAlpha + (peakAlpha - dormantAlpha) * energy;
-      ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${Math.min(0.86, alpha).toFixed(3)})`;
-      ctx.fill();
-      if (energy > 0.25 && sweepVisibility > 0.32) {
-        drawRim(ctx, cell.x, cell.y, layout.slatWidth, radius, baseRim, Math.min(1, (energy - 0.25) / 0.45) * sweepVisibility);
-      }
-    } else {
-      ctx.fillStyle = `rgba(${grid.rgb.join(', ')}, ${dormantAlpha.toFixed(4)})`;
-      ctx.fill();
-    }
+    sprite.isDark = frame.isDark;
   }
-  if (frame.textVignette) {
-    const alpha = frame.isDark ? 0.86 : 0.9;
-    const rampWidth = Math.max(0, vignetteEnd - vignetteStart);
-    if (rampWidth > 0) fillEasedVignette(ctx, vignetteEnd, 0, vignetteStart, 0, grid.vignette, alpha, vignetteStart, 0, rampWidth, layout.height);
-    if (vignetteEnd < layout.width) {
-      ctx.fillStyle = `rgba(${grid.vignette}, ${alpha.toFixed(3)})`;
-      ctx.fillRect(vignetteEnd, 0, layout.width - vignetteEnd, layout.height);
+  const { innerProfile, outerProfile, ign } = sprite;
+  for (let i = 0; i < ign.length; i += 1) {
+    const combined = innerAlpha * innerProfile[i]! + outerAlpha * outerProfile[i]!;
+    data[i * 4 + 3] = quantizeDitheredAlpha(combined, ign[i]!);
+  }
+  sprite.ctx.putImageData(sprite.imageData, 0, 0);
+  const drawX = (Math.round(frame.dotX * dpr) - sprite.halfSize) / dpr;
+  const drawY = (Math.round(frame.dotY * dpr) - sprite.halfSize) / dpr;
+  const drawSize = sprite.size / dpr;
+  const previousSmoothing = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(sprite.canvas, drawX, drawY, drawSize, drawSize);
+  ctx.imageSmoothingEnabled = previousSmoothing;
+  return true;
+}
+
+function drawFallbackHalo(
+  ctx: CanvasRenderingContext2D,
+  frame: LoadingBreathFrame,
+  palette: ThemePalette,
+  innerAlpha: number,
+  outerAlpha: number,
+): void {
+  const [red, green, blue] = palette.haloRgb;
+  const gradient = ctx.createRadialGradient(frame.dotX, frame.dotY, 0, frame.dotX, frame.dotY, MAX_HALO_RADIUS);
+  for (let stop = 0; stop <= HALO_FALLBACK_STOPS; stop += 1) {
+    const offset = stop / HALO_FALLBACK_STOPS;
+    const profile = evaluateHaloProfile(offset * MAX_HALO_RADIUS);
+    const alpha = clamp(innerAlpha * profile.inner + outerAlpha * profile.outer, 0, 1);
+    gradient.addColorStop(offset, `rgba(${red}, ${green}, ${blue}, ${alpha.toFixed(4)})`);
+  }
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.arc(frame.dotX, frame.dotY, MAX_HALO_RADIUS, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawBackgroundSlats(
+  ctx: CanvasRenderingContext2D,
+  frame: LoadingBreathFrame,
+  palette: ThemePalette,
+  pulse: number,
+): void {
+  const reveal = Math.pow(pulse, 1.35);
+  if (reveal <= 0.003) return;
+  const radiusX = clamp(frame.width * 0.22, 125, 185);
+  const radiusY = clamp(frame.height * 0.22, 105, 145);
+  const maxCol = Math.ceil(radiusX / SLAT_PITCH_X);
+  const maxRow = Math.ceil(radiusY / SLAT_PITCH_Y);
+  const grid = SLAT_GRID[frame.isDark ? 'dark' : 'light'];
+  const half = SLAT_SIZE * 0.5;
+  for (let col = -maxCol; col <= maxCol; col += 1) {
+    const cx = frame.dotX + col * SLAT_PITCH_X;
+    if (cx < -SLAT_SIZE || cx > frame.width + SLAT_SIZE) continue;
+    const nx = (cx - frame.dotX) / radiusX;
+    for (let row = -maxRow; row <= maxRow; row += 1) {
+      if (col === 0 && row === 0) continue;
+      const cy = frame.dotY + row * SLAT_PITCH_Y;
+      if (cy < -SLAT_SIZE || cy > frame.height + SLAT_SIZE) continue;
+      const ny = (cy - frame.dotY) / radiusY;
+      const normDist = Math.hypot(nx, ny);
+      if (normDist >= 1) continue;
+      const falloff = Math.pow(1 - sgSmoothstep(0, 1, normDist), 1.9);
+      const wave = computeSlatWave(cx, cy, frame.width, frame.height);
+      const texture = 0.84 + 0.16 * wave.light;
+      const baseAlpha = palette.slatPeakAlpha * reveal * falloff * texture;
+      if (baseAlpha <= 0.002) continue;
+      const dither = (interleavedGradientNoise(col + 100, row + 100) - 0.5) * 2
+        * SLAT_DITHER_AMP * Math.min(1, baseAlpha / SLAT_DITHER_RAMP);
+      const alpha = clamp(baseAlpha + dither, 0, 1);
+      if (alpha <= 0.002) continue;
+      drawSlatRoundRect(ctx, cx - half, cy - half, SLAT_SIZE, SLAT_SIZE, SLAT_RADIUS);
+      ctx.fillStyle = `rgba(${grid.rgb[0]}, ${grid.rgb[1]}, ${grid.rgb[2]}, ${alpha.toFixed(4)})`;
+      ctx.fill();
     }
   }
 }
 
-function drawRim(
+export function drawLoadingBreathFrame(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  radius: number,
-  color: string,
-  alpha: number,
+  frame: LoadingBreathFrame,
 ): void {
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = color;
-  ctx.fillRect(x + radius, y, Math.max(1, width - radius * 2), 1);
-  ctx.restore();
+  if (frame.width <= 0 || frame.height <= 0) return;
+  const pulse = clamp(frame.pulse, 0, 1);
+  const dpr = Number.isFinite(frame.dpr) && frame.dpr! > 0 ? Math.min(frame.dpr!, 2) : 1;
+  const palette = PALETTE[frame.isDark ? 'dark' : 'light'];
+
+  ctx.clearRect(0, 0, frame.width, frame.height);
+  drawBackgroundSlats(ctx, frame, palette, pulse);
+
+  const innerAlpha = lerp(palette.innerMinAlpha, palette.innerMaxAlpha, pulse);
+  const outerAlpha = lerp(palette.outerMinAlpha, palette.outerMaxAlpha, pulse);
+  if (!drawDitheredHalo(ctx, frame, palette, innerAlpha, outerAlpha, dpr)) {
+    drawFallbackHalo(ctx, frame, palette, innerAlpha, outerAlpha);
+  }
+
+  const red = Math.round(lerp(palette.dotDim[0], palette.dotPeak[0], pulse));
+  const green = Math.round(lerp(palette.dotDim[1], palette.dotPeak[1], pulse));
+  const blue = Math.round(lerp(palette.dotDim[2], palette.dotPeak[2], pulse));
+  const dotAlpha = lerp(palette.dotDimAlpha, palette.dotPeakAlpha, pulse);
+  drawSlatRoundRect(ctx, frame.dotX - DOT_SIZE * 0.5, frame.dotY - DOT_SIZE * 0.5, DOT_SIZE, DOT_SIZE, DOT_RADIUS);
+  ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${dotAlpha.toFixed(3)})`;
+  ctx.fill();
 }
