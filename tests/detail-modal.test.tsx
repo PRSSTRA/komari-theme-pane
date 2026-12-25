@@ -4,8 +4,9 @@ import { options, render as renderPreact } from 'preact';
 import { useEffect } from 'preact/hooks';
 import type { DetailSlatsMeta, DetailSlatsOptions } from '../src/canvas/detail-load-ping';
 import type * as DetailSlatsModule from '../src/canvas/detail-load-ping';
-import type { NetworkSlatsMeta, NetworkSlatsOptions } from '../src/canvas/network-slats';
 import type * as NetworkSlatsModule from '../src/canvas/network-slats';
+import type { NetworkAtlasMeta, NetworkAtlasOptions } from '../src/canvas/network-track';
+import type * as NetworkTrackModule from '../src/canvas/network-track';
 import type { LoadHistory, PingHistory, PingSeriesSample } from '../src/core/history';
 import { sampleLiveNetworkWindow } from '../src/core/live-network';
 import { clearPingCapabilities, pingNodeIds } from '../src/core/ping-capability';
@@ -58,43 +59,78 @@ vi.mock('../src/canvas/network-slats', async (importOriginal) => {
   return {
     ...actual,
     resizeNetworkCanvas: vi.fn(() => ({ setTransform: vi.fn() } as unknown as CanvasRenderingContext2D)),
-    drawNetworkSlats: controls.networkDraw.mockImplementation(
-      (_context: CanvasRenderingContext2D, options: NetworkSlatsOptions): NetworkSlatsMeta => {
+  };
+});
+
+vi.mock('../src/canvas/network-track', async (importOriginal) => {
+  const actual = await importOriginal<typeof NetworkTrackModule>();
+  return {
+    ...actual,
+    drawNetworkAtlas: vi.fn(),
+    layoutNetworkAtlas: controls.networkDraw.mockImplementation(
+      (options: NetworkAtlasOptions): NetworkAtlasMeta => {
         const series = options.frames.length ? sampleLiveNetworkWindow(options.frames, 32, 32, options.nodeId) : null;
-        const meta = {
+        const startLabel = series?.startLabel ?? '10:00';
+        const endLabel = series?.endLabel ?? '10:05';
+        const rightInset = Math.max(0, options.width - 258);
+        return {
           width: options.width,
           height: options.height,
           columns: 40,
-          plotColumns: 32,
           rows: 44,
           originX: 2,
           originY: 0,
-          hitOriginX: 0,
           pitchX: 8,
           pitchY: 7,
-          slatWidth: 5.5,
-          upBaseRow: 18,
-          downBaseRow: 40,
-          splitRow: 21,
-          upBarTopY: 74,
-          upBarMidY: 101,
-          upBaseLineY: 131.5,
-          downHeaderY: 151,
-          downBarTopY: 190,
-          downBarMidY: 223,
-          downBaseLineY: 256,
-          guideEndX: 258,
-          upSamples: series?.upSamples ?? Array(32).fill(4),
-          downSamples: series?.downSamples ?? Array(32).fill(8),
-          upTimes: series?.upTimes ?? Array(32).fill('10:00'),
-          downTimes: series?.downTimes ?? Array(32).fill('10:05'),
-          upMax: 8,
-          downMax: 16,
-          startLabel: series?.startLabel ?? '10:00',
-          endLabel: series?.endLabel ?? '10:05',
+          layout: 'stacked',
+          edgeFade: Boolean(options.edgeFade),
+          up: {
+            direction: 'up',
+            rect: { left: 0, top: 60, width: options.width, height: 74 },
+            colStart: 0,
+            colEnd: 40,
+            plotColumns: 32,
+            baseRow: 18,
+            topRow: 11,
+            barRows: 8,
+            samples: series?.upSamples ?? Array(32).fill(4),
+            times: series?.upTimes ?? Array(32).fill('10:00'),
+            max: 8,
+            barTopY: 74,
+            barMidY: 101,
+            baseLineY: 131.5,
+            guideStartX: 2,
+            guideEndX: 258,
+            startX: 0,
+            rightInset,
+            tickTops: [14, 41],
+            startLabel,
+            endLabel,
+          },
+          down: {
+            direction: 'down',
+            rect: { left: 0, top: 176, width: options.width, height: 84 },
+            colStart: 0,
+            colEnd: 40,
+            plotColumns: 32,
+            baseRow: 40,
+            topRow: 28,
+            barRows: 8,
+            samples: series?.downSamples ?? Array(32).fill(8),
+            times: series?.downTimes ?? Array(32).fill('10:05'),
+            max: 16,
+            barTopY: 190,
+            barMidY: 223,
+            baseLineY: 256,
+            guideStartX: 2,
+            guideEndX: 258,
+            startX: 0,
+            rightInset,
+            tickTops: [14, 47],
+            startLabel,
+            endLabel,
+          },
         };
-        if (typeof options.hover === 'function') options.hover(meta);
-        return meta;
       },
     ),
   };
@@ -758,12 +794,17 @@ describe('DetailModal', () => {
     const canvas = chart.querySelector('canvas')!;
     expect(canvas.parentElement).toBe(chart);
     expect([canvas.style.width, canvas.style.height]).toEqual(['358px', '339px']);
-    expect(controls.networkDraw.mock.lastCall?.[1]).toMatchObject({ width: 358, height: 320 });
+    expect(controls.networkDraw.mock.lastCall?.[0]).toMatchObject({ width: 358, height: 320 });
     expect(screen.queryByText(/Sampling interval/)).toBeNull();
     const ticks = [...container.querySelectorAll('#detail-yticks > span')];
     expect(ticks.map((tick) => tick.textContent)).toEqual(['0', '50', '100%', '0', '50', '100%']);
     expect(ticks.filter((tick) => tick.querySelector('[aria-hidden]')).map((tick) => tick.textContent)).toEqual(['100%', '100%']);
     expect(container.querySelector('#detail-xticks > span:last-child')?.textContent).toBe('Now');
+    expect(document.querySelector('#dnet-total-val')?.textContent).toBe('50.0 GB');
+    expect(document.querySelector('#dnet-up-total')?.textContent).toBe('↑ 20.0 GB');
+    expect(document.querySelector('#dnet-down-total')?.textContent).toBe('↓ 30.0 GB');
+    expect(document.querySelector('#dnet-up-rate')?.textContent).toBe('8.0');
+    expect(document.querySelector('#dnet-down-rate')?.textContent).toBe('16.0');
     expect(document.querySelector('#dnet-up-ymax')?.textContent).toBe('8.0M');
     expect(document.querySelector('[data-axis="upload-time"]')?.textContent).toContain('10:00');
     expect(document.querySelector('#dnet-down-ymax')?.textContent).toBe('16M');
@@ -1086,7 +1127,7 @@ describe('DetailModal', () => {
     });
     const first = frame('10:00:01', 2, targetFirst);
     const second = frame('10:00:02', 0);
-    const drawnHeight = () => (controls.networkDraw.mock.lastCall?.[1] as NetworkSlatsOptions | undefined)?.height;
+    const drawnHeight = () => (controls.networkDraw.mock.lastCall?.[0] as NetworkAtlasOptions | undefined)?.height;
     const temperatures = () => [...system.querySelectorAll('.sg-spec-row')].filter((row) => row.firstElementChild?.textContent === 'Temp');
     Object.defineProperty(chart, 'offsetHeight', { get: () => temperatures().length ? 348 : 320 });
     await act(async () => { await Promise.resolve(); });

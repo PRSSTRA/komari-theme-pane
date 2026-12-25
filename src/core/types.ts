@@ -10,7 +10,7 @@ export type ConnectionStatus = 'connecting' | 'live' | 'paused' | 'stale' | 'dis
 export type MobileTab = 'nodes' | 'overview';
 export type MapOverlapMode = 'cluster' | 'spread';
 export type EventFilter = 'all' | 'alert';
-export type ActivePopover = 'probe' | 'view-options' | 'sort' | null;
+export type ActivePopover = 'probe' | 'view-options' | 'sort' | 'events' | null;
 export type ActiveModal = 'detail' | 'drawer' | 'auth' | null;
 
 export interface DisplayPreferences {

@@ -13,7 +13,9 @@ import {
   sampleBreathPulse,
 } from '../src/canvas/loading-effects';
 import { fadeDetailSlats } from '../src/canvas/detail-dormant';
-import { fadeNetworkSlats } from '../src/canvas/network-slats';
+import { fadeNetworkSlats, SLAT_WIDTH } from '../src/canvas/network-slats';
+import { drawNetworkAtlas, fadeNetworkAtlas, hitNetworkAtlas, layoutNetworkAtlas } from '../src/canvas/network-track';
+import { fadeWorldMap } from '../src/canvas/world-map-renderer';
 import {
   GLOBAL_MIN_DWELL_MS,
   LOADING_INDICATOR_DELAY_MS,
@@ -291,6 +293,121 @@ describe('destination-out vignettes', () => {
     expect(restore).toHaveBeenCalledOnce();
   });
 
+  it('composites 4-edge world map and split/stacked atlas fades with destination-out and restores on throw', () => {
+    const frames = Array.from({ length: 12 }, (_, index) => ({
+      time: `12:00:${String(index).padStart(2, '0')}`,
+      up: index + 1,
+      down: (index + 1) * 2,
+      byNode: new Map(),
+    }));
+    const splitMeta = layoutNetworkAtlas({
+      width: 920,
+      height: 200,
+      upRect: { left: 18, top: 82, width: 426, height: 90 },
+      downRect: { left: 476, top: 82, width: 426, height: 90 },
+      frames,
+    })!;
+    const stackedMeta = layoutNetworkAtlas({
+      width: 350,
+      height: 310,
+      upRect: { left: 15, top: 76, width: 320, height: 74 },
+      downRect: { left: 15, top: 204, width: 320, height: 74 },
+      frames,
+    })!;
+    const splitHeroMeta = layoutNetworkAtlas({
+      width: 1440,
+      height: 280,
+      upRect: { left: 28, top: 120, width: 670, height: 106 },
+      downRect: { left: 734, top: 120, width: 670, height: 106 },
+      frames,
+      edgeFade: true,
+    })!;
+    const stackedHeroMeta = layoutNetworkAtlas({
+      width: 390,
+      height: 390,
+      upRect: { left: 20, top: 124, width: 350, height: 80 },
+      downRect: { left: 20, top: 256, width: 350, height: 80 },
+      frames,
+      edgeFade: true,
+    })!;
+    const extraFades = [
+      ['worldMap', 4, (ctx: CanvasRenderingContext2D) => fadeWorldMap(ctx, 1000, 420)],
+      ['atlasSplit', 6, (ctx: CanvasRenderingContext2D) => fadeNetworkAtlas(ctx, splitMeta, 'dark')],
+      ['atlasStacked', 5, (ctx: CanvasRenderingContext2D) => fadeNetworkAtlas(ctx, stackedMeta, 'light')],
+      ['heroSplit', 6, (ctx: CanvasRenderingContext2D) => fadeNetworkAtlas(ctx, splitHeroMeta, 'dark')],
+      ['heroStacked', 5, (ctx: CanvasRenderingContext2D) => fadeNetworkAtlas(ctx, stackedHeroMeta, 'light')],
+    ] as const;
+    for (const [, count, fade] of extraFades) {
+      const calls: string[] = [];
+      const context = {
+        save: () => calls.push('save'),
+        restore: () => calls.push('restore'),
+        createLinearGradient: () => { calls.push('gradient'); return { addColorStop: vi.fn() }; },
+        set fillStyle(_v: string | CanvasGradient) {},
+        fillRect: vi.fn(),
+        set globalCompositeOperation(v: GlobalCompositeOperation) { calls.push(v); },
+      } as unknown as CanvasRenderingContext2D;
+      fade(context);
+      expect(calls).toEqual(['save', 'destination-out', ...Array<string>(count).fill('gradient'), 'restore']);
+
+      const restore = vi.fn();
+      const throwing = {
+        save: vi.fn(),
+        restore,
+        createLinearGradient: () => { throw new Error('boom'); },
+        set globalCompositeOperation(_v: GlobalCompositeOperation) {},
+      } as unknown as CanvasRenderingContext2D;
+      expect(() => fade(throwing)).toThrow('boom');
+      expect(restore).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('aligns full-bleed atlas slats, keeps 14px headroom, supports hit testing and draws dual guides', () => {
+    const frames = Array.from({ length: 12 }, (_, index) => ({
+      time: `12:00:${String(index).padStart(2, '0')}`,
+      up: index + 1,
+      down: (index + 1) * 2,
+      byNode: new Map(),
+    }));
+    const upRect = { left: 18, top: 82, width: 426, height: 90 };
+    const downRect = { left: 476, top: 82, width: 426, height: 90 };
+    const meta = layoutNetworkAtlas({ width: 920, height: 200, upRect, downRect, frames, windowFrames: 12 });
+    expect(meta).not.toBeNull();
+    expect(meta!.layout).toBe('split');
+    expect(meta!.originX).toBeCloseTo((meta!.pitchX - SLAT_WIDTH) * 0.5, 6);
+    expect(meta!.up.barTopY - upRect.top).toBeGreaterThanOrEqual(14);
+    expect(meta!.down.barTopY - downRect.top).toBeGreaterThanOrEqual(14);
+    expect(meta!.up.startLabel).toBe('12:00:00');
+    expect(meta!.up.endLabel).toBe('12:00:11');
+    expect(meta!.down.samples.slice(-12)).toEqual(frames.map((item) => item.down));
+
+    expect(hitNetworkAtlas(upRect.left + 20, upRect.top + 40, meta!).direction).toBe('up');
+    expect(hitNetworkAtlas(downRect.left + 20, downRect.top + 40, meta!).direction).toBe('down');
+    expect(hitNetworkAtlas(upRect.left + upRect.width + 10, upRect.top + 40, meta!)).toEqual({ direction: null, column: -1 });
+
+    const ctx = {
+      clearRect: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      fill: vi.fn(),
+      fillRect: vi.fn(),
+      stroke: vi.fn(),
+      setLineDash: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      globalCompositeOperation: 'source-over',
+    } as unknown as CanvasRenderingContext2D;
+    drawNetworkAtlas(ctx, meta!, 'dark', { direction: 'up', column: meta!.up.plotColumns - 1 });
+    expect(ctx.clearRect).toHaveBeenCalledWith(0, 0, 920, 200);
+    expect(ctx.stroke).toHaveBeenCalledTimes(6);
+  });
 });
 
 describe('loading controllers', () => {

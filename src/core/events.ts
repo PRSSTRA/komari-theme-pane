@@ -24,6 +24,15 @@ export function createTelemetryEventState(): TelemetryEventState {
   return { items: [], nextId: 1, highCpuNodeIds: new Set() };
 }
 
+export function getVisibleAlertEvents(
+  events: readonly TelemetryEventItem[],
+  loggedIn: boolean,
+  privateSite: boolean,
+): TelemetryEventItem[] {
+  if (privateSite) return [];
+  return events.filter((item) => item.isAlert && (loggedIn || item.type !== 'expiring'));
+}
+
 export function formatEventTime(at: number): string {
   const date = new Date(at);
   const part = (value: number): string => String(value).padStart(2, '0');

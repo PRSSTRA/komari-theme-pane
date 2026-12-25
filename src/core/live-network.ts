@@ -1,4 +1,4 @@
-import type { LiveNetworkFrame } from './types';
+import type { LiveNetworkFrame, NormalizedNode } from './types';
 type FrameInput = Omit<LiveNetworkFrame, 'byNode'> & { byNode?: LiveNetworkFrame['byNode'] };
 export interface LiveNetworkSamples {
   upSamples: Array<number | null>;
@@ -9,6 +9,15 @@ export interface LiveNetworkSamples {
   downMax: number;
   startLabel: string;
   endLabel: string;
+}
+export function sumNetwork(nodes: readonly NormalizedNode[]): { up: number; down: number; totalUp: number; totalDown: number } {
+  const sum = { up: 0, down: 0, totalUp: 0, totalDown: 0 };
+  for (const node of nodes) {
+    if (node.online) { sum.up += node.netOut; sum.down += node.netIn; }
+    sum.totalUp += node.totalUpGB;
+    sum.totalDown += node.totalDownGB;
+  }
+  return sum;
 }
 export function liveNetworkWindowSize(width: number): number {
   return Math.max(18, Math.ceil((width + 2.5) / 8) + 1);

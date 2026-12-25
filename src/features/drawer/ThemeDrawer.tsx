@@ -12,7 +12,6 @@ import type { DisplayPreferences, MapOverlapMode, RawThemeSettings } from '../..
 import { Icon, type IconName } from '../../ui/icons';
 import { GlassSwitch, SegmentedTabs } from '../../ui/primitives';
 import { PinnedNodesList } from './PinnedNodesList';
-import { HERO_REPLAY_EVENT } from '../header/HeroWordmark';
 import { createDialogLifecycle, type DialogLifecycleController } from '../mobile/dialogLifecycle';
 
 interface ThemeDrawerProps {
@@ -27,10 +26,6 @@ const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus
 const BUTTON = `rounded-lg cursor-pointer transition-colors ${FOCUS_RING}`;
 const CARD = 'border rounded-md p-3.5';
 const ROW = 'flex items-center justify-between gap-3';
-
-function replayHero(): void {
-  window.dispatchEvent(new Event(HERO_REPLAY_EVENT));
-}
 
 export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMapOverlapModeChange }: ThemeDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -127,13 +122,9 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
                 <span class="sg-input-scale-slot">
                   <input data-slot="input-group-control" id="input-hero-title" type="text" maxLength={32} aria-labelledby="drawer-hero-label" placeholder="Komari Pane"
                     class="h-full w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" value={settings.hero_title}
-                    onInput={(event) => setTitle(event.currentTarget.value)}
-                    onKeyDown={(event) => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); replayHero(); } }} />
+                    onInput={(event) => setTitle(event.currentTarget.value)} />
                 </span>
               </div>
-              <button id="btn-replay-hero" type="button" data-slot="button" data-variant="outline"
-                class={`${BUTTON} border border-transparent inline-flex h-8 shrink-0 items-center whitespace-nowrap px-2.5 text-[11px] font-medium`}
-                data-tooltip={text('重播顶部标语动画', 'Replay wordmark animation')} onClick={replayHero}>{text('重播入场', 'Replay')}</button>
             </div>}
           </div>
 

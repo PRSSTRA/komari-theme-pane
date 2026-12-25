@@ -11,7 +11,6 @@ import {
   loggedIn,
   sortBy,
 } from '../src/core/store';
-import { HeroWordmark, HERO_REPLAY_EVENT } from '../src/features/header/HeroWordmark';
 import { Navbar } from '../src/features/header/Navbar';
 import { ProbeStatusPopover } from '../src/features/header/ProbeStatusPopover';
 import { prepareSiteNotice, SiteNotice } from '../src/features/header/SiteNotice';
@@ -113,7 +112,7 @@ describe('probe refresh controls', () => {
   it('accepts integer custom intervals from 1 to 60 and rejects invalid values', () => {
     render(<ProbeStatusPopover />);
     fireEvent.click(screen.getByRole('button', { name: /探针状态/ }));
-    const input = screen.getByLabelText('自定义秒数（1–60 秒）');
+    const input = screen.getByLabelText('自定义秒数');
     const form = document.querySelector<HTMLFormElement>('#probe-custom-refresh-form');
     expect(form).not.toBeNull();
     const group = input.closest<HTMLElement>('[data-slot="input-group"]')!;
@@ -210,7 +209,7 @@ describe('probe refresh controls', () => {
     expect(document.querySelector('#probe-refresh-icon')?.classList.contains('sg-probe-refresh-spin')).toBe(true);
     expect(document.querySelector('.sr-only')?.textContent).toContain('已请求刷新');
 
-    const input = screen.getByLabelText('自定义秒数（1–60 秒）');
+    const input = screen.getByLabelText('自定义秒数');
     fireEvent.input(input, { target: { value: '7' } });
     fireEvent.submit(document.querySelector<HTMLFormElement>('#probe-custom-refresh-form')!);
     const apply = screen.getByRole('button', { name: '应用' });
@@ -253,14 +252,20 @@ describe('probe refresh controls', () => {
     const view = render(<><ProbeStatusPopover /><ToolbarControls /></>, { container: stage });
     const trigger = screen.getByRole('button', { name: /探针状态/ });
     const root = document.getElementById('probe-status-root')!;
-    const anchorRect = vi.spyOn(root, 'getBoundingClientRect');
+    let currentAnchor = rect(24, 40, 120, 36);
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
       return this.id === 'probe-status-menu' ? 304 : 0;
     });
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
       return this.id === 'probe-status-menu' ? 236 : 0;
     });
-    anchorRect.mockReturnValue(rect(24, 40, 120, 36));
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === root) return currentAnchor;
+      if (this.id === 'probe-status-menu') return rect(0, 0, 304, 236);
+      return rect(0, 0, 0, 0);
+    });
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 390 });
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 844 });
     fireEvent.click(trigger);
     const opening = document.querySelector<HTMLElement>('#probe-status-menu')!;
     expect(opening.dataset.open).not.toBe('true');
@@ -272,22 +277,22 @@ describe('probe refresh controls', () => {
     expect(menu?.style.top).toBe('84px');
     expect(menu?.dataset.open).toBe('true');
 
-    anchorRect.mockReturnValue(rect(72, 120, 120, 36));
+    currentAnchor = rect(240, 120, 120, 36);
     visualViewport.dispatchEvent(new Event('resize'));
     await act(async () => {
       frames.at(-1)?.(performance.now());
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(menu?.style.left).toBe('72px');
+    expect(menu?.style.left).toBe('56px');
     expect(menu?.style.top).toBe('164px');
 
-    anchorRect.mockReturnValue(rect(48, 180, 120, 36));
+    currentAnchor = rect(210, 180, 120, 36);
     visualViewport.dispatchEvent(new Event('scroll'));
     await act(async () => {
       frames.at(-1)?.(performance.now());
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(menu?.style.left).toBe('48px');
+    expect(menu?.style.left).toBe('26px');
     expect(menu?.style.top).toBe('224px');
     bodyClick.mockClear();
 
@@ -298,9 +303,11 @@ describe('probe refresh controls', () => {
     expect(menu?.getAttribute('data-open')).toBe('false');
     expect(menu?.hasAttribute('inert')).toBe(true);
     expect(menu?.hasAttribute('hidden')).toBe(false);
-    expect(menu?.style.left).toBe('48px');
+    expect(menu?.style.left).toBe('26px');
     expect(menu?.style.top).toBe('224px');
     expect(menu?.dataset.side).toBe('bottom');
+    Reflect.deleteProperty(document.documentElement, 'clientWidth');
+    Reflect.deleteProperty(document.documentElement, 'clientHeight');
 
     fireEvent.click(trigger);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -537,103 +544,57 @@ describe('site notice sanitization', () => {
   });
 });
 
-describe('hero wordmark animation lifecycle', () => {
-  it('renders a static wordmark under reduced motion without scheduling animation', () => {
-    vi.stubGlobal('matchMedia', vi.fn(() => mediaQuery(true)));
-    const request = vi.spyOn(window, 'requestAnimationFrame');
-    const { container } = render(<HeroWordmark title="Komari Pane" offlineCount={0} />);
-    expect(container.querySelector('#hero-wordmark')?.getAttribute('aria-label')).toBe('Komari Pane');
-    expect(container.querySelectorAll('feGaussianBlur')).toHaveLength(0);
-    expect(request).not.toHaveBeenCalled();
+describe('navbar brand and clock', () => {
+  it('renders the brand wordmark and live clock on the left and places probe status in controls', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T08:15:30Z'));
+    const { container } = render(<Navbar />);
+    const brand = container.querySelector<HTMLElement>('#navbar-brand');
+    const controls = container.querySelector<HTMLElement>('.km-navbar-controls');
+    expect(brand?.querySelector('#hero-wordmark')?.textContent).toBe('Komari Pane');
+    expect(brand?.querySelector('#map-clock-time')?.textContent).toMatch(/^\d{2}:\d{2}:30$/);
+    expect(controls?.firstElementChild?.id).toBe('probe-status-root');
+
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(brand?.querySelector('#map-clock-time')?.textContent).toMatch(/^\d{2}:\d{2}:31$/);
   });
 
-  it('starts paired glyphs at measured alert positions and keeps unmatched alert glyphs until completion', () => {
+  it.each([
+    [900, '0'],
+    [700, '1'],
+    [600, '1 2'],
+    [520, '1 2 3'],
+    [390, '1 2 3 4'],
+    [340, '1 2 3 4 5'],
+    [200, '1 2 3 4 5 6'],
+  ])('narrows the controls before the brand at %ipx', (width, expected) => {
     vi.useFakeTimers();
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
-      frames.push(callback);
-      return frames.length;
-    }));
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.id === 'hero-wordmark') return rect(0, 0, 300, 48);
-      if (this.classList.contains('sg-shuffle-cell')) {
-        const siblings = this.parentElement
-          ? Array.from(this.parentElement.children).filter((element) => element.classList.contains('sg-shuffle-cell'))
-          : [];
-        const index = siblings.indexOf(this);
-        return rect(120 + index * 30, 0, 10, 40);
-      }
-      if (this.style.visibility === 'hidden') return rect(0, 0, 10, 40);
-      return rect(0, 0, 0, 0);
+    const { container } = render(<Navbar />);
+    const header = container.querySelector<HTMLElement>('.km-navbar')!;
+    const controls = container.querySelector<HTMLElement>('.km-navbar-controls')!;
+    const brand = container.querySelector<HTMLElement>('#navbar-brand')!;
+    const steps = () => (header.dataset.navCompact === '0' ? 0 : header.dataset.navCompact!.split(' ').length);
+    const controlsWidth = () => [500, 420, 330, 280, 270, 220, 180][steps()]!;
+    const brandWidth = () => (steps() < 4 ? 200 : 100);
+    Object.defineProperty(header, 'clientWidth', { value: width });
+    Object.defineProperty(brand, 'offsetWidth', { get: brandWidth });
+    header.getBoundingClientRect = () => rect(0, 0, width, 52);
+    brand.getBoundingClientRect = () => rect(0, 0, brandWidth(), 36);
+    controls.getBoundingClientRect = () => rect(width - controlsWidth(), 0, controlsWidth(), 36);
+
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+      vi.advanceTimersByTime(50);
     });
-    const { container } = render(<HeroWordmark title="Pane" offlineCount={2} />);
-    const wordmark = container.querySelector<HTMLElement>('#hero-wordmark');
-
-    expect(wordmark?.getAttribute('aria-label')).toBe('2个节点离线');
-    expect(container.querySelectorAll('feGaussianBlur')).toHaveLength(10);
-    expect(container.querySelector('filter:last-child feGaussianBlur')?.getAttribute('stdDeviation')).toBe('0 5.20');
-    const targetCells = wordmark?.querySelectorAll<HTMLElement>('.sg-shuffle-cell');
-    const exits = wordmark?.querySelectorAll<HTMLElement>('.sg-shuffle-exit-cell');
-    expect(parseFloat(targetCells?.[0]?.style.translate ?? '')).toBeCloseTo(7.36);
-    expect(Array.from(exits ?? [], (cell) => cell.querySelector('.sg-shuffle-glyph.invisible')?.textContent)).toEqual(['2', '线']);
-    expect(wordmark?.querySelector('.sg-shuffle-echo .sg-hero-wordmark-alert')).not.toBeNull();
-    act(() => { vi.advanceTimersByTime(2_000); });
-
-    act(() => { frames[0]?.(performance.now() + 5_000); });
-    expect(wordmark?.getAttribute('aria-label')).toBe('Pane');
-    expect(wordmark?.querySelector('.sg-shuffle-exit-cell')).toBeNull();
-    expect(wordmark?.querySelector('.sg-shuffle-echo')).toBeNull();
+    expect(header.dataset.navCompact).toBe(expected);
   });
 
-  it('holds the offline alert under reduced motion then switches statically without RAF', () => {
-    vi.useFakeTimers();
-    vi.stubGlobal('matchMedia', vi.fn(() => mediaQuery(true)));
-    const request = vi.spyOn(window, 'requestAnimationFrame');
-    const view = render(<HeroWordmark title="Pane" offlineCount={1} />);
-    const wordmark = view.container.querySelector<HTMLElement>('#hero-wordmark');
-
-    expect(wordmark?.getAttribute('aria-label')).toBe('1个节点离线');
-    act(() => { vi.advanceTimersByTime(1_999); });
-    expect(wordmark?.getAttribute('aria-label')).toBe('1个节点离线');
-    act(() => { vi.advanceTimersByTime(1); });
-    expect(wordmark?.getAttribute('aria-label')).toBe('Pane');
-    expect(request).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('cancels RAF and delayed morph timers on unmount', () => {
-    vi.useFakeTimers();
-    let nextFrame = 1;
-    const request = vi.fn(() => nextFrame++);
-    const cancel = vi.fn();
-    vi.stubGlobal('requestAnimationFrame', request);
-    vi.stubGlobal('cancelAnimationFrame', cancel);
-
-    const active = render(<HeroWordmark title="Pane" offlineCount={0} />);
-    expect(request).toHaveBeenCalled();
-    active.unmount();
-    expect(cancel).toHaveBeenCalled();
-
-    const delayed = render(<HeroWordmark title="Pane" offlineCount={2} />);
-    expect(vi.getTimerCount()).toBe(1);
-    delayed.unmount();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('keeps the wordmark static until the drawer requests a replay', () => {
-    let nextFrame = 1;
-    const request = vi.fn(() => nextFrame++);
-    vi.stubGlobal('requestAnimationFrame', request);
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
-    render(<HeroWordmark title="Pane" offlineCount={0} />);
-    const wordmark = screen.getByRole('heading', { name: 'Pane' });
-    expect(wordmark.hasAttribute('tabindex')).toBe(false);
-    expect(wordmark.hasAttribute('data-tooltip')).toBe(false);
-    const initial = request.mock.calls.length;
-    fireEvent.click(wordmark);
-    expect(request.mock.calls).toHaveLength(initial);
-    window.dispatchEvent(new Event(HERO_REPLAY_EVENT));
-    expect(request.mock.calls.length).toBeGreaterThan(initial);
+  it('respects show_hero_wordmark and show_map_clock toggles', () => {
+    displayOverrides.value = { show_hero_wordmark: false, show_map_clock: false };
+    const { container } = render(<Navbar />);
+    const brand = container.querySelector<HTMLElement>('#navbar-brand');
+    expect(brand?.hidden).toBe(true);
+    expect(container.querySelector('#hero-wordmark')).toBeNull();
+    expect(container.querySelector('#map-clock')).toBeNull();
   });
 });

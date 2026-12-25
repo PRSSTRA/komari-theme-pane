@@ -1,12 +1,13 @@
 import type { LiveNetworkFrame, ResolvedTheme } from '../core/types';
 import { liveNetworkWindowSize, sampleLiveNetworkWindow, type LiveNetworkSamples } from '../core/live-network';
-import { sgSmoothstep } from './easing';
+import { clamp, sgSmoothstep } from './easing';
 import { computeSlatWave, drawSlatRoundRect, fillEasedVignette, SLAT_GRID } from './slats';
 
-const SLAT_WIDTH = 5.5;
-const SLAT_HEIGHT = 5.5;
-const GAP_X = 2.5;
-const GAP_Y = 1.8;
+export const SLAT_WIDTH = 5.5;
+export const SLAT_HEIGHT = 5.5;
+export const GAP_X = 2.5;
+export const GAP_Y = 1.8;
+export const SLAT_RADIUS = Math.max(0.6, 0.25 * Math.min(SLAT_WIDTH * 0.5, SLAT_HEIGHT * 0.5));
 
 export type NetworkDirection = 'up' | 'down';
 
@@ -94,6 +95,11 @@ export function resizeNetworkCanvas(
   return context;
 }
 
+/** Leaves full-bleed dormant slats; only data columns stop at the tick gutter. */
+export function networkPlotColumns(columns: number, pitchX: number): number {
+  return Math.max(12, columns - Math.min(5, Math.max(4, Math.ceil(38 / pitchX))));
+}
+
 function networkLayout(options: NetworkSlatsOptions): NetworkSlatsMeta | null {
   const { width, height } = options;
   const minimumSize = options.detail ? 20 : 10;
@@ -118,9 +124,7 @@ function networkLayout(options: NetworkSlatsOptions): NetworkSlatsMeta | null {
   const downRows = Math.max(4,
     Math.floor((downBaseLineY - SLAT_HEIGHT - downHeaderY - 30) / pitchY) + 1);
   const barRows = Math.max(4, Math.min(upRows, downRows));
-  // Leave full-bleed dormant slats; only data columns stop at the tick gutter.
-  const tickColumns = Math.min(5, Math.max(4, Math.ceil(38 / pitchX)));
-  const plotColumns = Math.max(12, columns - tickColumns);
+  const plotColumns = networkPlotColumns(columns, pitchX);
   const samples = sampleLiveNetworkWindow(
     options.frames,
     options.windowFrames ?? liveNetworkWindowSize(width),
@@ -141,7 +145,9 @@ function networkLayout(options: NetworkSlatsOptions): NetworkSlatsMeta | null {
   };
 }
 
-export function networkColumnAtX(x: number, meta: NetworkSlatsMeta): number {
+export function networkColumnAtX(
+  x: number, meta: Pick<NetworkSlatsMeta, 'hitOriginX' | 'pitchX' | 'plotColumns'>,
+): number {
   if (!Number.isFinite(x) || meta.pitchX <= 0) return -1;
   const column = Math.floor((x - meta.hitOriginX) / meta.pitchX);
   return column >= 0 && column < meta.plotColumns ? column : -1;
@@ -195,22 +201,51 @@ export function fadeNetworkSlats(
   }
 }
 
-function drawGuides(ctx: CanvasRenderingContext2D, meta: NetworkSlatsMeta, theme: ResolvedTheme): void {
+export function drawGuides(
+  ctx: CanvasRenderingContext2D,
+  ys: readonly number[],
+  endX: number,
+  theme: ResolvedTheme,
+  startX = 0,
+): void {
   ctx.save();
   try {
     ctx.strokeStyle = SLAT_GRID[theme].guide;
     ctx.lineWidth = 1;
     ctx.setLineDash([2, 3]);
-    for (const y of [meta.upBarTopY, meta.upBarMidY, meta.upBaseLineY,
-      meta.downBarTopY, meta.downBarMidY, meta.downBaseLineY]) {
+    for (const y of ys) {
       ctx.beginPath();
-      ctx.moveTo(0, Math.round(y) + 0.5);
-      ctx.lineTo(meta.guideEndX, Math.round(y) + 0.5);
+      ctx.moveTo(startX, Math.round(y) + 0.5);
+      ctx.lineTo(endX, Math.round(y) + 0.5);
       ctx.stroke();
     }
   } finally {
     ctx.restore();
   }
+}
+
+/** Fills the current path as one lit slat. */
+export function fillLitSlat(
+  ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number,
+  theme: ResolvedTheme, crest: boolean, boost: number, attenuation: number,
+): void {
+  const grid = SLAT_GRID[theme];
+  const dark = theme === 'dark';
+  const { light, tint } = computeSlatWave(x + SLAT_WIDTH * 0.5, y + SLAT_HEIGHT * 0.5, width, height);
+  const rgb = grid.rgb.map((value, index) => Math.round(value + (grid.glint[index]! - value) * tint));
+  const base = crest ? (dark ? 0.72 : 0.68) : (dark ? 0.42 : 0.36) + light * 0.22;
+  ctx.fillStyle = `rgba(${rgb.join(', ')}, ${Math.min(0.88, (base + boost) * attenuation).toFixed(3)})`;
+  ctx.fill();
+  if (crest) {
+    ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.44)';
+    ctx.fillRect(x + SLAT_RADIUS, y, Math.max(1, SLAT_WIDTH - SLAT_RADIUS * 2), 1);
+  }
+}
+
+export function slatCount(value: number | null | undefined, max: number, rows: number): number {
+  return typeof value === 'number' && value > 0 && max > 0
+    ? Math.max(1, Math.round(clamp(value / max, 0.08, 1) * rows))
+    : 0;
 }
 
 export function drawNetworkSlats(ctx: CanvasRenderingContext2D, options: NetworkSlatsOptions): NetworkSlatsMeta | null {
@@ -219,19 +254,13 @@ export function drawNetworkSlats(ctx: CanvasRenderingContext2D, options: Network
   ctx.clearRect(0, 0, meta.width, meta.height);
   const grid = SLAT_GRID[options.theme];
   const gridRgb = grid.rgb.join(', ');
-  const dark = options.theme === 'dark';
-  const radius = Math.max(0.6, 0.25 * Math.min(SLAT_WIDTH * 0.5, SLAT_HEIGHT * 0.5));
   const barRows = meta.upBaseRow - Math.round((meta.upBarTopY - meta.originY) / meta.pitchY) + 1;
   const hover = (typeof options.hover === 'function' ? options.hover(meta) : options.hover)
     ?? { direction: null, column: -1 };
   for (let column = 0; column < meta.columns; column += 1) {
     const plotted = column < meta.plotColumns;
-    const up = plotted ? meta.upSamples[column] : null;
-    const down = plotted ? meta.downSamples[column] : null;
-    const upCount = typeof up === 'number' && up > 0
-      ? Math.max(1, Math.round(Math.max(0.08, Math.min(1, up / meta.upMax)) * barRows)) : 0;
-    const downCount = typeof down === 'number' && down > 0
-      ? Math.max(1, Math.round(Math.max(0.08, Math.min(1, down / meta.downMax)) * barRows)) : 0;
+    const upCount = plotted ? slatCount(meta.upSamples[column], meta.upMax, barRows) : 0;
+    const downCount = plotted ? slatCount(meta.downSamples[column], meta.downMax, barRows) : 0;
     const upTop = meta.upBaseRow - upCount + 1;
     const downTop = meta.downBaseRow - downCount + 1;
     for (let row = 0; row < meta.rows; row += 1) {
@@ -245,23 +274,12 @@ export function drawNetworkSlats(ctx: CanvasRenderingContext2D, options: Network
       const centerY = y + SLAT_HEIGHT * 0.5;
       const rightFade = 0.66 + 0.34 * sgSmoothstep(meta.width - 2, meta.width - 44, centerX);
       const leftFade = 0.78 + 0.22 * sgSmoothstep(2, 22, centerX);
-      drawSlatRoundRect(ctx, x, y, SLAT_WIDTH, SLAT_HEIGHT, radius);
+      drawSlatRoundRect(ctx, x, y, SLAT_WIDTH, SLAT_HEIGHT, SLAT_RADIUS);
       if (lit) {
-        const { light, tint } = computeSlatWave(centerX, centerY, meta.width, meta.height);
-        const top = upper ? upTop : downTop;
-        const crest = row === top;
-        const rgb = grid.rgb.map((value, index) => Math.round(value + (grid.glint[index]! - value) * tint));
-        const base = crest ? (dark ? 0.72 : 0.68) : (dark ? 0.42 + light * 0.22 : 0.36 + light * 0.22);
+        const crest = row === (upper ? upTop : downTop);
         const boost = hovered ? 0.18 : column === meta.plotColumns - 1 ? 0.06 : 0;
-        const litEdgeAttenuation = hovered
-          ? 1
-          : (0.84 + 0.16 * rightFade) * (0.92 + 0.08 * leftFade);
-        ctx.fillStyle = `rgba(${rgb.join(', ')}, ${Math.min(0.88, (base + boost) * litEdgeAttenuation).toFixed(3)})`;
-        ctx.fill();
-        if (crest) {
-          ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.44)';
-          ctx.fillRect(x + radius, y, Math.max(1, SLAT_WIDTH - radius * 2), 1);
-        }
+        const attenuation = hovered ? 1 : (0.84 + 0.16 * rightFade) * (0.92 + 0.08 * leftFade);
+        fillLitSlat(ctx, x, y, meta.width, meta.height, options.theme, crest, boost, attenuation);
       } else {
         const vertical = upper
           ? sgSmoothstep(8, Math.max(54, meta.upBarTopY + 6), centerY)
@@ -275,6 +293,7 @@ export function drawNetworkSlats(ctx: CanvasRenderingContext2D, options: Network
     }
   }
   fadeNetworkSlats(ctx, meta, options.theme);
-  drawGuides(ctx, meta, options.theme);
+  drawGuides(ctx, [meta.upBarTopY, meta.upBarMidY, meta.upBaseLineY,
+    meta.downBarTopY, meta.downBarMidY, meta.downBaseLineY], meta.guideEndX, options.theme);
   return meta;
 }

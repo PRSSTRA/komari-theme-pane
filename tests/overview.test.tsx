@@ -1,9 +1,13 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  activePopover,
   displayOverrides,
   events,
+  loggedIn,
+  privateSite,
   resetStoreForTest,
+  signOut,
 } from '../src/core/store';
 import type {
   DisplayPreferences,
@@ -19,6 +23,7 @@ import {
   carouselDotProgress,
   createOverviewCarouselPlan,
   interpolateCarouselProgress,
+  useOverviewCarousel,
 } from '../src/features/overview/useOverviewCarousel';
 
 const gradient = { addColorStop: vi.fn() } as unknown as CanvasGradient;
@@ -222,60 +227,128 @@ afterEach(() => {
 });
 
 describe('OverviewSection layouts', () => {
-  const combinations = [
-    { map: true, network: false, feed: false, count: 1, grid: 'grid-cols-1' },
-    { map: false, network: true, feed: false, count: 1, grid: 'grid-cols-1' },
-    { map: false, network: false, feed: true, count: 1, grid: 'grid-cols-1' },
-    { map: true, network: true, feed: false, count: 2, grid: 'lg:grid-cols-[1.58fr_1fr]' },
-    { map: true, network: false, feed: true, count: 2, grid: 'lg:grid-cols-[1.58fr_1fr]' },
-    { map: false, network: true, feed: true, count: 2, grid: 'lg:grid-cols-[1.28fr_1fr]' },
-    { map: true, network: true, feed: true, count: 3, grid: 'xl:grid-cols-[1.45fr_0.95fr_0.82fr]' },
+  const atlasCombinations = [
+    { network: false, feed: false, alert: false, showEvents: false },
+    { network: true, feed: false, alert: false, showEvents: false },
+    { network: false, feed: true, alert: false, showEvents: false },
+    { network: true, feed: true, alert: false, showEvents: false },
+    { network: false, feed: true, alert: true, showEvents: true },
+    { network: true, feed: true, alert: true, showEvents: true },
   ] as const;
 
-  it.each(combinations)('renders the $count-panel map=$map network=$network feed=$feed grid', (item) => {
-    displayOverrides.value = preferences(item.map, item.network, item.feed);
-    const view = render(<OverviewSection/>);
-    const hero = view.container.querySelector<HTMLElement>('#overview-hero')!;
-    expect(hero.className).toContain(item.grid);
-    expect(Boolean(view.container.querySelector('#world-map-panel'))).toBe(item.map);
-    expect(Boolean(view.container.querySelector('#summary-bar'))).toBe(item.network);
-    expect(Boolean(view.container.querySelector('#event-feed-panel'))).toBe(item.feed);
+  it.each(atlasCombinations)(
+    'renders borderless atlas hero with map=true network=$network feed=$feed alert=$alert',
+    (item) => {
+      displayOverrides.value = preferences(true, item.network, item.feed);
+      events.value = item.alert ? [event(1, 'offline', { severity: 'danger', isAlert: true })] : [];
+      const view = render(<OverviewSection/>);
+      const hero = view.container.querySelector<HTMLElement>('#overview-hero')!;
+      expect(hero.dataset.overviewLayout).toBe('atlas');
+      expect(view.container.querySelector('#world-map-panel')?.getAttribute('data-atlas')).toBe('true');
+      expect(view.container.querySelector('#map-viewport')?.getAttribute('data-viewport-mode')).toBe('atlas');
+      const summary = view.container.querySelector('#summary-bar[data-network-variant="atlas"]');
+      expect(Boolean(summary)).toBe(item.network);
+      if (item.network) {
+        expect(summary?.className).toContain('glass-panel');
+        expect(view.container.querySelector('#net-slats-canvas')).not.toBeNull();
+        expect(view.container.querySelector('[data-network-track-stage="up"]')).not.toBeNull();
+        expect(view.container.querySelector('[data-network-track-stage="down"]')).not.toBeNull();
+      }
+      expect(Boolean(view.container.querySelector('#event-feed-panel[data-event-variant="capsule"]'))).toBe(item.showEvents);
+      expect(Boolean(view.container.querySelector('.sg-atlas-event-dock'))).toBe(item.showEvents);
+    },
+  );
+
+  it('hides the event feed for healthy-only, guest expiring-only, and private-site states in both layouts', () => {
+    for (const showMap of [true, false]) {
+      displayOverrides.value = preferences(showMap, true, true);
+      loggedIn.value = false;
+      privateSite.value = false;
+      events.value = [
+        event(1, 'online', { severity: 'success', isAlert: false }),
+        event(2, 'recovered', { severity: 'success', isAlert: false }),
+        event(3, 'expiring', { severity: 'warn', isAlert: true, days: 3 }),
+      ];
+      const view = render(<OverviewSection/>);
+      expect(view.container.querySelector('#event-feed-panel')).toBeNull();
+
+      act(() => { loggedIn.value = true; });
+      expect(view.container.querySelector('#event-feed-panel')).not.toBeNull();
+
+      act(() => { privateSite.value = true; });
+      expect(view.container.querySelector('#event-feed-panel')).toBeNull();
+      view.unmount();
+    }
   });
 
-  it('swaps network and event order below xl and restores semantic order at xl', () => {
+  it('dismisses an open events popover when alerts clear or signOut removes expiring alerts', () => {
     displayOverrides.value = preferences(true, true, true);
-    const view = render(<OverviewSection/>);
-    expect(view.container.querySelector('#world-map-panel')?.className).toContain('order-1');
-    const network = view.container.querySelector<HTMLElement>('#summary-bar')!;
-    const feed = view.container.querySelector<HTMLElement>('#event-feed-panel')!;
-    expect(network.className).toContain('order-3');
-    expect(network.className).toContain('xl:order-2');
-    expect(feed.className).toContain('order-2');
-    expect(feed.className).toContain('xl:order-3');
+    loggedIn.value = true;
+    events.value = [event(1, 'expiring', { severity: 'warn', isAlert: true, days: 2 })];
+    const view = render(<div id="sg-stage"><OverviewSection/></div>);
+    const trigger = view.container.querySelector<HTMLButtonElement>('#event-capsule-trigger')!;
+    fireEvent.click(trigger);
+    expect(activePopover.value).toBe('events');
+
+    act(() => { signOut(); });
+    expect(view.container.querySelector('#event-feed-panel')).toBeNull();
+    expect(activePopover.value).toBeNull();
+
+    act(() => { events.value = [event(2, 'offline', { severity: 'danger', isAlert: true })]; });
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('#event-capsule-trigger')!);
+    expect(activePopover.value).toBe('events');
+
+    act(() => { events.value = [event(3, 'online', { severity: 'success', isAlert: false })]; });
+    expect(view.container.querySelector('#event-feed-panel')).toBeNull();
+    expect(activePopover.value).toBeNull();
+  });
+
+  const fallbackCombinations = [
+    { network: true, feed: false, alert: false, layout: 'network', showEvents: false },
+    { network: false, feed: true, alert: false, layout: 'cards', grid: 'hidden', showEvents: false },
+    { network: false, feed: true, alert: true, layout: 'cards', grid: 'grid-cols-1', showEvents: true },
+    { network: true, feed: true, alert: false, layout: 'network', showEvents: false },
+    { network: true, feed: true, alert: true, layout: 'network', showEvents: true },
+  ] as const;
+
+  it.each(fallbackCombinations)(
+    'renders borderless network hero or event card when map=false network=$network feed=$feed alert=$alert',
+    (item) => {
+      displayOverrides.value = preferences(false, item.network, item.feed);
+      events.value = item.alert ? [event(1, 'high_cpu', { severity: 'warn', isAlert: true })] : [];
+      const view = render(<OverviewSection/>);
+      const hero = view.container.querySelector<HTMLElement>('#overview-hero')!;
+      expect(hero.dataset.overviewLayout).toBe(item.layout);
+      expect(view.container.querySelector('#world-map-panel')).toBeNull();
+      if (item.layout === 'network') {
+        const summary = view.container.querySelector('#summary-bar[data-network-variant="hero"]');
+        expect(summary).not.toBeNull();
+        expect(summary?.className).not.toContain('glass-panel');
+        expect(view.container.querySelector('#net-slats-canvas')).not.toBeNull();
+        expect(Boolean(view.container.querySelector('.sg-net-hero-event-dock'))).toBe(item.showEvents);
+        expect(Boolean(view.container.querySelector('#event-feed-panel[data-event-variant="capsule"]'))).toBe(item.showEvents);
+      } else {
+        expect(hero.className).toContain(item.grid);
+        expect(view.container.querySelector('#summary-bar')).toBeNull();
+        expect(Boolean(view.container.querySelector('#event-feed-panel:not([data-event-variant="capsule"])'))).toBe(item.showEvents);
+      }
+    },
+  );
+
+  it('keeps atlas and borderless network hero out of mobile carousel mode', () => {
+    events.value = [event(1, 'offline', { severity: 'danger', isAlert: true })];
+    displayOverrides.value = { ...preferences(true, true, true), mobile_overview_inline: true };
+    const atlas = render(<div id="sg-stage"><OverviewSection/></div>);
+    expect(atlas.container.querySelector('#sg-stage')?.getAttribute('data-overview-carousel')).toBe('false');
+    expect(atlas.container.querySelector('#map-viewport')?.getAttribute('data-viewport-mode')).toBe('atlas');
+    atlas.unmount();
+
+    displayOverrides.value = { ...preferences(false, true, true), mobile_overview_inline: true };
+    const networkHero = render(<div id="sg-stage"><OverviewSection/></div>);
+    expect(networkHero.container.querySelector('#sg-stage')?.getAttribute('data-overview-carousel')).toBe('false');
+    expect(networkHero.container.querySelector('#overview-hero')?.getAttribute('data-overview-layout')).toBe('network');
   });
 });
-
-  it('selects standalone, grid, and carousel map viewport modes from the active layout', () => {
-    displayOverrides.value = preferences(true, false, false);
-    const standalone = render(<OverviewSection/>);
-    expect(standalone.container.querySelector('#map-viewport')?.getAttribute('data-viewport-mode'))
-      .toBe('standalone');
-    standalone.unmount();
-
-    displayOverrides.value = preferences(true, true, false);
-    const grid = render(<OverviewSection/>);
-    expect(grid.container.querySelector('#map-viewport')?.getAttribute('data-viewport-mode'))
-      .toBe('grid');
-    grid.unmount();
-
-    displayOverrides.value = {
-      ...preferences(true, true, false),
-      mobile_overview_inline: true,
-    };
-    const carousel = render(<div id="sg-stage"><OverviewSection/></div>);
-    expect(carousel.container.querySelector('#map-viewport')?.getAttribute('data-viewport-mode'))
-      .toBe('carousel');
-  });
 
 function networkLayout(container: Element) {
   const cell = container.querySelector<HTMLElement>('#network-traffic-cell')!;
@@ -496,6 +569,103 @@ describe('NetworkPanel', () => {
     await waitDraw();
     checkRange('dnet', '12:00:11', ['4.0M', '6.0M']);
   });
+
+  it('renders full-bleed atlas panel with single canvas, dual hit zones, touch scrubbing, and detail window sync', () => {
+    const current = node('live', {
+      netOut: 3.5,
+      netIn: 8.25,
+      totalUpGB: 120,
+      totalDownGB: 340,
+    });
+    const frames = Array.from({ length: 48 }, (_, index) => ({
+      time: `12:00:${String(index).padStart(2, '0')}`,
+      up: index < 6 ? 40 : 3.5,
+      down: index < 6 ? 90 : 8.25,
+      byNode: new Map([[current.uuid, { up: index < 6 ? 40 : 3.5, down: index < 6 ? 90 : 8.25 }]]),
+    }));
+    const view = render(
+      <div id="sg-stage" data-mobile-app="false" data-mobile-overview="inline">
+        <div id="hero-stage">
+          <section id="overview-hero" data-overview-layout="atlas">
+            <NetworkPanel variant="atlas" nodes={[current]} frames={frames} theme="dark" lang="en" />
+          </section>
+        </div>
+        <DetailLiveNetCard active frames={frames} node={current} theme="dark" lang="en" />
+        <button type="button" id="outside-touch">Outside</button>
+      </div>,
+    );
+    const summary = view.container.querySelector<HTMLElement>('#summary-bar')!;
+    const cell = view.container.querySelector<HTMLElement>('#network-traffic-cell')!;
+    const upStage = view.container.querySelector<HTMLElement>('[data-network-track-stage="up"]')!;
+    const downStage = view.container.querySelector<HTMLElement>('[data-network-track-stage="down"]')!;
+    const canvas = view.container.querySelector<HTMLCanvasElement>('#net-slats-canvas')!;
+    const detail = view.container.querySelector<HTMLElement>('#detail-net-cell')!;
+    vi.spyOn(summary, 'offsetWidth', 'get').mockReturnValue(920);
+    vi.spyOn(summary, 'offsetHeight', 'get').mockReturnValue(200);
+    vi.spyOn(cell, 'offsetWidth', 'get').mockReturnValue(884);
+    vi.spyOn(upStage, 'offsetWidth', 'get').mockReturnValue(360);
+    vi.spyOn(upStage, 'offsetHeight', 'get').mockReturnValue(90);
+    vi.spyOn(downStage, 'offsetWidth', 'get').mockReturnValue(360);
+    vi.spyOn(downStage, 'offsetHeight', 'get').mockReturnValue(90);
+    vi.spyOn(detail, 'offsetWidth', 'get').mockReturnValue(312);
+    vi.spyOn(detail, 'offsetHeight', 'get').mockReturnValue(320);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === summary || this === canvas) return new DOMRect(0, 0, 920, 200);
+      if (this === upStage) return new DOMRect(18, 82, 360, 90);
+      if (this === downStage) return new DOMRect(410, 82, 360, 90);
+      return new DOMRect(0, 0, 400, 280);
+    });
+
+    act(() => flushAnimationFrames());
+
+    expect(context.clearRect).toHaveBeenCalledWith(0, 0, 920, 200);
+    expect(view.container.querySelector('#net-title-label')?.textContent).toBe('Network & Traffic');
+    expect(view.container.querySelector('#net-total-label')?.textContent).toBe('Total');
+    expect(view.container.querySelector('#net-total-val')?.textContent).toBe('460 GB');
+    expect(view.container.querySelector('#net-up-label')?.textContent).toBe('↑ Upload');
+    expect(view.container.querySelector('#net-down-label')?.textContent).toBe('↓ Download');
+    expect(view.container.querySelector('#net-up-rate')?.textContent).toBe('3.5');
+    expect(view.container.querySelector('#net-down-rate')?.textContent).toBe('8.3');
+    expect(view.container.querySelector('#net-up-total')?.textContent).toBe('↑ 120 GB');
+    expect(view.container.querySelector('#net-down-total')?.textContent).toBe('↓ 340 GB');
+    expect(view.container.querySelector('#net-up-ymax')?.textContent).toBe('50M');
+    expect(view.container.querySelector('#net-down-ymax')?.textContent).toBe('120M');
+    expect(view.container.querySelector('#net-up-xstart')?.textContent).toBe('12:00:01');
+    expect(view.container.querySelector('#net-up-xend')?.textContent).toBe('12:00:47');
+    expect(view.container.querySelector('#dnet-up-xstart')?.textContent).toBe('12:00:01');
+    expect(view.container.querySelector('#dnet-down-ymax')?.textContent).toBe('120M');
+
+    vi.spyOn(document, 'elementFromPoint').mockReturnValue(canvas);
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 140, clientY: 120 });
+    act(() => flushAnimationFrames());
+    expect(view.container.querySelectorAll('#net-unified-tip')).toHaveLength(1);
+    expect(view.container.querySelector('#net-unified-tip')?.textContent).toContain('↑');
+
+    fireEvent.pointerMove(canvas, { pointerType: 'mouse', clientX: 520, clientY: 120 });
+    act(() => flushAnimationFrames());
+    expect(view.container.querySelectorAll('#net-unified-tip')).toHaveLength(1);
+    expect(view.container.querySelector('#net-unified-tip')?.textContent).toContain('↓');
+    fireEvent.pointerLeave(canvas);
+    act(() => flushAnimationFrames());
+    expect(view.container.querySelector('#net-unified-tip')).toBeNull();
+
+    fireEvent.pointerDown(canvas, { pointerType: 'touch', clientX: 120, clientY: 125 });
+    act(() => flushAnimationFrames());
+    expect(view.container.querySelector('#net-unified-tip')?.textContent).toContain('↑');
+    fireEvent.pointerMove(canvas, { pointerType: 'touch', clientX: 500, clientY: 125 });
+    act(() => flushAnimationFrames());
+    expect(view.container.querySelector('#net-unified-tip')?.textContent).toContain('↓');
+    fireEvent.pointerUp(canvas, { pointerType: 'touch', clientX: 500, clientY: 125 });
+    act(() => flushAnimationFrames());
+    expect(view.container.querySelector('#net-unified-tip')).toBeNull();
+
+    fireEvent.pointerDown(canvas, { pointerType: 'touch', clientX: 500, clientY: 125 });
+    act(() => flushAnimationFrames());
+    expect(view.container.querySelector('#net-unified-tip')?.textContent).toContain('↓');
+    fireEvent.pointerDown(view.container.querySelector('#outside-touch')!);
+    act(() => flushAnimationFrames());
+    expect(view.container.querySelector('#net-unified-tip')).toBeNull();
+  });
 });
 
 describe('EventFeedPanel', () => {
@@ -541,6 +711,42 @@ describe('EventFeedPanel', () => {
     expect(onSelectNode).toHaveBeenCalledWith('stable', row);
     expect(row.isConnected).toBe(true);
   });
+
+  it('filters expiring events in capsule mode, toggles popover via click/Escape/outside, and selects nodes', () => {
+    const onSelectNode = vi.fn();
+    const view = render(<div id="sg-stage">
+      <EventFeedPanel variant="capsule" nodes={[node('n1')]} events={[
+        event(1, 'expiring', { nodeUuid: 'n1', days: 2, price: '$5', severity: 'warn', isAlert: true }),
+        event(2, 'offline', { nodeUuid: 'n2', severity: 'danger', isAlert: true }),
+      ]} filter="all" loggedIn={false} privateSite={false} connection="live" lang="en"
+        onFilterChange={vi.fn()} onSelectNode={onSelectNode}/>
+      <button type="button" id="outside-btn">Outside</button>
+    </div>);
+    const trigger = view.container.querySelector<HTMLButtonElement>('#event-capsule-trigger')!;
+    const popover = view.container.querySelector<HTMLElement>('#event-feed-popover')!;
+    expect(view.container.querySelector('#event-capsule-title')?.textContent).toBe('1 alert active');
+    expect(popover.dataset.open).toBe('false');
+    expect(popover.textContent).not.toContain('Expires in');
+
+    fireEvent.click(trigger);
+    expect(popover.dataset.open).toBe('true');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(popover.dataset.open).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    expect(popover.dataset.open).toBe('true');
+    fireEvent.pointerDown(view.container.querySelector('#outside-btn')!);
+    expect(popover.dataset.open).toBe('false');
+
+    fireEvent.click(trigger);
+    const row = view.container.querySelector<HTMLButtonElement>('[data-event-node="n2"]')!;
+    fireEvent.click(row);
+    expect(popover.dataset.open).toBe('false');
+    expect(onSelectNode).toHaveBeenCalledWith('n2', trigger);
+  });
 });
 
 describe('overview carousel', () => {
@@ -568,18 +774,29 @@ describe('overview carousel', () => {
 
   it('releases the carousel owner’s exact listeners, observer, animation, media, and timers', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    displayOverrides.value = {
-      ...preferences(false, true, true),
-      mobile_overview_inline: true,
-    };
-    events.value = [event(1, 'offline')];
+    const plan = createOverviewCarouselPlan({
+      showMap: false,
+      showSummary: true,
+      showEvents: true,
+      hasEvents: true,
+      labels: { map: 'Map', summary: 'Network', events: 'Events' },
+    });
+    function CarouselHost() {
+      const carousel = useOverviewCarousel({ enabled: true, mobileAppMode: false, plan });
+      return (
+        <section id="overview-hero" ref={carousel.trackRef}>
+          <div id="summary-bar" />
+          <div id="event-feed-panel" />
+        </section>
+      );
+    }
     const addTrack = vi.spyOn(HTMLElement.prototype, 'addEventListener');
     const removeTrack = vi.spyOn(HTMLElement.prototype, 'removeEventListener');
     const addWindow = vi.spyOn(window, 'addEventListener');
     const removeWindow = vi.spyOn(window, 'removeEventListener');
     const setTimeout = vi.spyOn(window, 'setTimeout');
     const clearTimeout = vi.spyOn(window, 'clearTimeout');
-    const view = render(<div id="sg-stage"><OverviewSection/></div>);
+    const view = render(<div id="sg-stage"><CarouselHost/></div>);
     const track = view.container.querySelector<HTMLElement>('#overview-hero')!;
     act(() => flushAnimationFrames());
 

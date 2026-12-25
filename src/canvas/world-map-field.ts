@@ -15,6 +15,13 @@ export interface SolarSubpoint {
   readonly subsolarLngRad: number;
 }
 
+export interface WorldMapInset {
+  readonly top: number;
+  readonly bottom: number;
+  readonly x: number;
+  readonly pitch?: number;
+}
+
 export interface PatternWavesField {
   readonly key: string;
   readonly width: number;
@@ -118,18 +125,25 @@ export function ensurePatternWavesField(
   isLight: boolean,
   showTerminator: boolean,
   nowMs = Date.now(),
+  inset?: WorldMapInset,
 ): PatternWavesField {
   const minuteBucket = showTerminator ? Math.floor(nowMs / 60_000) : 0;
-  const key = `${Math.round(width)}x${Math.round(height)}:${isLight ? 'L' : 'D'}:${showTerminator ? 'T' : 'F'}:${minuteBucket}`;
+  const insetKey = inset ? `:${inset.top},${inset.bottom},${inset.x},${inset.pitch ?? ''}` : '';
+  const key = `${Math.round(width)}x${Math.round(height)}:${isLight ? 'L' : 'D'}:${showTerminator ? 'T' : 'F'}:${minuteBucket}${insetKey}`;
   if (cachedField?.key === key) return cachedField;
 
   const mapAspect = 1024 / 473;
-  const viewAspect = width / Math.max(1, height);
-  const mapH = viewAspect > mapAspect ? height : width / mapAspect;
-  const mapW = viewAspect > mapAspect ? height * mapAspect : width;
+  const padX = inset?.x ?? 0;
+  const padTop = inset?.top ?? 0;
+  const padBottom = inset?.bottom ?? 0;
+  const availW = Math.max(1, width - padX * 2);
+  const availH = Math.max(1, height - padTop - padBottom);
+  const viewAspect = availW / availH;
+  const mapH = viewAspect > mapAspect ? availH : availW / mapAspect;
+  const mapW = viewAspect > mapAspect ? availH * mapAspect : availW;
   const mapX = (width - mapW) * 0.5;
-  const mapY = (height - mapH) * 0.5;
-  const pitch = PATTERN_WAVES.spacing;
+  const mapY = padTop + (availH - mapH) * 0.5;
+  const pitch = inset?.pitch ?? PATTERN_WAVES.spacing;
   const cols = Math.ceil(width / pitch) + 1;
   const rows = Math.ceil(height / pitch) + 1;
   const originX = Math.floor((width - cols * pitch) * 0.5);

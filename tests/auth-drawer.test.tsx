@@ -16,7 +16,6 @@ import {
 } from '../src/features/auth/loginMachine';
 import { AuthModal } from '../src/features/auth/AuthModal';
 import { ThemeDrawer } from '../src/features/drawer/ThemeDrawer';
-import { HERO_REPLAY_EVENT } from '../src/features/header/HeroWordmark';
 import { bindTactileControls } from '../src/ui/tactile';
 
 const saveSettings = vi.hoisted(() => vi.fn<typeof KomariModule.saveThemeSettings>());
@@ -508,14 +507,11 @@ describe('ThemeDrawer', () => {
     const pinnedSearch = screen.getByLabelText('筛选服务器', { selector: 'input' });
     expect(pinnedSearch.parentElement?.classList.contains('sg-input-scale-slot')).toBe(true);
     expect(pinnedSearch.parentElement?.parentElement?.dataset.slot).toBe('input-group');
-    const replay = vi.fn();
-    window.addEventListener(HERO_REPLAY_EVENT, replay, { once: true });
     fireEvent.input(title, { target: { value: 'Fleet' } });
     await vi.advanceTimersByTimeAsync(200);
     fireEvent.input(title, { target: { value: 'Fleet Pane' } });
     expect(siteSettings.peek().hero_title).toBe('Fleet Pane');
-    fireEvent.keyDown(title, { key: 'Enter' });
-    expect(replay).toHaveBeenCalledOnce();
+    expect(document.querySelector('#btn-replay-hero')).toBeNull();
     view.rerender(<ThemeDrawer {...drawerProps} open={false} />);
     await vi.advanceTimersByTimeAsync(449);
     expect(saveSettings).not.toHaveBeenCalled();

@@ -1,12 +1,30 @@
 import type { MapOverlapMode, NormalizedNode } from '../core/types';
 import { projectNode } from '../data/world-mask';
 import { clamp } from './easing';
-import { drawSlatRoundRect } from './slats';
+import { drawSlatRoundRect, fillEasedVignette } from './slats';
 import {
   ensurePatternWavesField,
   PATTERN_WAVES,
   type PatternWavesField,
+  type WorldMapInset,
 } from './world-map-field';
+
+export function fadeWorldMap(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  if (width <= 0 || height <= 0 || typeof ctx.createLinearGradient !== 'function') return;
+  const topH = Math.min(92, height * 0.28);
+  const botH = Math.min(98, height * 0.3);
+  const sideW = Math.min(148, width * 0.18);
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  try {
+    fillEasedVignette(ctx, 0, 0, 0, topH, '0, 0, 0', 0.96, 0, 0, width, topH);
+    fillEasedVignette(ctx, 0, height, 0, height - botH, '0, 0, 0', 1, 0, height - botH, width, botH);
+    fillEasedVignette(ctx, 0, 0, sideW, 0, '0, 0, 0', 0.96, 0, 0, sideW, height);
+    fillEasedVignette(ctx, width, 0, width - sideW, 0, '0, 0, 0', 0.96, width - sideW, 0, sideW, height);
+  } finally {
+    ctx.restore();
+  }
+}
 
 const SPIRAL_OFFSETS = [
   [0, 0], [1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1],
@@ -46,6 +64,8 @@ interface WorldMapRenderOptions {
   readonly selectedKeys?: ReadonlySet<string>;
   readonly keyboardKey?: string | null;
   readonly nowMs?: number;
+  readonly edgeFade?: boolean;
+  readonly atlasInset?: WorldMapInset;
 }
 
 interface ServerCell extends MapCellHit {
@@ -131,15 +151,14 @@ export function renderWorldMap(
   options: WorldMapRenderOptions,
 ): readonly MapHit[] {
   const field = ensurePatternWavesField(
-    options.width,
-    options.height,
-    options.isLight,
-    options.showTerminator,
-    options.nowMs,
+    options.width, options.height, options.isLight, options.showTerminator,
+    options.nowMs, options.atlasInset,
   );
   const { cells, hits } = assignServerCells(field, options.clusters, options.overlapMode, options.isLight);
-  drawPatternField(context, field, cells, options);
-  drawFocusRings(context, hits, options);
+  drawBackgroundField(context, field, cells, options);
+  if (options.edgeFade) fadeWorldMap(context, options.width, options.height);
+  drawServerMarkers(context, field, cells, options);
+  drawFocusRings(context, field, hits, options);
   return hits;
 }
 
@@ -212,57 +231,49 @@ function nodeStatusRgb(
   return isLight ? [86, 168, 121] : [99, 186, 137];
 }
 
-function drawPatternField(
-  context: CanvasRenderingContext2D,
-  field: PatternWavesField,
-  serverCells: ReadonlyMap<number, ServerCell>,
-  options: WorldMapRenderOptions,
+function drawBackgroundField(
+  context: CanvasRenderingContext2D, field: PatternWavesField,
+  serverCells: ReadonlyMap<number, ServerCell>, options: WorldMapRenderOptions,
 ): void {
-  const dayBase = options.isLight ? [102, 102, 116] : [192, 192, 206];
-  const nightBase = options.isLight ? [62, 62, 74] : [192, 192, 206];
-  const flatBase = options.isLight ? [68, 68, 82] : [192, 192, 206];
-  const accent = options.isLight ? [34, 34, 44] : [236, 236, 246];
-  const ocean = options.isLight ? [72, 72, 86] : [196, 196, 210];
+  const light = options.isLight;
+  const palette: Palette = {
+    dayBase: light ? [102, 102, 116] : [192, 192, 206],
+    nightBase: light ? [62, 62, 74] : [192, 192, 206],
+    flatBase: light ? [68, 68, 82] : [192, 192, 206],
+    accent: light ? [34, 34, 44] : [236, 236, 246],
+    ocean: light ? [72, 72, 86] : [196, 196, 210],
+  };
   const span = field.pitch * PATTERN_WAVES.markSize;
   for (let row = 0; row < field.rows; row += 1) {
     for (let column = 0; column < field.cols; column += 1) {
       const index = row * field.cols + column;
+      if (serverCells.has(index)) continue;
       const x = field.originX + (column + 0.5) * field.pitch;
       const y = field.originY + (row + 0.5) * field.pitch - field.lift[index]! * field.pitch;
-      const server = serverCells.get(index);
-      if (server) {
-        const highlighted = options.keyboardKey === server.cluster.key
-          || options.selectedKeys?.has(server.cluster.key) === true;
-        const mix = Math.min(1, (options.isLight ? 0 : field.emphasis[index]! * 0.08)
-          + (highlighted ? 0.22 : 0));
-        const target = options.isLight ? [24, 28, 34] : [255, 255, 255];
-        const color = server.rgb.map((channel, colorIndex) => Math.round(
-          channel + (target[colorIndex]! - channel) * mix,
-        ));
-        drawSquare(
-          context, x, y, span * 0.5 * (highlighted ? 1.05 : 1), color,
-          server.active ? 1 : 0.24,
-        );
-        continue;
-      }
-      drawFieldCell(context, field, index, x, y, span, options, {
-        dayBase, nightBase, flatBase, accent, ocean,
-      });
+      drawFieldCell(context, field, index, x, y, span, options, palette);
     }
+  }
+}
+
+function drawServerMarkers(
+  context: CanvasRenderingContext2D, field: PatternWavesField,
+  serverCells: ReadonlyMap<number, ServerCell>, options: WorldMapRenderOptions,
+): void {
+  const span = field.pitch * PATTERN_WAVES.markSize;
+  const target = options.isLight ? [24, 28, 34] : [255, 255, 255];
+  for (const server of serverCells.values()) {
+    const highlighted = options.keyboardKey === server.cluster.key || options.selectedKeys?.has(server.cluster.key) === true;
+    const mix = Math.min(1, (options.isLight ? 0 : field.emphasis[server.index]! * 0.08) + (highlighted ? 0.22 : 0));
+    const scale = options.edgeFade ? (highlighted ? 1.16 : 1.08) : (highlighted ? 1.05 : 1);
+    drawSquare(context, server.cx, server.cy, span * 0.5 * scale, mixColor(server.rgb, target, mix), server.active ? 1 : 0.24);
   }
 }
 
 type Palette = Readonly<Record<'dayBase' | 'nightBase' | 'flatBase' | 'accent' | 'ocean', readonly number[]>>;
 
 function drawFieldCell(
-  context: CanvasRenderingContext2D,
-  field: PatternWavesField,
-  index: number,
-  x: number,
-  y: number,
-  span: number,
-  options: WorldMapRenderOptions,
-  palette: Palette,
+  context: CanvasRenderingContext2D, field: PatternWavesField, index: number,
+  x: number, y: number, span: number, options: WorldMapRenderOptions, palette: Palette,
 ): void {
   const coverage = field.land[index]!;
   const day = field.dayFactor[index]!;
@@ -270,17 +281,16 @@ function drawFieldCell(
   const glow = field.termGlow[index]!;
   const emphasis = field.emphasis[index]!;
   const fade = field.fade[index]!;
+  const light = options.isLight;
   if (coverage > 0.06) {
     if (!options.showTerminator) {
-      const level = clamp(coverage * ((options.isLight ? 0.42 : 0.44) + (day - 0.5) * 0.14), 0, 0.88);
+      const level = clamp(coverage * ((light ? 0.42 : 0.44) + (day - 0.5) * 0.14), 0, 0.88);
       drawSquare(context, x, y, span * 0.5 * Math.max(Math.sqrt(level), 0.18), palette.flatBase,
-        ((options.isLight ? 0.44 : 0.32) + (options.isLight ? 0.56 : 0.68) * fade)
-          * (options.isLight ? 0.5 : 0.46));
-    } else if (options.isLight) {
+        ((light ? 0.44 : 0.32) + (light ? 0.56 : 0.68) * fade) * (light ? 0.5 : 0.46));
+    } else if (light) {
       const night = 1 - day;
       const level = clamp(coverage * (0.25 + night * 0.26 + glow * 0.44), 0, 0.88);
-      const base = palette.dayBase.map((channel, colorIndex) => channel
-        + (palette.nightBase[colorIndex]! - channel) * night);
+      const base = palette.dayBase.map((c, i) => c + (palette.nightBase[i]! - c) * night);
       drawSquare(context, x, y, span * 0.5 * Math.max(Math.sqrt(level), 0.2),
         mixColor(base, palette.accent, clamp(emphasis * 0.78)),
         (0.48 + 0.52 * fade) * clamp(0.35 + night * 0.2 + glow * 0.3, 0, 0.76));
@@ -294,9 +304,8 @@ function drawFieldCell(
   }
   const oceanFade = 0.14 + 0.86 * fade;
   if (!options.showTerminator) {
-    drawSquare(context, x, y, span * 0.11, palette.ocean,
-      oceanFade * (options.isLight ? 0.08 : 0.095), 0.008);
-  } else if (options.isLight) {
+    drawSquare(context, x, y, span * 0.11, palette.ocean, oceanFade * (light ? 0.08 : 0.095), 0.008);
+  } else if (light) {
     const night = 1 - day;
     drawSquare(context, x, y, span * 0.5 * (0.2 + night * 0.07 + glow * 0.25),
       mixColor(palette.ocean, palette.accent, clamp(emphasis * 0.72)),
@@ -313,13 +322,8 @@ function mixColor(from: readonly number[], to: readonly number[], amount: number
 }
 
 function drawSquare(
-  context: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  extent: number,
-  color: readonly number[],
-  alpha: number,
-  minimumAlpha = 0.015,
+  context: CanvasRenderingContext2D, x: number, y: number, extent: number,
+  color: readonly number[], alpha: number, minimumAlpha = 0.015,
 ): void {
   if (alpha < minimumAlpha) return;
   context.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},${alpha.toFixed(3)})`;
@@ -337,11 +341,10 @@ function drawSquare(
 }
 
 function drawFocusRings(
-  context: CanvasRenderingContext2D,
-  hits: readonly MapHit[],
-  options: WorldMapRenderOptions,
+  context: CanvasRenderingContext2D, field: PatternWavesField,
+  hits: readonly MapHit[], options: WorldMapRenderOptions,
 ): void {
-  const span = PATTERN_WAVES.spacing * PATTERN_WAVES.markSize;
+  const span = field.pitch * PATTERN_WAVES.markSize;
   for (const hit of hits) {
     if (options.keyboardKey !== hit.cluster.key && !options.selectedKeys?.has(hit.cluster.key)) continue;
     const xs = hit.cells.flatMap((cell) => [cell.cx - span * 0.5, cell.cx + span * 0.5]);
@@ -363,28 +366,19 @@ function drawFocusRings(
 }
 
 export function hitTestMapCluster(
-  hits: readonly MapHit[],
-  x: number,
-  y: number,
-  radius = 12,
+  hits: readonly MapHit[], x: number, y: number, radius = 12,
 ): MapCluster | null {
   let match: MapCluster | null = null;
   let nearest = radius;
   for (const hit of hits) for (const cell of hit.cells) {
     const distance = Math.hypot(x - cell.cx, y - cell.cy);
-    if (distance < nearest) {
-      nearest = distance;
-      match = hit.cluster;
-    }
+    if (distance < nearest) { nearest = distance; match = hit.cluster; }
   }
   return match;
 }
 
 export function hitTestMapTouch(
-  hits: readonly MapHit[],
-  x: number,
-  y: number,
-  radius = 24,
+  hits: readonly MapHit[], x: number, y: number, radius = 24,
 ): readonly MapCluster[] | null {
   const matches = hits.flatMap((hit) => {
     const distance = Math.min(...hit.cells.map((cell) => Math.hypot(x - cell.cx, y - cell.cy)));

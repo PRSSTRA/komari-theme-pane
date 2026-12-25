@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'preact/compat';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createGlobalLoader, type GlobalLoader } from './canvas/loading-controller';
+import { getVisibleAlertEvents } from './core/events';
 import type { LoadHistory, PingHistory } from './core/history';
 import { bilingual } from './core/i18n';
 import { saveFeaturedNodes } from './core/featured-nodes';
@@ -17,6 +18,7 @@ import {
   dispose,
   group,
   effectiveSettings,
+  events,
   historyOverride,
   lang,
   liveNetworkFrames,
@@ -35,7 +37,6 @@ import {
 } from './core/store';
 import type { DevPreviewBridge, MapOverlapMode } from './core/types';
 import { AuthModal } from './features/auth/AuthModal';
-import { HeroWordmark } from './features/header/HeroWordmark';
 import { Navbar } from './features/header/Navbar';
 import { prepareSiteNotice, SiteNotice } from './features/header/SiteNotice';
 import { ToolbarControls } from './features/header/ToolbarControls';
@@ -86,12 +87,15 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
   const [detailInvoker, setDetailInvoker] = useState<HTMLElement | null>(null);
   const [mobileTab, setMobileTab] = useState<'nodes' | 'overview'>('nodes');
   const [overlapMode, setOverlapMode] = useState<MapOverlapMode>(initialOverlapMode);
-  const [wordmarkReveal, setWordmarkReveal] = useState<{ leadMs: number }>();
   const settings = effectiveSettings.value;
   const modal = activeModal.value;
   const selectedNode = nodes.value.find((node) => node.uuid === selectedNodeId.value) ?? null;
   const overviewMode = settings.mobile_overview_inline ? 'inline' : 'tab';
-  const hasOverview = settings.show_world_map || settings.show_summary_bar || settings.show_event_feed;
+  const hasVisibleAlerts = getVisibleAlertEvents(events.value, loggedIn.value === true, privateSite.value).length > 0;
+  const hasOverview = settings.show_world_map || settings.show_summary_bar
+    || (settings.show_event_feed && hasVisibleAlerts);
+  const atlasHero = (settings.show_world_map || settings.show_summary_bar)
+    && !(mobileAppMode.value && overviewMode === 'tab' && mobileTab === 'nodes');
   const privateLocked = privateSite.value && !loggedIn.value;
   const noticeText = siteSettings.value.site_notice;
   const notice = useMemo(() => prepareSiteNotice(noticeText), [noticeText]);
@@ -140,13 +144,10 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     const dock = document.getElementById('mobile-dock');
     const tip = document.getElementById('sg-tooltip');
     if (!stage || !overlay || !tip) return;
-    let revealed = false;
     const finishHomepageReveal = (animate: boolean): void => {
       void loader.hide({ onReveal: (mode) => {
         setStartupPending(false);
-        if (!animate || !mode && revealed) return;
-        revealed = true;
-        setWordmarkReveal({ leadMs: mode === 'fast' ? 60 : mode === 'standard' ? 130 : 0 });
+        if (!animate || !mode) return;
       } });
     };
     finishRevealRef.current = finishHomepageReveal;
@@ -250,14 +251,14 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       data-mobile-overview={overviewMode}
       data-overview-carousel="false"
       data-hero-wordmark={String(settings.show_hero_wordmark)}
+      data-atlas-hero={String(atlasHero)}
       class="km-layout flex flex-col"
     >
       <Navbar onOpenManaged={openDrawer} onOpenAuth={openAuth} />
       <main class="km-main flex w-full flex-1 flex-col gap-4 px-5 pb-5 pt-1 sm:px-7">
         <div id="hero-stage" class="relative isolate w-full">
-          <HeroWordmark overlap={mobileAppMode.value || hasOverview} deferEntrance reveal={wordmarkReveal} />
-          <SiteNotice notice={notice} />
           <OverviewSection overlapMode={overlapMode} onOpenDetail={openNode} />
+          <SiteNotice notice={notice} />
         </div>
         <section id="nodes-panel" data-slot="panel" class="glass-panel relative isolate z-20 flex w-full flex-col rounded-lg">
           <div id="toolbar-section" class="relative z-20 flex flex-col gap-2.5 px-4 pb-3 pt-3.5 md:flex-row md:flex-wrap md:items-center">

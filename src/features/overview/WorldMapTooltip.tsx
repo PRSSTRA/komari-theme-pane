@@ -3,6 +3,7 @@ import { formatCityName, formatRate, nodeStatusColor } from '../../core/format';
 import { bilingual, t } from '../../core/i18n';
 import { sortNodesBySeverity } from '../../canvas/world-map-renderer';
 import { FlagBadge } from '../../data/flags';
+import { Icon } from '../../ui/icons';
 import { useLayoutEffect, useRef } from 'preact/hooks';
 
 interface ScrollSnapshot {
@@ -81,17 +82,12 @@ export function WorldMapTooltip({ nodes, lang, interactive, touchMode, onSelect 
   return <>
     {multi && <div class="mb-1.5 flex items-center justify-between gap-2 pb-0.5">
       <div class="flex items-center gap-1.5 font-medium">
-        {sameRegion ? <FlagBadge region={sorted[0]!.region} size="sm"/> : <svg
-          data-map-cluster-globe class="h-3.5 w-3.5 shrink-0"
-          style={{ color: 'var(--muted-foreground)' }} viewBox="0 0 24 24" fill="none"
-          stroke="currentColor" stroke-width="1.85" stroke-linecap="round"
-          stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="10"/><path d="M2 12h20"/>
-          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
-        </svg>}
+        {sameRegion ? <FlagBadge region={sorted[0]!.region} size="sm"/> : <span data-map-cluster-globe class="inline-flex shrink-0 text-muted-foreground">
+          <Icon name="globe" class="h-3.5 w-3.5"/>
+        </span>}
         <span>{city}</span>
       </div>
-      <span class="mono-num text-[10px]" style={{ color: 'var(--muted-foreground)' }}>
+      <span class="mono-num text-[10px] text-muted-foreground">
         {sorted.filter((node) => node.online).length}/{sorted.length} {t(lang, 'online')}
       </span>
     </div>}
@@ -104,7 +100,7 @@ export function WorldMapTooltip({ nodes, lang, interactive, touchMode, onSelect 
             {!sameRegion && <FlagBadge region={node.region} size="sm"/>}
             <span class="truncate font-medium">{node.name}</span>
           </span>
-          <span class="mono-num shrink-0 text-[10px]" style={{ color: 'var(--muted-foreground)' }}>
+          <span class="mono-num shrink-0 text-[10px] text-muted-foreground">
             {node.online ? `${node.cpu.toFixed(0)}%` : t(lang, 'offline')}
           </span>
         </> : <>
@@ -116,8 +112,7 @@ export function WorldMapTooltip({ nodes, lang, interactive, touchMode, onSelect 
             <span data-map-status class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]"
               style={{ background: nodeStatusColor(node) }}/>
           </span>
-          <span class="mt-1.5 flex items-center justify-between mono-num text-[10.5px]"
-            style={{ color: 'var(--muted-foreground)' }}>
+          <span class="mt-1.5 flex items-center justify-between mono-num text-[10.5px] text-muted-foreground">
             <span>CPU {node.online ? `${node.cpu.toFixed(1)}%` : '—'}</span>
             <span>↑ {node.online ? formatRate(node.netOut) : '0 B/s'}</span>
           </span>

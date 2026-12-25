@@ -8,6 +8,7 @@ import {
   bootstrap,
   detailRouteMissing,
   displayOverrides,
+  events,
   historyOverride,
   connection,
   lastSyncAt,
@@ -154,8 +155,11 @@ describe('App integration', () => {
     expect(panel.querySelector('#toolbar-section > div:first-child > #group-tabs')?.textContent).toContain('1');
     expect(panel.querySelector('#toolbar-section + p#detail-route-status[role="status"] + #nodes-container')).not.toBeNull();
     expect(panel.querySelector(':scope > #nodes-container.km-node-display .km-node-card')).not.toBeNull();
-    expect(view.container.querySelector('#hero-stage > #hero-wordmark-wrap + #notice-bar + #overview-hero')).not.toBeNull();
-    expect(view.container.querySelector('#hero-wordmark-wrap')?.getAttribute('data-overlap')).toBe('false');
+    expect(view.container.querySelector('.km-navbar #navbar-brand #hero-wordmark')).not.toBeNull();
+    expect(view.container.querySelector('.km-navbar .km-navbar-controls > #probe-status-root')).not.toBeNull();
+    expect(view.container.querySelector('#hero-wordmark-wrap')).toBeNull();
+    expect(view.container.querySelector('#hero-stage > #overview-hero')).not.toBeNull();
+    expect(view.container.querySelector('#hero-stage > #overview-hero ~ #notice-bar')).not.toBeNull();
     expect(screen.getByText('Fleet ready')).not.toBeNull();
     expect(view.container.querySelector('#detail-modal:not([open]) > #detail-dialog')?.childElementCount).toBe(0);
     expect(view.container.querySelector('#managed-drawer:not([open]) > #managed-drawer-panel')).not.toBeNull();
@@ -661,12 +665,27 @@ describe('App integration', () => {
     expect(total()).toBe(before);
   });
 
-  it('keeps the original wordmark overlap treatment when both the notice and overview are visible', () => {
+  it('keeps the notice below the overview when alerts are visible and hides empty event overview', () => {
     displayOverrides.value = { ...displayOverrides.value, show_event_feed: true };
     const { container } = render(<App bootstrapApp={async () => false} />);
-    const wrapper = container.querySelector('#hero-stage > #hero-wordmark-wrap');
-    expect(wrapper?.getAttribute('data-overlap')).toBe('true');
-    expect(container.querySelector('#notice-bar + #overview-hero > #event-feed-panel')).not.toBeNull();
+    expect(container.querySelector('#hero-wordmark-wrap')).toBeNull();
+    expect(container.querySelector('#event-feed-panel')).toBeNull();
+    expect(container.querySelector('#overview-hero')?.className).toContain('hidden');
+
+    act(() => {
+      events.value = [{
+        id: 1,
+        nodeUuid: 'node-a',
+        nodeName: 'Tokyo Edge',
+        region: 'JP',
+        type: 'offline',
+        severity: 'danger',
+        isAlert: true,
+        timeStr: '12:00:00',
+      }];
+    });
+    expect(container.querySelector('#overview-hero > #event-feed-panel')).not.toBeNull();
+    expect(container.querySelector('#overview-hero ~ #notice-bar')).not.toBeNull();
     expect(screen.getByText('Fleet ready')).not.toBeNull();
   });
 
