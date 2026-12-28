@@ -3,13 +3,14 @@ import { FlagBadge } from '../../data/flags';
 import {
   formatCapacity,
   formatPriceLabel,
-  formatRate,
+  formatRateParts,
   formatTrafficGB,
   formatUptime,
   toneColor,
 } from '../../core/format';
 import { isNodeFeatured } from '../../core/nodes';
 import type { DisplayPreferences, LangCode, NormalizedNode } from '../../core/types';
+import { Icon, type IconName } from '../../ui/icons';
 import { Tag } from '../../ui/primitives';
 import { PinnedNodeBadge } from './PinnedNodeBadge';
 import { unpinFeaturedNode } from '../../core/featured-nodes';
@@ -18,7 +19,6 @@ import {
   expireToneClass,
   hasBillingInfo,
   metricValueColor,
-  NodeBilling,
   PinSaveStatus,
   ratioPercent,
   statusToneClass,
@@ -85,40 +85,37 @@ interface CardTrafficProps {
   en: boolean;
 }
 
+function TrafficLane({ node, showTotal, en, upload }: Pick<CardTrafficProps, 'node' | 'showTotal' | 'en'> & { upload: boolean }) {
+  const rate = node.online ? formatRateParts(upload ? node.netOut : node.netIn) : null;
+  return (
+    <div class="sg-traffic-live">
+      <span class="sg-stat-label">
+        <Icon name={upload ? 'arrow-up' : 'arrow-down'} />
+        {upload ? (en ? 'Upload' : '上传速率') : (en ? 'Download' : '下载速率')}
+      </span>
+      <strong class="sg-traffic-live-val mono-num" data-m-up={upload || undefined} data-m-down={!upload || undefined}>
+        {rate ? <>{rate.value}<small> {rate.unit}</small></> : '—'}
+      </strong>
+      {showTotal && (
+        <span class="sg-traffic-total">
+          {en ? 'Total' : '累计'}
+          <span class="mono-num" data-m-totup={upload || undefined} data-m-totdown={!upload || undefined}>
+            {formatTrafficGB(upload ? node.totalUpGB : node.totalDownGB)}
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
 function CardTraffic({ node, showTotal, showQuota, quotaPercent, en }: CardTrafficProps) {
-  const online = node.online === true;
-  const upText = online ? formatRate(node.netOut) : '—';
-  const downText = online ? formatRate(node.netIn) : '—';
   const clamped = clampPercent(quotaPercent);
   return (
     <div class="sg-stat-tile sg-card-traffic">
-      <div class="sg-traffic-live mono-num">
-        <span class="sg-traffic-pair">
-          <span class="sg-dir-arrow" aria-hidden="true">↑</span>
-          <strong data-m-up class={`sg-traffic-live-val ${online ? '' : 'sg-traffic-offline'}`}>
-            {upText}
-          </strong>
-        </span>
-        <span class="sg-traffic-pair">
-          <span class="sg-dir-arrow" aria-hidden="true">↓</span>
-          <strong data-m-down class={`sg-traffic-live-val ${online ? '' : 'sg-traffic-offline'}`}>
-            {downText}
-          </strong>
-        </span>
+      <div class="sg-traffic-grid">
+        <TrafficLane node={node} showTotal={showTotal} en={en} upload />
+        <TrafficLane node={node} showTotal={showTotal} en={en} upload={false} />
       </div>
-
-      {showTotal && (
-        <div class="sg-traffic-total mono-num">
-          <span class="sg-traffic-pair">
-            <span class="sg-dir-arrow" aria-hidden="true">↑</span>
-            <span data-m-totup>{formatTrafficGB(node.totalUpGB)}</span>
-          </span>
-          <span class="sg-traffic-pair">
-            <span class="sg-dir-arrow" aria-hidden="true">↓</span>
-            <span data-m-totdown>{formatTrafficGB(node.totalDownGB)}</span>
-          </span>
-        </div>
-      )}
 
       {showQuota && (
         <div class="sg-card-quota">
@@ -169,84 +166,49 @@ interface CardExtProps {
   lang: LangCode;
 }
 
-function LoadInlineTile({ node, en }: { node: NormalizedNode; en: boolean }) {
-  if (node.temp <= 0) {
-    return (
-      <div class="sg-stat-tile sg-stat-tile-inline">
-        <span class="sg-stat-label">{en ? 'Load' : '负载'}</span>
-        <span data-m-load class="sg-stat-val mono-num">{node.load.toFixed(2)}</span>
-      </div>
-    );
-  }
-  return (
-    <div class="sg-stat-tile sg-stat-tile-inline">
-      <span class="sg-stat-pair">
-        <span class="sg-stat-label">{en ? 'Load' : '负载'}</span>
-        <span data-m-load class="sg-stat-val mono-num">{node.load.toFixed(2)}</span>
-      </span>
-      <span class="sg-stat-pair">
-        <span class="sg-stat-label">{en ? 'Temp' : '温度'}</span>
-        <span data-m-temp class="sg-stat-val mono-num" style={{ color: tempValueColor(node.temp) }}>
-          {node.temp.toFixed(0)}°C
-        </span>
-      </span>
-    </div>
-  );
+function StatLabel({ icon, text }: { icon: IconName; text: string }) {
+  return <dt class="sg-stat-label"><Icon name={icon} />{text}</dt>;
 }
 
-function LoadStackTile({ node, en }: { node: NormalizedNode; en: boolean }) {
+function LoadTile({ node, en }: { node: NormalizedNode; en: boolean }) {
   return (
-    <div class="sg-stat-tile sg-stat-tile-stack">
-      <span class="sg-stat-label">
-        {node.temp > 0 ? (en ? 'Load & Temp' : '负载与温度') : (en ? 'Load' : '负载')}
-      </span>
-      <div class="sg-stat-rows">
-        <div class="sg-stat-row">
-          <span class="sg-stat-key">{en ? 'Load' : '负载'}</span>
-          <span data-m-load class="sg-stat-val mono-num">{node.load.toFixed(2)}</span>
+    <dl class="sg-stat-tile">
+      <div>
+        <StatLabel icon="pulse" text={en ? 'Load' : '负载'} />
+        <dd data-m-load class="mono-num">{node.load.toFixed(2)}</dd>
+      </div>
+      {node.temp > 0 && (
+        <div>
+          <StatLabel icon="temperature" text={en ? 'Temp' : '温度'} />
+          <dd data-m-temp class="mono-num" style={{ color: tempValueColor(node.temp) }}>{node.temp.toFixed(0)}°C</dd>
         </div>
-        {node.temp > 0 && (
-          <div class="sg-stat-row">
-            <span class="sg-stat-key">{en ? 'Temp' : '温度'}</span>
-            <span data-m-temp class="sg-stat-val mono-num" style={{ color: tempValueColor(node.temp) }}>
-              {node.temp.toFixed(0)}°C
-            </span>
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+    </dl>
   );
 }
 
-function BillingStackTile({ node, lang, en }: { node: NormalizedNode; lang: LangCode; en: boolean }) {
+function BillingTile({ node, lang }: { node: NormalizedNode; lang: LangCode }) {
   const primary = node.price || node.billingAmount;
-  const hasSecondary = Boolean(node.billingAmount && node.billingAmount !== primary);
   return (
-    <div class="sg-stat-tile sg-stat-tile-stack">
-      <span class="sg-stat-label">
-        {node.expireDays !== null && primary
-          ? (en ? 'Billing & Expiry' : '费用与到期')
-          : (en ? 'Billing' : '费用')}
-      </span>
-      <div class="sg-stat-rows">
-        {primary && (
-          <div class="sg-stat-billing-price mono-num">
-            <span data-billing-price class="sg-stat-val">{formatPriceLabel(primary, lang)}</span>
-            {hasSecondary && (
-              <span data-billing-amount class="sg-stat-sub">{formatPriceLabel(node.billingAmount, lang)}</span>
-            )}
-          </div>
-        )}
-        {node.expireDays !== null && (
-          <div class="sg-stat-row">
-            <span class="sg-stat-key">{en ? 'Left' : '剩余'}</span>
-            <span data-expire-days class={`sg-expire-pill rounded-sm mono-num ${expireToneClass(node.expireDays)}`}>
-              {node.expireDays}d
-            </span>
-          </div>
-        )}
-      </div>
-    </div>
+    <dl class="sg-stat-tile">
+      {primary && (
+        <div>
+          <StatLabel icon="payment" text={lang === 'en' ? 'Amount' : '金额'} />
+          <dd data-billing-price class="mono-num">{formatPriceLabel(primary, lang)}</dd>
+          {node.billingAmount && node.billingAmount !== primary && (
+            <dd data-billing-amount class="mono-num">{formatPriceLabel(node.billingAmount, lang)}</dd>
+          )}
+        </div>
+      )}
+      {node.expireDays !== null && (
+        <div>
+          <StatLabel icon="calendar" text={lang === 'en' ? 'Left' : '剩余'} />
+          <dd data-expire-days class={`sg-expire-pill rounded-sm mono-num ${expireToneClass(node.expireDays)}`}>
+            {node.expireDays}d
+          </dd>
+        </div>
+      )}
+    </dl>
   );
 }
 
@@ -258,19 +220,8 @@ function CardExt({ node, showTags, showLoad, showBilling, maxTags, lang }: CardE
     <div class="sg-card-ext">
       {showStats && (
         <div class="sg-card-stats" data-cols={bothStats ? '2' : '1'}>
-          {bothStats ? (
-            <>
-              <LoadStackTile node={node} en={en} />
-              <BillingStackTile node={node} lang={lang} en={en} />
-            </>
-          ) : showLoad ? (
-            <LoadInlineTile node={node} en={en} />
-          ) : (
-            <div class="sg-stat-tile sg-stat-tile-inline">
-              <span class="sg-stat-label">{en ? 'Billing' : '费用'}</span>
-              <NodeBilling node={node} lang={lang} class="sg-card-billing mono-num" pillExpire />
-            </div>
-          )}
+          {showLoad && <LoadTile node={node} en={en} />}
+          {showBilling && <BillingTile node={node} lang={lang} />}
         </div>
       )}
       {showTags && (

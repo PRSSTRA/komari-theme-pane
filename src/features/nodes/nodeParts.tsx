@@ -41,12 +41,10 @@ export function NodeBilling({
   node,
   lang,
   class: className = 'text-muted-foreground',
-  pillExpire = false,
 }: {
   node: NormalizedNode;
   lang: LangCode;
   class?: string;
-  pillExpire?: boolean;
 }) {
   const primary = node.price || node.billingAmount;
   const expireTone = node.expireDays !== null ? expireToneClass(node.expireDays) : '';
@@ -57,10 +55,7 @@ export function NodeBilling({
         <span data-billing-amount>{formatPriceLabel(node.billingAmount, lang)}</span>
       )}
       {node.expireDays !== null && (
-        <span
-          data-expire-days
-          class={pillExpire ? `sg-expire-pill rounded-sm ${expireTone}` : expireTone}
-        >
+        <span data-expire-days class={expireTone}>
           {node.expireDays}d
         </span>
       )}

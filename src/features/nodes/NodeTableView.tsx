@@ -32,13 +32,7 @@ export interface NodeTableViewProps {
   onUnpin?: (nodeId: string) => void;
 }
 
-interface Column {
-  min: number;
-  track: string;
-}
-
 interface ListMeterCellProps {
-  shortLabel: string;
   ariaLabel: string;
   metric: 'cpu' | 'ram' | 'disk';
   value: string;
@@ -46,10 +40,10 @@ interface ListMeterCellProps {
   online: boolean;
 }
 
-function ListMeterCell({ shortLabel, ariaLabel, metric, value, percent, online }: ListMeterCellProps) {
+function ListMeterCell({ ariaLabel, metric, value, percent, online }: ListMeterCellProps) {
   const width = online ? clampPercent(percent) : 0;
   return (
-    <div role="cell" class={`sg-list-cell-meter sg-list-cell-${metric} mono-num`}>
+    <div role="cell" class="sg-list-cell-meter mono-num">
       <div class="sg-list-meter-bar">
         <div
           role="progressbar"
@@ -68,16 +62,9 @@ function ListMeterCell({ shortLabel, ariaLabel, metric, value, percent, online }
           />
         </div>
       </div>
-      <div class="sg-list-meter-head">
-        <span class="sg-list-mobile-k" aria-hidden="true">{shortLabel}</span>
-        <span
-          data-m-val={metric}
-          class="sg-metric-val"
-          style={{ color: metricValueColor(online, width) }}
-        >
-          {value}
-        </span>
-      </div>
+      <span data-m-val={metric} class="sg-metric-val" style={{ color: metricValueColor(online, width) }}>
+        {value}
+      </span>
     </div>
   );
 }
@@ -95,37 +82,38 @@ export function NodeTableView({
   const roomy = settings.card_density === 'roomy';
   const maxTags = compact ? 2 : roomy ? 4 : 3;
   const showBilling = loggedIn === true && settings.show_pricing;
-  const columns: Column[] = [
-    { min: 210, track: 'minmax(210px, 1.55fr)' },
-    { min: 98, track: 'minmax(98px, 108px)' },
-    { min: 92, track: 'minmax(92px, 102px)' },
-    { min: 92, track: 'minmax(92px, 102px)' },
-    { min: 118, track: 'minmax(118px, 0.85fr)' },
+  const columns = [
+    'minmax(min(210px, 45cqi), 1.55fr)',
+    'minmax(98px, 108px)',
+    'repeat(2, minmax(92px, 102px))',
+    'minmax(118px, 0.85fr)',
   ];
-  if (settings.show_total_traffic) columns.push({ min: 108, track: 'minmax(108px, 0.8fr)' });
-  if (settings.show_traffic_bar) columns.push({ min: 104, track: 'minmax(104px, 0.82fr)' });
-  if (settings.show_load_temp) columns.push({ min: 82, track: 'minmax(82px, 0.65fr)' });
-  columns.push(showBilling
-    ? { min: 112, track: 'minmax(112px, 0.8fr)' }
-    : { min: 76, track: 'minmax(76px, 0.56fr)' });
-  const gridColumns = columns.map(({ track }) => track).join(' ');
-  const minWidth = columns.reduce((total, { min }) => total + min, 44 + (columns.length - 1) * 14);
+  if (settings.show_total_traffic) columns.push('minmax(108px, 0.8fr)');
+  if (settings.show_traffic_bar) columns.push('minmax(104px, 0.82fr)');
+  if (settings.show_load_temp) columns.push('minmax(82px, 0.65fr)');
+  columns.push(showBilling ? 'minmax(112px, 0.8fr)' : 'minmax(76px, 0.56fr)');
   const en = lang === 'en';
 
   return (
     <div class="sg-wide-list-shell" data-density={settings.card_density}>
       <PinSaveStatus lang={lang} class="empty:hidden px-1 pb-2 text-xs text-(--sg-danger)" />
-      <div data-slot="table-container" class="sg-wide-list-scroll sg-scroll-thin">
+      <div
+        data-slot="table-container"
+        class="sg-wide-list-scroll sg-scroll-thin"
+        role="region"
+        aria-label={en ? 'Node list' : '节点列表'}
+        tabIndex={0}
+      >
         <div
           data-slot="table"
           role="table"
           aria-label={en ? 'Nodes' : '节点'}
           class="km-ui-table sg-wide-list text-left text-xs"
-          style={{ minWidth: `${minWidth}px`, '--sg-table-cols': gridColumns }}
+          style={{ '--sg-table-cols': columns.join(' ') }}
         >
           <div data-slot="table-header" role="rowgroup">
             <div role="row" class="sg-list-header">
-              <div role="columnheader" class="min-w-0">{en ? 'Node / Region' : '节点 / 区域'}</div>
+              <div role="columnheader" class="sg-list-sticky">{en ? 'Node / Region' : '节点 / 区域'}</div>
               <div role="columnheader" class="min-w-0">CPU</div>
               <div role="columnheader" class="min-w-0">{en ? 'RAM' : '内存'}</div>
               <div role="columnheader" class="min-w-0">{en ? 'Disk' : '磁盘'}</div>
@@ -174,7 +162,8 @@ export function NodeTableView({
                   onClick={(event) => onOpenDetail(node.uuid, event.currentTarget)}
                   onKeyDown={(event) => activateNodeFromKeyboard(event, node.uuid, onOpenDetail)}
                 >
-                  <div role="cell" class="sg-list-cell-id">
+                  <div role="rowheader" class="sg-list-sticky sg-list-cell-id">
+                    <span aria-hidden="true" class="sg-list-id-surface bg-card" />
                     <div class="sg-list-id-top">
                       <span
                         data-m-dot=""
@@ -183,7 +172,7 @@ export function NodeTableView({
                         style={{ background: nodeStatusColor(node) }}
                       />
                       <FlagBadge region={node.region} size="md" unsetLabel={en ? 'Region unset' : '未设置地区'} />
-                      <span class="sg-list-name">{node.name}</span>
+                      <span class="sg-list-name" title={node.name}>{node.name}</span>
                       {isNodeFeatured(node, featuredNodes) && (
                         <PinnedNodeBadge node={node} lang={lang} loggedIn={loggedIn} onUnpin={onUnpin} />
                       )}
@@ -192,7 +181,6 @@ export function NodeTableView({
                   </div>
 
                   <ListMeterCell
-                    shortLabel="CPU"
                     ariaLabel={`${node.name} CPU`}
                     metric="cpu"
                     value={online ? `${node.cpu.toFixed(1)}%` : '—'}
@@ -200,7 +188,6 @@ export function NodeTableView({
                     online={online}
                   />
                   <ListMeterCell
-                    shortLabel={en ? 'RAM' : '内存'}
                     ariaLabel={`${node.name} RAM`}
                     metric="ram"
                     value={online && node.ramTotal > 0 ? `${ramPercent.toFixed(0)}%` : '—'}
@@ -208,7 +195,6 @@ export function NodeTableView({
                     online={online}
                   />
                   <ListMeterCell
-                    shortLabel={en ? 'Disk' : '磁盘'}
                     ariaLabel={`${node.name} Disk`}
                     metric="disk"
                     value={online && node.hasTelemetry && node.diskTotal > 0 ? `${diskPercent.toFixed(0)}%` : '—'}
@@ -217,9 +203,8 @@ export function NodeTableView({
                   />
 
                   <div role="cell" class="sg-list-cell-right sg-list-cell-rate mono-num">
-                    <span class="sg-list-mobile-k" aria-hidden="true">{en ? 'Live Speed' : '实时速率'}</span>
                     {online ? (
-                      <div class="sg-list-rate-pair">
+                      <>
                         <div class="sg-rate-line">
                           <span class="sg-dir-arrow" aria-hidden="true">↑</span>
                           <span data-m-up>{up.value}</span>
@@ -230,7 +215,7 @@ export function NodeTableView({
                           <span data-m-down>{down.value}</span>
                           <span data-m-down-unit class="text-(--sg-subtle-fg)">{down.unit}</span>
                         </div>
-                      </div>
+                      </>
                     ) : (
                       <div class="sg-rate-line text-(--sg-subtle-fg)">
                         <span data-m-up>—</span>
@@ -241,7 +226,6 @@ export function NodeTableView({
 
                   {settings.show_total_traffic && (
                     <div role="cell" class="sg-list-cell-right sg-list-cell-total mono-num">
-                      <span class="sg-list-mobile-k" aria-hidden="true">{en ? 'Total Traffic' : '累计流量'}</span>
                       <div class="sg-traffic-line">
                         <span class="sg-dir-arrow" aria-hidden="true">↑</span>
                         <span data-m-totup>{totalUp.value}</span>
@@ -257,7 +241,6 @@ export function NodeTableView({
 
                   {settings.show_traffic_bar && (
                     <div role="cell" class="sg-list-cell-right sg-list-cell-quota mono-num">
-                      <span class="sg-list-mobile-k" aria-hidden="true">{en ? 'Monthly Quota' : '月流量'}</span>
                       <div class="truncate" style={{ color: quota.hasQuota && quota.percent >= 70 ? toneColor(quota.percent) : undefined }}>
                         {quota.value}
                       </div>
@@ -285,7 +268,6 @@ export function NodeTableView({
 
                   {settings.show_load_temp && (
                     <div role="cell" class="sg-list-cell-right sg-list-cell-load mono-num">
-                      <span class="sg-list-mobile-k" aria-hidden="true">{en ? 'Load / Temp' : '负载 / 温度'}</span>
                       <div data-m-load class={online ? '' : 'text-(--sg-subtle-fg)'}>
                         {online ? node.load.toFixed(2) : '—'}
                       </div>
