@@ -58,7 +58,7 @@ export function prepareSiteNotice(source: string, owner: Document = document): N
 
 export function SiteNotice({ notice }: { notice: NoticeContent | null }) {
   return (
-    <div id="notice-bar" data-slot="panel" class={`sg-notice-bar glass-panel relative z-10 ${notice ? 'flex' : 'hidden'} items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-xs`}>
+    <div id="notice-bar" data-slot="panel" class={`sg-notice-bar glass-panel relative z-10 ${notice ? 'flex' : 'hidden'} items-center justify-between gap-3 rounded-lg px-4 py-3 text-xs`}>
       <div class="flex min-w-0 items-center gap-2">
         <Icon name="megaphone" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         {notice?.html

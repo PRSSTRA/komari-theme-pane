@@ -22,7 +22,7 @@ const themeOptions = [
 ] as const;
 
 const navButton = 'rounded-lg cursor-pointer border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
-const labeledNavButton = `sg-desktop-only-nav sg-nav-icon-btn ${navButton} h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium`;
+const labeledNavButton = `sg-desktop-only-nav sg-nav-icon-btn ${navButton} h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap px-3 text-xs font-medium`;
 
 /**
  * Cumulative collapse steps, cheapest first: 1 button labels, 2 theme tabs, 3 probe details,
@@ -125,19 +125,19 @@ export function Navbar({ probe, onOpenManaged, onOpenAuth, onSelectNode }: Navba
   const adminLabel = isZh ? 'Komari 管理后台' : 'Komari Admin';
 
   return (
-    <header ref={headerRef} data-nav-compact="0" class="km-navbar relative z-30 flex w-full flex-nowrap items-center justify-between gap-2 px-5 pt-4 sm:px-7">
+    <header ref={headerRef} data-nav-compact="0" class="km-navbar relative z-30 flex w-full flex-nowrap items-center justify-between gap-3 px-4 pt-4 sm:px-6">
       <NavbarBrand />
-      <div ref={controlsRef} class="km-navbar-controls ml-auto flex flex-nowrap items-center justify-end gap-2 sm:gap-2.5">
+      <div ref={controlsRef} class="km-navbar-controls ml-auto flex flex-nowrap items-center justify-end gap-2">
         {probe === undefined ? <ProbeStatusPopover onSelectNode={onSelectNode} /> : probe}
         <div id="theme-tabs" data-slot="tabs-list" data-variant="default" role="tablist"
           aria-label={isZh ? '外观主题' : 'Appearance theme'}
-          class="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg bg-muted p-[3px]">
+          class="sg-nav-group-start inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-muted p-1">
           {themeOptions.map(({ value, icon, zh, en }) => {
             const label = isZh ? zh : en;
             const selected = appearance.value === value;
             return <button key={value} type="button" role="tab" data-slot="tabs-trigger" data-appearance={value}
               data-active={String(selected)} aria-selected={selected} aria-label={label} title={label} data-tooltip={label}
-              class="inline-flex h-full cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) px-2.5 text-xs"
+              class="inline-flex h-full cursor-pointer items-center justify-center gap-2 rounded-sm border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) px-2 text-xs"
               onClick={() => setAppearance(value)}>
               <Icon name={icon} class="h-3.5 w-3.5" />
             </button>;
@@ -156,7 +156,7 @@ export function Navbar({ probe, onOpenManaged, onOpenAuth, onSelectNode }: Navba
           id="btn-lang" tactile="tap" data-slot="button" data-variant="outline"
           data-tooltip="切换语言 / Switch Language" title="切换语言 / Switch Language"
           aria-label="切换语言 / Switch Language"
-          class={`${navButton} inline-flex h-9 min-w-[38px] shrink-0 items-center justify-center whitespace-nowrap px-3 text-xs font-medium`}
+          class={`${navButton} inline-flex h-9 min-w-9 shrink-0 items-center justify-center whitespace-nowrap px-2 text-xs font-medium`}
           onClick={() => setLanguage(lang.value === 'zh-CN' ? 'en' : 'zh-CN')}
         >
           {isZh ? '中' : 'EN'}
@@ -164,7 +164,7 @@ export function Navbar({ probe, onOpenManaged, onOpenAuth, onSelectNode }: Navba
         <button
           type="button" id="btn-managed" data-slot="button" data-variant="outline"
           data-tooltip={managedLabel} title={managedLabel} aria-label={managedLabel}
-          class={`${labeledNavButton} inline-flex`}
+          class={`sg-nav-group-start ${labeledNavButton} inline-flex`}
           onClick={(event) => {
             if (onOpenManaged) onOpenManaged(event.currentTarget);
             else toggleModal('drawer');

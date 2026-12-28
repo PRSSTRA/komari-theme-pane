@@ -127,9 +127,9 @@ export function DetailHeader({
   return (
     <div ref={rootRef} class="sg-detail-sheet-head">
       <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle" /></div>
-      <div class="sg-sheet-drag-head flex items-start justify-between gap-3 [[data-mobile-app=true]_&]:pt-5">
+      <div class="sg-sheet-drag-head flex items-start justify-between gap-3 [[data-mobile-app=true]_&]:pt-4">
         <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <div class="flex flex-wrap items-center gap-2">
             <span class="inline-flex min-w-0 max-w-full items-center gap-2">
               <FlagBadge region={node.region} size="lg" />
               <h1 id="detail-title" tabIndex={mobileAppMode.value ? -1 : undefined} autofocus={mobileAppMode.value} class="min-w-0 truncate text-[17px] font-semibold tracking-[-0.02em] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--focus-line)">{node.name}</h1>
@@ -150,14 +150,14 @@ export function DetailHeader({
           </div>
           <div id="detail-subtitle" class="mt-1 truncate text-xs text-muted-foreground">{subtitle}</div>
           <p role="status" class="empty:hidden text-xs text-(--sg-danger)">{open && loggedIn && pinSaveFailure.value === 'detail' ? bilingual(lang, '未能保存置顶节点', 'Pinned nodes could not be saved') : ''}</p>
-          {node.public_remark && <div class="mt-0.5 truncate text-[11px] text-(--sg-subtle-fg)">{node.public_remark}</div>}
+          {node.public_remark && <div class="mt-1 truncate text-[11px] text-(--sg-subtle-fg)">{node.public_remark}</div>}
         </div>
         <div class="sg-detail-head-actions flex shrink-0 items-center gap-1">
           <TactileButton buttonRef={buttonRef} tactile="result" nativePulse={() => openRef.current}
             id="btn-copy-detail"
             data-slot="button"
             data-variant="ghost"
-            class="sg-copy-btn inline-flex h-7 min-w-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)"
+            class="sg-copy-btn inline-flex h-8 min-w-8 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)"
             aria-label={copyAction}
             data-tooltip={copyAction}
             title={copyAction}
@@ -174,7 +174,7 @@ export function DetailHeader({
             <span class="sg-copy-feedback" aria-hidden="true">{copyState === 'failed' ? bilingual(lang, '失败', 'Failed') : bilingual(lang, '已复制', 'Copied')}</span>
           </TactileButton>
           <span id="detail-copy-status" role="status" class="sr-only">{announcement}</span>
-          {!mobileAppMode.value && <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" autofocus class="sg-touch-close inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={onClose}>
+          {!mobileAppMode.value && <button id="btn-close-detail" type="button" data-slot="button" data-variant="ghost" autofocus class="sg-touch-close inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={onClose}>
             <Icon name="close" class="h-4 w-4" />
           </button>}
         </div>

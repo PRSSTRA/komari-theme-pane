@@ -140,7 +140,7 @@ export function ToolbarControls() {
       aria-label={isZh ? '排序' : 'Sort'}
       aria-hidden={sortOpen ? undefined : 'true'}
       inert={sortOpen ? undefined : true}
-      class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 min-w-[152px] max-w-[calc(100vw-24px)] space-y-1 rounded-lg p-1.5 text-xs"
+      class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 min-w-[152px] max-w-[calc(100vw-24px)] space-y-1 rounded-lg p-1 text-xs"
       onKeyDown={handleSortKeyDown}
     >
       {sortOptions.map((option) => {
@@ -154,7 +154,7 @@ export function ToolbarControls() {
             data-sort-val={option.value}
             aria-selected={selected ? 'true' : 'false'}
             tabIndex={selected ? 0 : -1}
-            class={`flex w-full items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-foreground hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) ${selected ? 'glass-chosen' : ''}`}
+            class={`flex w-full items-center justify-between gap-2 rounded-sm px-2 py-2 text-left text-foreground hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) ${selected ? 'glass-chosen' : ''}`}
             onClick={(event) => chooseSort(option.value, !mobile || event.detail === 0)}
           >
             <span class="inline-flex items-center gap-2">
@@ -198,7 +198,7 @@ export function ToolbarControls() {
             aria-label={isZh ? '显示项设置' : 'Display options'}
             title={isZh ? '显示项设置' : 'Display options'}
             data-tooltip={isZh ? '显示项设置' : 'Display options'}
-            class={`sg-view-options-trigger ${BUTTON} inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border border-transparent px-3 text-xs font-medium`}
+            class={`sg-view-options-trigger ${BUTTON} inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap border border-transparent px-3 text-xs font-medium`}
             onClick={() => togglePopover('view-options')}
           >
             <Icon name="list-check" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -224,7 +224,7 @@ export function ToolbarControls() {
             class="rounded-lg border transition-colors aria-expanded:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) inline-flex h-9 min-w-[100px] shrink-0 items-center justify-between gap-2 whitespace-nowrap px-3 text-xs font-medium text-foreground md:min-w-[112px]"
             onClick={() => togglePopover('sort')}
           >
-            <span class="inline-flex min-w-0 items-center gap-1.5">
+            <span class="inline-flex min-w-0 items-center gap-2">
               <span id="sort-select-icon" class="inline-flex shrink-0 items-center text-muted-foreground"><Icon name={selectedSort.icon} class="h-3.5 w-3.5" /></span>
               <span id="sort-select-label" class="sg-control-label">{isZh ? selectedSort.zh : selectedSort.en}</span>
             </span>

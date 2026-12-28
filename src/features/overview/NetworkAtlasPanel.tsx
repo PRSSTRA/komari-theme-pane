@@ -313,7 +313,7 @@ export function NetworkAtlasPanel({
               {t(lang, 'networkTitle')}
             </span>
           </h2>
-          <span class="sg-panel-meta sg-panel-text mono-num inline-flex items-baseline gap-1.5 whitespace-nowrap text-[11px]"
+          <span class="sg-panel-meta sg-panel-text mono-num inline-flex items-baseline gap-2 whitespace-nowrap text-[11px]"
             style={{ color: 'var(--sg-subtle-fg)' }}>
             <span id={detail ? undefined : 'net-total-label'}>{t(lang, 'totalTraffic')}</span>{' '}
             <strong id={`${prefix}-total-val`} class="font-semibold text-foreground">{totalText}</strong>

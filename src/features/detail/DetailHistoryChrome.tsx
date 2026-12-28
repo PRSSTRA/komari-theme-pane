@@ -21,7 +21,7 @@ interface ToolbarProps {
 export function DetailHistoryToolbar({ hasPing, tab, hours, lang, onTabChange, onHoursChange }: ToolbarProps) {
   const loadTitle = bilingual(lang, '负载历史', 'Load History');
   return (
-    <div class="sg-detail-chart-toolbar mb-1.5 flex flex-wrap items-center justify-between gap-2">
+    <div class="sg-detail-chart-toolbar mb-2 flex flex-wrap items-center justify-between gap-2">
       <div id="detail-chart-header-left" class="flex items-center">
         {hasPing ? <SegmentedTabs class="inline-flex h-9" optionAttribute="data-dtab" ariaLabel={bilingual(lang, '图表类型', 'Chart type')} selected={tab} titleTabs options={[
           { value: 'load', label: loadTitle, icon: <Icon name="chart" class="h-3.5 w-3.5 shrink-0" /> },
@@ -46,8 +46,8 @@ function LoadLegend({ node }: Pick<LegendProps, 'node'>) {
   const hasRam = node.online && node.ramTotal > 0;
   return (
     <div id="detail-load-legend" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
-      <span class="flex items-center gap-1.5"><span class={`${DOT} bg-(--sg-series-cpu)`} />CPU (%) · <strong class="mono-num text-foreground">{node.online ? `${node.cpu.toFixed(1)}%` : '—'}</strong></span>
-      <span class="flex items-center gap-1.5"><span class={`${DOT} bg-(--sg-series-ram)`} />RAM (%) · <strong class="mono-num text-foreground">{hasRam ? `${(node.ramUsed / node.ramTotal * 100).toFixed(1)}%` : '—'}</strong>{hasRam && <>{' '}<span class="mono-num text-[10.5px] text-(--sg-subtle-fg)">({formatCapacity(node.ramUsed)} / {formatCapacity(node.ramTotal)} GB)</span></>}</span>
+      <span class="flex items-center gap-2"><span class={`${DOT} bg-(--sg-series-cpu)`} />CPU (%) · <strong class="mono-num text-foreground">{node.online ? `${node.cpu.toFixed(1)}%` : '—'}</strong></span>
+      <span class="flex items-center gap-2"><span class={`${DOT} bg-(--sg-series-ram)`} />RAM (%) · <strong class="mono-num text-foreground">{hasRam ? `${(node.ramUsed / node.ramTotal * 100).toFixed(1)}%` : '—'}</strong>{hasRam && <>{' '}<span class="mono-num text-[10.5px] text-(--sg-subtle-fg)">({formatCapacity(node.ramUsed)} / {formatCapacity(node.ramTotal)} GB)</span></>}</span>
     </div>
   );
 }
@@ -57,7 +57,7 @@ function PingLegend({ series, focus, lang, onFocus }: Omit<LegendProps, 'node' |
   const canIsolate = series.length > 1;
   const tip = bilingual(lang, '点击单独查看该线路（再次点击恢复全部）', 'Click to isolate route (click again to show all)');
   return (
-    <div class="-mx-2 flex w-[calc(100%+16px)] flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px]">
+    <div class="-mx-2 flex w-[calc(100%+16px)] flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
       {series.map(({ id, name, latest, avgLoss }, index) => {
         const loss = avgLoss === null ? '—' : avgLoss > 0
           ? bilingual(lang, `丢包 ${avgLoss.toFixed(1)}%`, `${avgLoss.toFixed(1)}% loss`)

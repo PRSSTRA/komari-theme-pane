@@ -238,7 +238,7 @@ export function DetailModal({
 
   return (
     <dialog ref={dialogRef} id="detail-modal" data-open="false" closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
-      <div ref={panelRef} id="detail-dialog" inert={!open} data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-5">
+      <div ref={panelRef} id="detail-dialog" inert={!open} data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-4 sm:p-6">
         {renderedNode && <>
           <DetailHeader open={open} presentationId={presentationId} node={renderedNode} lang={lang} loggedIn={loggedIn} pinned={displayedPinned.current} onPinnedChange={changePinned} onClose={dismiss} copyLink={copyLink} />
           <div class="sg-detail-sheet-body sg-scroll-thin">
@@ -247,7 +247,7 @@ export function DetailModal({
               tab={exitingChart?.tab ?? tab} hours={exitingChart?.hours ?? hours}
               hasPing={exitingChart?.pingAvailable ?? pingAvailable} status={status} history={history}
               theme={theme} lang={lang} onTabChange={changeTab} onHoursChange={changeHours} />
-            <div class="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-[1.06fr_1.18fr]">
+            <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-[1.06fr_1.18fr]">
               <DetailLiveNetCard active={open} node={renderedNode} frames={frames} theme={theme} lang={lang} keepBootstrapHeight={keepBootstrapHeight} />
               <DetailSystemCard node={renderedNode} lang={lang} temperatureRow={systemLayout.current?.temperatureRow ?? false} />
             </div>

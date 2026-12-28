@@ -80,8 +80,8 @@ export function WorldMapTooltip({ nodes, lang, interactive, touchMode, onSelect 
     : bilingual(lang, `${sorted.length} 个邻近节点`, `${sorted.length} nearby nodes`);
 
   return <>
-    {multi && <div class="mb-1.5 flex items-center justify-between gap-2 pb-0.5">
-      <div class="flex items-center gap-1.5 font-medium">
+    {multi && <div class="mb-2 flex items-center justify-between gap-2 pb-1">
+      <div class="flex items-center gap-2 font-medium">
         {sameRegion ? <FlagBadge region={sorted[0]!.region} size="sm"/> : <span data-map-cluster-globe class="inline-flex shrink-0 text-muted-foreground">
           <Icon name="globe" class="h-3.5 w-3.5"/>
         </span>}
@@ -94,7 +94,7 @@ export function WorldMapTooltip({ nodes, lang, interactive, touchMode, onSelect 
     <div ref={listRef} data-map-tip-list class={multi ? 'max-h-36 space-y-1 overflow-y-auto' : ''}>
       {sorted.map((node) => {
         const content = multi ? <>
-          <span class="flex min-w-0 items-center gap-1.5">
+          <span class="flex min-w-0 items-center gap-2">
             <span data-map-status class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]"
               style={{ background: nodeStatusColor(node) }}/>
             {!sameRegion && <FlagBadge region={node.region} size="sm"/>}
@@ -105,21 +105,21 @@ export function WorldMapTooltip({ nodes, lang, interactive, touchMode, onSelect 
           </span>
         </> : <>
           <span class="flex items-center justify-between gap-2">
-            <span class="flex min-w-0 items-center gap-1.5">
+            <span class="flex min-w-0 items-center gap-2">
               <FlagBadge region={node.region} size="sm"/>
               <span class="truncate font-medium">{node.name}</span>
             </span>
             <span data-map-status class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]"
               style={{ background: nodeStatusColor(node) }}/>
           </span>
-          <span class="mt-1.5 flex items-center justify-between mono-num text-[10.5px] text-muted-foreground">
+          <span class="mt-2 flex items-center justify-between mono-num text-[10.5px] text-muted-foreground">
             <span>CPU {node.online ? `${node.cpu.toFixed(1)}%` : '—'}</span>
             <span>↑ {node.online ? formatRate(node.netOut) : '0 B/s'}</span>
           </span>
         </>;
         return interactive
           ? <button key={node.uuid} type="button" data-pick-node={node.uuid}
-              class={`${multi ? `flex items-center justify-between gap-2 rounded-sm ${touchMode ? 'px-2 py-2' : 'px-1.5 py-1'}` : 'block'} w-full cursor-pointer text-left transition-colors hover:bg-white/10`}
+              class={`${multi ? `flex items-center justify-between gap-2 rounded-sm ${touchMode ? 'px-2 py-2' : 'px-2 py-1'}` : 'block'} w-full cursor-pointer text-left transition-colors hover:bg-white/10`}
               onClick={(event) => { event.stopPropagation(); onSelect(node.uuid); }}>{content}</button>
           : <div key={node.uuid}>{content}</div>;
       })}

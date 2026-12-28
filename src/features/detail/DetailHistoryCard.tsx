@@ -299,7 +299,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   return (
     <div ref={hostRef} id="detail-chart-card" class="km-load-chart glass-panel relative mt-4 overflow-hidden rounded-lg">
       <canvas ref={canvasRef} id="detail-slats-canvas" class="absolute top-0 left-0 block cursor-crosshair" aria-hidden="true" />
-      <div class="relative z-10 px-4 pt-3.5 pb-0.5">
+      <div class="relative z-10 px-4 pt-3 pb-1">
         <DetailHistoryToolbar hasPing={hasPing} tab={tab} hours={hours} lang={lang} onTabChange={selectTab} onHoursChange={selectHours} />
         <div ref={legendRef} id="detail-legend-slot" class="sg-detail-legend-slot" inert={motionFrame?.fadeOut}
           style={{ opacity: motionFrame?.fadingLegend ? motion.reveal : undefined }}>
@@ -308,7 +308,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
         </div>
       </div>
       <div ref={plotRef} id="detail-plot-area" class="pointer-events-none relative z-10 w-full" style={{ height: motion.height }}>
-        <span id="detail-history-status" class="pointer-events-none absolute inset-0 z-10 grid place-items-center pb-7 text-xs text-muted-foreground empty:hidden" role="status"
+        <span id="detail-history-status" class="pointer-events-none absolute inset-0 z-10 grid place-items-center pb-6 text-xs text-muted-foreground empty:hidden" role="status"
           style={{ opacity: motionFrame?.statusOpacity, transform: motionFrame?.statusTranslateY === undefined ? undefined : `translateY(${motionFrame.statusTranslateY}px)` }}>
           {displayWhisper ? <span ref={whisperRef} key={whisperKey.current} class="sg-detail-loading-whisper" style={`--sg-loading-delay:${LOADING_INDICATOR_DELAY_MS}ms;animation-play-state:${active && loading ? 'running' : 'paused'}`}>
             <span aria-hidden="true" class="sg-skel-dot h-[6px] w-[6px] shrink-0" /><span>{whisper}</span>
@@ -324,8 +324,8 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
         <DetailPingExpand count={drawing.series?.length ?? 0} expanded={drawing.expansion > 0} lang={lang} onClick={toggleExpanded}
           chevron={motionFrame?.chevron ? motion.expansion : undefined}
           reveal={motionFrame?.fadingLegend ? motion.reveal : undefined} inert={motionFrame?.fadeOut} />
-        <div ref={tipRef} id="detail-slats-tip" class={`bg-popover pointer-events-none absolute z-20 max-w-[calc(100%-16px)] flex-wrap items-center gap-y-0.5 rounded-sm px-2 py-1 mono-num text-[10px] ${tip ? 'inline-flex' : 'hidden'}`} style={{ top: tip?.top }}>{tip && <>
-          <span style={{ color: 'var(--sg-subtle-fg)' }}>{tip.readout.time}</span><span class="mx-1.5 opacity-40">|</span>
+        <div ref={tipRef} id="detail-slats-tip" class={`bg-popover pointer-events-none absolute z-20 max-w-[calc(100%-16px)] flex-wrap items-center gap-y-1 rounded-sm px-2 py-1 mono-num text-[10px] ${tip ? 'inline-flex' : 'hidden'}`} style={{ top: tip?.top }}>{tip && <>
+          <span style={{ color: 'var(--sg-subtle-fg)' }}>{tip.readout.time}</span><span class="mx-2 opacity-40">|</span>
           {tip.readout.items.map(({ label, value, loss, range, swatch, timedOut }, index) => <Fragment key={index}>
             {index > 0 && <span class="mx-1 opacity-40">·</span>}
             <span class="inline-flex items-center gap-1">

@@ -6,6 +6,7 @@ import {
   formatRateParts,
   formatTrafficGB,
   formatUptime,
+  nodeStatusColor,
   toneColor,
 } from '../../core/format';
 import { isNodeFeatured } from '../../core/nodes';
@@ -122,10 +123,7 @@ function CardTraffic({ node, showTotal, showQuota, quotaPercent, en }: CardTraff
           <div class="sg-card-quota-head">
             <span class="sg-card-quota-left">
               <span class="sg-card-quota-label">{en ? 'Monthly Quota' : '月流量'}</span>
-              <span
-                class="sg-card-quota-pct mono-num"
-                style={{ color: quotaPercent >= 70 ? toneColor(quotaPercent) : undefined }}
-              >
+              <span class="sg-card-quota-pct mono-num" style={{ color: quotaPercent >= 70 ? toneColor(quotaPercent) : undefined }}>
                 {quotaPercent.toFixed(0)}%
               </span>
             </span>
@@ -136,20 +134,8 @@ function CardTraffic({ node, showTotal, showQuota, quotaPercent, en }: CardTraff
               </span>
             </span>
           </div>
-          <div
-            role="progressbar"
-            aria-label={en ? 'Monthly Quota' : '月流量'}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(clamped)}
-            data-slot="progress-track"
-            class="h-1 w-full overflow-hidden rounded-full bg-muted"
-          >
-            <div
-              data-slot="progress-indicator"
-              class="h-full rounded-full"
-              style={{ width: `${clamped}%`, background: toneColor(quotaPercent) }}
-            />
+          <div role="progressbar" aria-label={en ? 'Monthly Quota' : '月流量'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(clamped)} data-slot="progress-track" class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div data-slot="progress-indicator" class="h-full rounded-full" style={{ width: `${clamped}%`, background: toneColor(quotaPercent) }} />
           </div>
         </div>
       )}
@@ -287,6 +273,12 @@ export function NodeCardGrid({
                 </div>
                 <div class="sg-card-meta-row">
                   <span class={`km-node-badge sg-card-status ${online ? '' : 'km-node-badge-offline'}`}>
+                    <span
+                      data-status-dot=""
+                      aria-hidden="true"
+                      class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]"
+                      style={{ background: nodeStatusColor(node) }}
+                    />
                     <span data-m-uptime class={`sg-card-meta-text mono-num ${toneClass}`}>{uptimeText}</span>
                   </span>
                 </div>

@@ -2,10 +2,10 @@ import type { ComponentChildren, JSX } from 'preact';
 import { TactileButton, type TactileButtonProps } from './tactile';
 
 const TAG_BASE_CLASS =
-  'glass-chosen inline-flex h-[22px] items-center rounded-sm [--radius:var(--radius-control)] px-1.5 text-[10.5px] whitespace-nowrap';
+  'glass-chosen inline-flex h-[22px] items-center rounded-sm [--radius:var(--radius-control)] px-2 text-[10.5px] whitespace-nowrap';
 const NODE_BADGE_CLASS = `km-node-badge ${TAG_BASE_CLASS} shrink-0 gap-1`;
 const TAB_TRIGGER_CLASS =
-  'inline-flex h-full cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-transparent whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
+  'inline-flex h-full cursor-pointer items-center justify-center gap-2 rounded-sm border border-transparent whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
 
 function classes(...values: Array<string | undefined | false>): string {
   return values.filter(Boolean).join(' ');
@@ -107,7 +107,7 @@ export function SegmentedTabs<Value extends string>({
   const itemClass = classes(
     TAB_TRIGGER_CLASS,
     textClass,
-    fullWidth ? 'flex-1 px-2' : 'px-2.5',
+    fullWidth ? 'flex-1 px-2' : 'px-3',
     triggerClass,
   );
 
@@ -119,7 +119,7 @@ export function SegmentedTabs<Value extends string>({
       role={role}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
-      class={classes(className, 'items-center gap-0.5 rounded-lg bg-muted p-[3px]')}
+      class={classes(className, 'items-center gap-1 rounded-lg bg-muted p-1')}
     >
       {options.map((option) => {
         const active = hasSelection && option.value === selected;
@@ -171,14 +171,14 @@ export function DetailWellCard({
         className,
       )}
     >
-      <div class="sg-detail-header px-4 pt-3.5 pb-2.5">
+      <div class="sg-detail-header px-4 py-3">
         <h2 class="sg-detail-title h-8">
           {icon}
           <span>{title}</span>
         </h2>
         {meta}
       </div>
-      <div class="flex flex-1 flex-col px-1.5 pb-1.5">
+      <div class="flex flex-1 flex-col">
         <div class={classes('sg-spec-body', bodyClass)}>{children}</div>
       </div>
     </div>

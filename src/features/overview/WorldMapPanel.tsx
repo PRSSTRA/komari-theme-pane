@@ -309,11 +309,11 @@ export function WorldMapPanel({
 
   return <div id="world-map-panel" data-slot="panel" data-atlas={isAtlas ? 'true' : undefined}
     class={isAtlas ? 'sg-atlas-map-panel relative flex w-full flex-col'
-      : 'glass-panel relative flex flex-col overflow-hidden rounded-lg px-4 pt-3.5 pb-4'}>
+      : 'glass-panel relative flex flex-col overflow-hidden rounded-lg px-4 pt-4 pb-4'}>
     {isAtlas ? (
       <h2 id="world-map-title" class="sr-only">{t(lang, 'mapTitle')}</h2>
-    ) : <div class="sg-panel-header mb-2.5 flex-wrap">
-      <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+    ) : <div class="sg-panel-header mb-3 flex-wrap">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 class="sg-panel-title">
           <Icon name="globe" class="sg-panel-title-icon"/>
           <span id="world-map-title" class="sg-panel-text">{t(lang, 'mapTitle')}</span>
@@ -326,7 +326,7 @@ export function WorldMapPanel({
       </div>
       <div class="sg-panel-meta flex items-center gap-3 whitespace-nowrap text-[11px] text-muted-foreground">
         {([['var(--sg-success)', 'online'], ['var(--sg-warn)', 'highLoad'], ['var(--sg-danger)', 'offline']] as const).map(([bg, key]) => (
-          <span key={key} class="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <span key={key} class="inline-flex items-center gap-2 whitespace-nowrap">
             <span class="sg-dot-6" style={{ background: bg }}/>
             <span class="sg-panel-text">{t(lang, key)}</span>
           </span>

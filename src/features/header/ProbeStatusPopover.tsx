@@ -229,7 +229,7 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
           </p>
         </div>
         <TactileButton id="probe-refresh-now" data-slot="button" data-variant="ghost" tactile="tap"
-          class={`${PROBE_BUTTON} sg-probe-refresh-btn inline-flex h-7 shrink-0 items-center gap-1.5 px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground`}
+          class={`${PROBE_BUTTON} sg-probe-refresh-btn inline-flex h-7 shrink-0 items-center gap-1 px-2 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground`}
           onClick={manualRefresh}>
           <Icon id="probe-refresh-icon" key={refreshRun} name="refresh"
             class={`h-3 w-3 shrink-0 ${refreshing ? 'sg-probe-refresh-spin' : ''}`} />
@@ -266,7 +266,7 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
       )}
 
       <div class="sg-probe-section">
-        <div class="flex items-center justify-start gap-2">
+        <div class="flex items-center justify-between gap-2">
           <span id="probe-interval-label" class="text-[11px] font-medium text-muted-foreground">{isZh ? '刷新频率' : 'Refresh Interval'}</span>
           <span id="probe-interval-current" class="sg-probe-rate-badge mono-num">
             {customActive ? `${isZh ? '自定义' : 'Custom'} ${interval}s` : rate}
@@ -281,43 +281,38 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
           }))}
           selected={String(interval)} onSelect={selectPreset}
         />
-      </div>
-
-      <form id="probe-custom-refresh-form" noValidate class="sg-probe-custom" onSubmit={applyCustom}>
-        <div class="flex items-baseline justify-start gap-2 text-[11px] text-muted-foreground">
-          <label for="probe-custom-seconds">{isZh ? '自定义秒数' : 'Custom seconds'}</label>
-          <span class="mono-num sg-probe-range-hint" aria-hidden="true">1–60s</span>
-        </div>
-        <div class="flex items-center gap-2">
-          <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 min-w-0 flex-1 items-center gap-1.5 px-2.5">
-            <span class="sg-input-scale-slot">
-              <input
-                ref={customInputRef} id="probe-custom-seconds" name="seconds" type="text"
-                inputMode="numeric" data-slot="input-group-control" enterKeyHint="go"
-                autoComplete="off" autoCorrect="off" autoCapitalize="none" spellcheck={false}
-                value={customSeconds} aria-invalid={error ? 'true' : undefined}
-                aria-describedby="probe-custom-error" placeholder="1–60"
-                class="mono-num h-full w-full min-w-0 bg-transparent text-xs outline-none"
-                onInput={(event) => { setCustomSeconds(event.currentTarget.value); setError(''); clearFeedback(); }}
-              />
-            </span>
-            <span class="mono-num shrink-0 text-[11px] text-muted-foreground" aria-hidden="true">s</span>
+        <form id="probe-custom-refresh-form" noValidate class="sg-probe-custom" onSubmit={applyCustom}>
+          <label for="probe-custom-seconds" class="text-[11px] text-muted-foreground">{isZh ? '自定义秒数' : 'Custom seconds'}</label>
+          <div class="flex items-center gap-2">
+            <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 min-w-0 flex-1 items-center gap-2 px-3">
+              <span class="sg-input-scale-slot">
+                <input
+                  ref={customInputRef} id="probe-custom-seconds" name="seconds" type="text"
+                  inputMode="numeric" data-slot="input-group-control" enterKeyHint="go"
+                  autoComplete="off" autoCorrect="off" autoCapitalize="none" spellcheck={false}
+                  value={customSeconds} aria-invalid={error ? 'true' : undefined}
+                  aria-describedby="probe-custom-error" placeholder="1–60"
+                  class="mono-num h-full w-full min-w-0 bg-transparent text-xs outline-none"
+                  onInput={(event) => { setCustomSeconds(event.currentTarget.value); setError(''); clearFeedback(); }}
+                />
+              </span>
+            </div>
+            <TactileButton
+              id="probe-custom-apply" data-slot="button" data-variant="outline" type="submit"
+              tactile="error" nativePulse={() => parseCustomSeconds(customInputRef.current!.value.trim()) !== null}
+              data-applied={applied ? '' : undefined}
+              class={`sg-probe-apply ${PROBE_BUTTON} border border-transparent inline-grid h-8 shrink-0 place-items-center px-3 text-[11px] font-medium`}
+            >
+              <span class="sg-probe-apply-label">{isZh ? '应用' : 'Apply'}</span>
+              <span class="sg-action-icon-stack" aria-hidden="true">
+                <Icon name="check" class="sg-action-icon-check h-3.5 w-3.5" />
+              </span>
+            </TactileButton>
           </div>
-          <TactileButton
-            id="probe-custom-apply" data-slot="button" data-variant="outline" type="submit"
-            tactile="error" nativePulse={() => parseCustomSeconds(customInputRef.current!.value.trim()) !== null}
-            data-applied={applied ? '' : undefined}
-            class={`sg-probe-apply ${PROBE_BUTTON} border border-transparent inline-grid h-8 shrink-0 place-items-center px-3 text-[11px] font-medium`}
-          >
-            <span class="sg-probe-apply-label">{isZh ? '应用' : 'Apply'}</span>
-            <span class="sg-action-icon-stack" aria-hidden="true">
-              <Icon name="check" class="sg-action-icon-check h-3.5 w-3.5" />
-            </span>
-          </TactileButton>
-        </div>
-        <p id="probe-custom-error" role="status" aria-live="polite" class="empty:hidden text-[11px] text-(--sg-danger)">{error}</p>
-        <p id="probe-custom-success" role="status" aria-live="polite" class="sr-only">{feedback}</p>
-      </form>
+          <p id="probe-custom-error" role="status" aria-live="polite" class="empty:hidden text-[11px] text-(--sg-danger)">{error}</p>
+          <p id="probe-custom-success" role="status" aria-live="polite" class="sr-only">{feedback}</p>
+        </form>
+      </div>
     </div>
   );
 
@@ -328,7 +323,7 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
         data-alert-severity={alertSeverity ?? undefined}
         aria-expanded={open ? 'true' : 'false'} aria-controls="probe-status-menu"
         aria-label={triggerAriaLabel}
-        class={`${PROBE_BUTTON} inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap border border-transparent px-2.5 text-xs font-medium sm:px-3`}
+        class={`${PROBE_BUTTON} inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap border border-transparent px-3 text-xs font-medium`}
         onClick={() => togglePopover('probe')}
       >
         <span id="probe-status-dot" class="sg-probe-dot sg-dot-6" data-pulse={String(pulse)} style={{ background: color }} aria-hidden="true" />

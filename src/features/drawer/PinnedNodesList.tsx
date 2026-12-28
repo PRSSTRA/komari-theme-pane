@@ -32,28 +32,28 @@ export function PinnedNodesList({
   };
 
   return (
-    <section id="pinned-nodes-field" class="border space-y-2.5 rounded-md p-3.5" aria-labelledby="drawer-pinned-label">
+    <section id="pinned-nodes-field" class="border space-y-3 rounded-md p-4" aria-labelledby="drawer-pinned-label">
       <div class="flex items-center justify-between gap-2">
-        <div class="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight text-foreground">
+        <div class="flex min-w-0 items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
           <Icon name="pin" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <span id="drawer-pinned-label" class="truncate">{bilingual(lang, '置顶服务器', 'Pinned Servers')}</span>
           <span id="drawer-pinned-count" class="mono-num shrink-0 text-[10.5px] font-normal text-(--sg-subtle-fg)">{pinnedSet.size || ''}</span>
         </div>
-        <button id="btn-clear-pinned" type="button" data-slot="button" data-variant="ghost" disabled={!pinnedSet.size} class="rounded-lg cursor-pointer transition-colors text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground inline-flex h-6 shrink-0 items-center px-1.5 text-[11px] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onChange([])}>
+        <button id="btn-clear-pinned" type="button" data-slot="button" data-variant="ghost" disabled={!pinnedSet.size} class="rounded-lg cursor-pointer transition-colors text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground inline-flex h-6 shrink-0 items-center px-2 text-[11px] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onChange([])}>
           {bilingual(lang, '清空', 'Clear')}
         </button>
       </div>
       <label class="sr-only" for="input-pinned-search">{bilingual(lang, '筛选服务器', 'Filter servers')}</label>
-      <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 min-w-0 items-center gap-2 px-2.5">
+      <div data-slot="input-group" class="rounded-lg border transition-colors flex h-8 min-w-0 items-center gap-2 px-3">
         <Icon name="search" class="h-3.5 w-3.5 shrink-0 text-(--sg-subtle-fg)" />
         <span class="sg-input-scale-slot">
           <input data-slot="input-group-control" id="input-pinned-search" type="search" value={query} placeholder={bilingual(lang, '筛选服务器…', 'Filter servers…')} class="h-full w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" onInput={(event) => setQuery(event.currentTarget.value)} />
         </span>
       </div>
-      <div id="pinned-nodes-list" class="sg-scroll-thin max-h-44 space-y-1 overflow-y-auto pr-0.5">
+      <div id="pinned-nodes-list" class="sg-scroll-thin max-h-44 space-y-1 overflow-y-auto">
         {visible.map((node) => {
           const checked = pinnedSet.has(node.uuid);
-          return <div key={node.uuid} data-pin-row={node.uuid} data-tactile-row class="sg-event-row flex cursor-pointer items-center justify-between gap-2.5 rounded-sm px-2 py-1.5" onClick={() => toggle(node.uuid)}>
+          return <div key={node.uuid} data-pin-row={node.uuid} data-tactile-row class="sg-event-row flex cursor-pointer items-center justify-between gap-3 rounded-sm px-2 py-2" onClick={() => toggle(node.uuid)}>
             <span class="flex min-w-0 flex-1 items-center gap-2">
               <FlagBadge region={node.region} size="sm" />
               <span class="truncate text-xs text-foreground">{node.name}</span>

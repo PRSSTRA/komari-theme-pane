@@ -236,7 +236,7 @@ function NetworkCardPanel({
           aria-describedby={tooltip ? 'net-unified-tip' : undefined}
           data-tooltip={tooltip?.text}
         />
-        <div id="net-top-header" ref={topHeaderRef} class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-3.5">
+        <div id="net-top-header" ref={topHeaderRef} class="pointer-events-none relative z-10 flex flex-col gap-1 px-4 pt-4">
           <div class="sg-panel-header flex-wrap">
             <h2 class="sg-panel-title shrink-0">
               <Icon name="activity" class="sg-panel-title-icon" />

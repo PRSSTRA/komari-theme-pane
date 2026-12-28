@@ -282,7 +282,7 @@ export function NodeTableView({
                       {online ? formatUptime(node.uptimeSec) : (en ? 'Offline' : '离线')}
                     </div>
                     {hasBilling && (
-                      <div class="mt-0.5 truncate text-[11px] text-(--sg-subtle-fg)">
+                      <div class="mt-1 truncate text-[11px] text-(--sg-subtle-fg)">
                         <NodeBilling node={node} lang={lang} class="text-(--sg-subtle-fg)" />
                       </div>
                     )}

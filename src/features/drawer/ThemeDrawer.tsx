@@ -1,12 +1,11 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { formatRefreshBadge } from '../../core/format';
 import { bilingual, t } from '../../core/i18n';
 import { pinSaveFailure, saveFeaturedNodes } from '../../core/featured-nodes';
-import { REFRESH_PRESET_SECONDS, writePreferences } from '../../core/preferences';
+import { writePreferences } from '../../core/preferences';
 import {
-  appearance, captureThemeSettingsWrite, displayOverrides, effectiveSettings, lang, loggedIn, mobileAppMode, nodes, privateSite,
-  setAppearance, setDisplayPreferences, setRefreshInterval, siteSettings,
+  appearance, captureThemeSettingsWrite, displayOverrides, effectiveSettings, lang, loggedIn, mobileAppMode, nodes,
+  setAppearance, setDisplayPreferences, siteSettings,
 } from '../../core/store';
 import type { DisplayPreferences, MapOverlapMode, RawThemeSettings } from '../../core/types';
 import { Icon, type IconName } from '../../ui/icons';
@@ -24,7 +23,7 @@ interface ThemeDrawerProps {
 
 const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
 const BUTTON = `rounded-lg cursor-pointer transition-colors ${FOCUS_RING}`;
-const CARD = 'border rounded-md p-3.5';
+const CARD = 'border rounded-md p-4';
 const ROW = 'flex items-center justify-between gap-3';
 
 export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMapOverlapModeChange }: ThemeDrawerProps) {
@@ -94,31 +93,28 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
     onMapOverlapModeChange('cluster');
     writePreferences({ displayOverrides: {}, mapOverlapMode: 'cluster' });
   };
-  const refresh = settings.refresh_interval;
-  const refreshBadge = REFRESH_PRESET_SECONDS.some((value) => value === refresh)
-    ? formatRefreshBadge(refresh, locale) : text(`自定义 ${refresh}s`, `Custom ${refresh}s`);
 
   return (
     <dialog ref={dialogRef} id="managed-drawer" data-open="false" closedby={mobileAppMode.value ? 'closerequest' : undefined} aria-labelledby="drawer-title" class="sg-native-dialog">
       <aside ref={panelRef} id="managed-drawer-panel" inert={!open} data-slot="drawer-content" class="bg-popover flex w-full max-w-sm flex-col overflow-hidden">
         <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle" /></div>
-        <div class="sg-sheet-drag-head flex items-center justify-between gap-3 px-5 py-4 [[data-mobile-app=true]_&]:min-h-16">
+        <div class="sg-sheet-drag-head flex items-center justify-between gap-3 px-4 py-4 [[data-mobile-app=true]_&]:min-h-16">
           <h1 id="drawer-title" tabIndex={mobileAppMode.value ? -1 : undefined} autofocus={mobileAppMode.value} class={`flex items-center gap-2 text-sm font-semibold tracking-tight ${FOCUS_RING}`}>
             <Icon name="sliders" class="h-3.5 w-3.5 shrink-0" />
             <span>{text('主题配置', 'Theme Settings')}</span>
           </h1>
-          {!mobileAppMode.value && <button id="btn-drawer-close" type="button" data-slot="button" data-variant="ghost" class={`sg-touch-close ${BUTTON} text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 items-center justify-center`} aria-label={text('关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
+          {!mobileAppMode.value && <button id="btn-drawer-close" type="button" data-slot="button" data-variant="ghost" class={`sg-touch-close ${BUTTON} text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-8 w-8 items-center justify-center`} aria-label={text('关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
             <Icon name="close" class="h-4 w-4" />
           </button>}
         </div>
-        <div class="sg-scroll-thin flex-1 space-y-3 overflow-y-auto px-4 py-4 text-xs">
+        <div class="sg-scroll-thin flex-1 space-y-4 overflow-y-auto px-4 pb-6 pt-2 text-xs">
           <div id="hero-title-field" class={CARD}>
             <div class={ROW}>
               <CardLabel icon="type" id="drawer-hero-label">{text('顶部标语', 'Hero Wordmark')}</CardLabel>
               <PreferenceSwitch id="sw-hero-wordmark" field="show_hero_wordmark" labelId="drawer-hero-label" />
             </div>
             {admin && <div id="hero-title-editor" inert={!settings.show_hero_wordmark} class={`mt-3 flex items-center gap-2 transition-opacity duration-200${settings.show_hero_wordmark ? '' : ' pointer-events-none opacity-45'}`}>
-              <div id="hero-title-input-wrap" data-slot="input-group" class="rounded-lg border transition-colors flex h-8 min-w-0 flex-1 items-center px-2.5">
+              <div id="hero-title-input-wrap" data-slot="input-group" class="rounded-lg border transition-colors flex h-8 min-w-0 flex-1 items-center px-3">
                 <span class="sg-input-scale-slot">
                   <input data-slot="input-group-control" id="input-hero-title" type="text" maxLength={32} aria-labelledby="drawer-hero-label" placeholder="Komari Pane"
                     class="h-full w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" value={settings.hero_title}
@@ -133,16 +129,16 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
             saveFeaturedNodes(next, 'drawer');
           }} />}
 
-          <div id="managed-switches" class="space-y-3">
+          <div id="managed-switches" class="space-y-4">
             <div class={CARD}>
               <div class={ROW}>
                 <CardLabel icon="globe" id="drawer-map-label">{t(locale, 'mapTitle')}</CardLabel>
                 <PreferenceSwitch field="show_world_map" labelId="drawer-map-label" />
               </div>
-              <div id="drawer-map-subopts" class={`mt-3 space-y-2.5 transition-opacity duration-200${settings.show_world_map ? '' : ' pointer-events-none opacity-45'}`}>
+              <div id="drawer-map-subopts" class={`mt-3 space-y-3 transition-opacity duration-200${settings.show_world_map ? '' : ' pointer-events-none opacity-45'}`}>
                 <Choices labelId="drawer-map-overlap-label" label={text('同区策略', 'Overlap Strategy')} optionAttribute="data-overlap"
                   selected={mapOverlapMode} options={[['cluster', text('聚合', 'Cluster')], ['spread', text('微散开', 'Spread')]]} onSelect={setOverlap} />
-                <div class={`${ROW} pt-0.5`}>
+                <div class={ROW}>
                   <span id="drawer-map-clock-label" class="text-muted-foreground">{text('地图时间显示', 'Map Clock')}</span>
                   <PreferenceSwitch field="show_map_clock" labelId="drawer-map-clock-label" />
                 </div>
@@ -162,17 +158,13 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
               </div>
             ))}
 
-            <div class={`${CARD} space-y-2.5`}>
+            <div class={`${CARD} space-y-3`}>
               <CardLabel icon="layers">{text('外观与性能', 'Appearance & Performance')}</CardLabel>
               <Choices labelId="drawer-appearance-label" label={text('外观主题', 'Appearance')} optionAttribute="data-drawer-appearance"
                 selected={appearance.value} options={[['dark', text('暗黑', 'Dark')], ['light', text('明亮', 'Light')], ['system', text('跟随系统', 'System')]]} onSelect={setAppearance} />
               <Choices labelId="drawer-layout-density-label" label={text('布局密度', 'Layout Density')} optionAttribute="data-drawer-density"
                 selected={settings.card_density} options={[['compact', text('紧凑', 'Compact')], ['comfortable', text('标准', 'Standard')], ['roomy', text('宽松', 'Roomy')]]}
                 onSelect={(card_density) => setDisplayPreferences({ card_density })} />
-              {!privateSite.value && <Choices id="drawer-refresh-interval-field" labelId="drawer-refresh-interval-label" label={text('刷新频率', 'Refresh Interval')}
-                badge={refreshBadge} optionAttribute="data-drawer-refresh" selected={String(refresh)}
-                options={REFRESH_PRESET_SECONDS.map((value) => [String(value), value ? `${value}s` : text('暂停', 'Pause')])}
-                onSelect={setRefreshInterval} />}
               <div class={ROW}>
                 <span id="drawer-transparency-label" class="text-muted-foreground">{text('低透明高性能模式', 'Reduce Transparency')}</span>
                 <PreferenceSwitch field="reduce_transparency" labelId="drawer-transparency-label" />
@@ -180,7 +172,7 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
             </div>
           </div>
 
-          <button id="btn-reset-display" type="button" data-slot="button" data-variant="outline" class={`${BUTTON} flex h-9 w-full items-center justify-center gap-1.5 border border-transparent px-3 text-xs font-medium text-muted-foreground hover:text-foreground`} onClick={reset}>
+          <button id="btn-reset-display" type="button" data-slot="button" data-variant="outline" class={`${BUTTON} flex h-9 w-full items-center justify-center gap-2 border border-transparent px-3 text-xs font-medium text-muted-foreground hover:text-foreground`} onClick={reset}>
             <Icon name="reset" class="h-3.5 w-3.5 shrink-0" />
             <span id="btn-reset-display-label">{text('恢复站点默认', 'Restore site defaults')}</span>
           </button>
@@ -192,7 +184,7 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
 }
 
 function CardLabel({ icon, id, children }: { icon: IconName; id?: string; children: ComponentChildren }) {
-  return <span class="inline-flex items-center gap-1.5 text-xs font-semibold tracking-tight text-foreground">
+  return <span class="inline-flex items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
     <Icon name={icon} class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
     <span id={id}>{children}</span>
   </span>;
@@ -204,15 +196,12 @@ function PreferenceSwitch({ field, labelId, id }: { field: BooleanField; labelId
     onCheckedChange={(checked) => setDisplayPreferences({ [field]: checked })} />;
 }
 
-function Choices<Value extends string>({ id, labelId, label, badge, optionAttribute, selected, options, onSelect }: {
-  id?: string; labelId: string; label: string; badge?: string; optionAttribute: `data-${string}`;
+function Choices<Value extends string>({ id, labelId, label, optionAttribute, selected, options, onSelect }: {
+  id?: string; labelId: string; label: string; optionAttribute: `data-${string}`;
   selected: Value; options: readonly (readonly [Value, string])[]; onSelect: (value: Value) => void;
 }) {
-  return <div id={id} class="space-y-1.5">
-    {badge ? <div class="flex items-center justify-between gap-2">
-      <span id={labelId} class="text-[11px] text-muted-foreground">{label}</span>
-      <span id="drawer-refresh-interval-val" class="mono-num text-[11px] text-(--sg-subtle-fg)">{badge}</span>
-    </div> : <div id={labelId} class="text-[11px] text-muted-foreground">{label}</div>}
+  return <div id={id} class="space-y-2">
+    <div id={labelId} class="text-[11px] text-muted-foreground">{label}</div>
     <SegmentedTabs ariaLabelledBy={labelId} class="flex h-8 w-full" optionAttribute={optionAttribute} fullWidth
       options={options.map(([value, label]) => ({ value, label }))} selected={selected} onSelect={onSelect} />
   </div>;

@@ -78,6 +78,8 @@ export function ViewOptionsMenu({ menuRef, open, mobile }: ViewOptionsMenuProps)
         <div class="sg-vo-section-label">{isZh ? '视图模式' : 'View Mode'}</div>
         <div
           id="view-tabs"
+          data-slot="tabs-list"
+          data-variant="default"
           role="tablist"
           aria-label={isZh ? '视图切换' : 'Switch view'}
           class="sg-vo-view-seg"
@@ -110,8 +112,8 @@ export function ViewOptionsMenu({ menuRef, open, mobile }: ViewOptionsMenuProps)
 
       <div class="sg-vo-section">
         <div class="sg-vo-section-label">{isZh ? '筛选与置顶' : 'Filter & Order'}</div>
-        <div class="space-y-0.5">
-          <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 transition-colors hover:bg-[var(--hover-faint)]">
+        <div class="space-y-1">
+          <div class="sg-vo-row flex items-center justify-between gap-3 rounded-sm px-2 py-2 transition-colors hover:bg-[var(--hover-faint)]">
             <div class="flex min-w-0 items-center gap-2">
               <span data-vo-icon="only_online" class="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
                 <span aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px] bg-(--sg-success)" />
@@ -127,7 +129,7 @@ export function ViewOptionsMenu({ menuRef, open, mobile }: ViewOptionsMenuProps)
               onCheckedChange={(next) => { onlyOnline.value = next; }}
             />
           </div>
-          <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 transition-colors hover:bg-[var(--hover-faint)]">
+          <div class="sg-vo-row flex items-center justify-between gap-3 rounded-sm px-2 py-2 transition-colors hover:bg-[var(--hover-faint)]">
             <div class="flex min-w-0 items-center gap-2">
               <span data-vo-icon="show_offline_first" class={`inline-flex shrink-0 items-center transition-colors duration-150 ${offlineFirst ? 'text-foreground' : 'text-muted-foreground'}`}>
                 <Icon name="pin" class="h-3.5 w-3.5 shrink-0" />
@@ -150,13 +152,13 @@ export function ViewOptionsMenu({ menuRef, open, mobile }: ViewOptionsMenuProps)
         <div class="sg-vo-section-label">
           {isCard ? (isZh ? '卡片显示字段' : 'Card Fields') : (isZh ? '列表显示字段' : 'Table Columns')}
         </div>
-        <div class="space-y-0.5">
+        <div class="space-y-1">
           {fieldOptions.filter((option) => !option.admin || loggedIn.value === true).map((option) => {
             const disabled = option.key === 'show_tags' && !hasTags;
             const checked = !disabled && settings[option.key];
             const title = isZh ? (!isCard && option.tableZh || option.zh) : (!isCard && option.tableEn || option.en);
             return (
-              <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 transition-colors hover:bg-[var(--hover-faint)]" key={option.key}>
+              <div class="sg-vo-row flex items-center justify-between gap-3 rounded-sm px-2 py-2 transition-colors hover:bg-[var(--hover-faint)]" key={option.key}>
                 <div class="flex min-w-0 items-center gap-2">
                   <span data-vo-icon={option.key} class={`inline-flex shrink-0 items-center transition-colors duration-150 ${checked ? 'text-foreground' : 'text-muted-foreground'}`}>
                     <Icon name={option.icon} class="h-3.5 w-3.5 shrink-0" />
@@ -166,11 +168,6 @@ export function ViewOptionsMenu({ menuRef, open, mobile }: ViewOptionsMenuProps)
                     {option.key === 'show_tags' && (
                       <div id="vo-tags-unavailable" class="text-[10px] text-muted-foreground" hidden={hasTags}>
                         {isZh ? '暂无带标签的服务器' : 'No servers have tags'}
-                      </div>
-                    )}
-                    {option.key === 'show_total_traffic' && (
-                      <div class="mono-num truncate text-[10px] text-(--sg-subtle-fg)">
-                        {isZh ? '↑ 上行 / ↓ 下行' : 'Up / Down'}
                       </div>
                     )}
                   </div>

@@ -536,11 +536,13 @@ describe('ThemeDrawer', () => {
     expect(drawerProps.onMapOverlapModeChange).toHaveBeenLastCalledWith('cluster');
   });
 
-  it('does not render the removed loading effect selector or narrow overview merge switch', () => {
+  it('does not render the removed loading effect selector, refresh interval control, or narrow overview merge switch', () => {
     loggedIn.value = true;
     const desktop = render(<ThemeDrawer {...drawerProps} />);
     expect(desktop.container.querySelector('#drawer-loading-effects-field')).toBeNull();
     expect(desktop.container.querySelector('[data-loading-effect]')).toBeNull();
+    expect(desktop.container.querySelector('#drawer-refresh-interval-field')).toBeNull();
+    expect(desktop.container.querySelector('[data-drawer-refresh]')).toBeNull();
     expect(desktop.container.querySelector('#drawer-overview-merge-label')).toBeNull();
     expect(desktop.container.querySelector('[data-sw="mobile_overview_inline"]')).toBeNull();
 

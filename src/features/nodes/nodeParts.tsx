@@ -49,7 +49,7 @@ export function NodeBilling({
   const primary = node.price || node.billingAmount;
   const expireTone = node.expireDays !== null ? expireToneClass(node.expireDays) : '';
   return (
-    <span class={`sg-billing-group inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 ${className}`}>
+    <span class={`sg-billing-group inline-flex flex-wrap items-center gap-x-2 gap-y-1 ${className}`}>
       {primary && <span data-billing-price>{formatPriceLabel(primary, lang)}</span>}
       {node.billingAmount && node.billingAmount !== primary && (
         <span data-billing-amount>{formatPriceLabel(node.billingAmount, lang)}</span>

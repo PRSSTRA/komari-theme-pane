@@ -232,7 +232,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     </aside>
   </dialog>;
   const closedDetail = <dialog id="detail-modal" closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
-    <div id="detail-dialog" data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-5" />
+    <div id="detail-dialog" data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-4 sm:p-6" />
   </dialog>;
 
   return (
@@ -251,13 +251,13 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       class="km-layout flex flex-col"
     >
       <Navbar onOpenManaged={openDrawer} onOpenAuth={openAuth} onSelectNode={openNode} />
-      <main class="km-main flex w-full flex-1 flex-col gap-4 px-5 pb-5 pt-1 sm:px-7">
+      <main class="km-main flex w-full flex-1 flex-col gap-6 px-4 pb-8 pt-2 sm:gap-8 sm:px-6">
         <div id="hero-stage" class="relative isolate w-full">
           <OverviewSection overlapMode={overlapMode} onOpenDetail={openNode} />
           <SiteNotice notice={notice} />
         </div>
         <section id="nodes-panel" data-slot="panel" class="relative isolate z-20 flex w-full flex-col">
-          <div id="toolbar-section" class="sg-filter-bar relative z-20 flex flex-col gap-2.5 pb-3.5 pt-1 md:flex-row md:items-center md:justify-between md:gap-4">
+          <div id="toolbar-section" class="sg-filter-bar relative z-20 flex flex-col gap-3 pb-4 pt-0 md:flex-row md:items-center md:justify-between md:gap-4">
             <div class="w-full min-w-0 md:flex-1">
               <GroupTabs nodes={privateLocked ? [] : nodes.value} selected={group.value} lang={lang.value}
                 onSelect={(value) => { group.value = value; }} />
@@ -270,7 +270,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
           <NodesSection onOpenDetail={openNode} />
         </section>
       </main>
-      <footer class="km-footer mt-auto px-5 py-5 sm:px-7">
+      <footer class="km-footer mt-auto px-4 py-6 sm:px-6">
         <div class="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-(--sg-subtle-fg)">
           <div>Powered by Komari Monitor.</div>
         </div>
@@ -326,7 +326,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
         lang={lang.value}
         onOpenChange={(open) => { if (!open) closeModal('auth'); }}
       />
-      <div id="sg-tooltip" popover="manual" role="tooltip" data-slot="tooltip-content" data-side="top" data-open="false" class="pointer-events-none fixed m-0 max-w-xs rounded-sm border-0 px-2.5 py-1.5 text-[11px] font-medium leading-snug" />
+      <div id="sg-tooltip" popover="manual" role="tooltip" data-slot="tooltip-content" data-side="top" data-open="false" class="pointer-events-none fixed m-0 max-w-xs rounded-sm border-0 px-2 py-1 text-[11px] font-medium leading-snug" />
       <p id="global-loader-status" class="sr-only" role="status" />
       <div id="global-loader" hidden aria-hidden="true" />
     </div>

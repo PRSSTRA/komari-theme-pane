@@ -153,7 +153,7 @@ export function AuthModal({
         inert={!open}
         noValidate
         data-slot="dialog-content"
-        class="km-login-dialog bg-popover w-full max-w-sm rounded-lg p-5"
+        class="km-login-dialog bg-popover w-full max-w-sm rounded-lg p-6"
         onSubmit={submit}
       >
         <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle" /></div>
@@ -161,14 +161,14 @@ export function AuthModal({
           <h1 id="auth-title" class="text-sm font-semibold tracking-tight">
             {bilingual(lang, '登录 Komari', 'Sign in to Komari')}
           </h1>
-          <button id="btn-auth-close" type="button" class="sg-touch-close rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
+          <button id="btn-auth-close" type="button" class="sg-touch-close rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-8 w-8 shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
             <Icon name="close" class="h-4 w-4" />
           </button>
         </div>
-        <div ref={fieldsRef} id="auth-fields" class="mt-4 space-y-3">
+        <div ref={fieldsRef} id="auth-fields" class="mt-4 space-y-4">
           <AuthField id="auth-user" name="username" type="text" label={bilingual(lang, '用户名', 'Username')} value={state.values.username} error={fieldErrorText(lang, state.fieldErrors.username)} describedBy={descriptionId(state, 'username')} disabled={!secure} autoComplete="username" enterKeyHint="next" onInput={(value) => edit('username', value)} />
           <AuthField id="auth-pass" name="password" type="password" label={bilingual(lang, '密码', 'Password')} value={state.values.password} error={fieldErrorText(lang, state.fieldErrors.password)} describedBy={descriptionId(state, 'password')} disabled={!secure} autoComplete="current-password" enterKeyHint={state.showTwoFactor ? 'next' : 'done'} onInput={(value) => edit('password', value)} />
-          <div id="auth-otp-field" hidden={!state.showTwoFactor} class="space-y-1.5">
+          <div id="auth-otp-field" hidden={!state.showTwoFactor} class="space-y-2">
             <label for="auth-otp" class="block text-[11px] font-medium text-muted-foreground">{bilingual(lang, '两步验证码', 'Two-factor code')}</label>
             <div data-slot="input-group" class={FIELD_SHELL_CLASS}>
               <span class="sg-input-scale-slot">
@@ -182,9 +182,9 @@ export function AuthModal({
             {state.submissionId !== null ? bilingual(lang, '正在登录…', 'Signing in…') : ''}
           </p>
         </div>
-        <div class="mt-5 flex items-center justify-end gap-2">
-          <button id="btn-auth-cancel" type="button" class="rounded-lg border border-transparent inline-flex h-8 items-center justify-center px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onOpenChangeRef.current(false)}>{bilingual(lang, '取消', 'Cancel')}</button>
-          <button id="btn-auth-submit" type="submit" data-tactile="error" disabled={!secure || state.submissionId !== null} class="rounded-lg border border-transparent bg-primary text-primary-foreground inline-flex h-8 items-center justify-center gap-1.5 px-3.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
+        <div class="mt-6 flex items-center justify-end gap-2">
+          <button id="btn-auth-cancel" type="button" class="rounded-lg border border-transparent inline-flex h-9 items-center justify-center px-4 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" onClick={() => onOpenChangeRef.current(false)}>{bilingual(lang, '取消', 'Cancel')}</button>
+          <button id="btn-auth-submit" type="submit" data-tactile="error" disabled={!secure || state.submissionId !== null} class="rounded-lg border border-transparent bg-primary text-primary-foreground inline-flex h-9 items-center justify-center gap-2 px-4 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)">
             <Icon name="log-in" class="h-3.5 w-3.5" />
             {bilingual(lang, '登录', 'Sign in')}
           </button>
@@ -210,7 +210,7 @@ interface AuthFieldProps {
 
 function AuthField(props: AuthFieldProps) {
   const errorId = `${props.id}-error`;
-  return <div class="space-y-1.5">
+  return <div class="space-y-2">
     <label for={props.id} class="block text-[11px] font-medium text-muted-foreground">{props.label}</label>
     <div data-slot="input-group" class={FIELD_SHELL_CLASS}>
       <span class="sg-input-scale-slot">

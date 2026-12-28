@@ -18,7 +18,7 @@ interface ReadoutValue {
 
 function SpecRow({ label, value }: ReadoutValue) {
   return (
-    <div class="sg-spec-row flex items-center justify-between gap-3 px-2 py-1.5 text-xs">
+    <div class="sg-spec-row flex items-center justify-between gap-3 px-4 py-2 text-xs">
       <span class="shrink-0 text-muted-foreground">{label}</span>
       <span class="min-w-0 text-right font-medium text-foreground">{value}</span>
     </div>
@@ -27,7 +27,7 @@ function SpecRow({ label, value }: ReadoutValue) {
 
 function Kpi({ label, value, labelClass = '', muted }: ReadoutValue & { readonly labelClass?: string; readonly muted?: boolean }) {
   return (
-    <div class="border rounded-md p-2.5">
+    <div class="min-w-0">
       <div class={`text-[11px] text-muted-foreground ${labelClass}`}>{label}</div>
       <div class={`mt-1 text-sm font-semibold mono-num${muted ? ' text-muted-foreground' : ''}`}>{value}</div>
     </div>
@@ -44,9 +44,9 @@ export function DetailKpis({ node, lang }: ReadoutProps) {
   const quotaTone = quotaPercent >= 95 ? 'text-(--sg-danger)'
     : quotaPercent >= 85 ? 'text-(--sg-warn)' : 'text-(--sg-subtle-fg)';
   return (
-    <div id="detail-kpis" class="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+    <div id="detail-kpis" class="mt-4 grid grid-cols-2 gap-4 py-1 sm:grid-cols-4">
       <Kpi label={bilingual(lang, '在线时长', 'Uptime')} value={uptime} muted={!node.online} />
-      <Kpi labelClass="flex items-center gap-1.5" label={<>
+      <Kpi labelClass="flex items-center gap-2" label={<>
         <span>{hasQuota ? bilingual(lang, '月流量配额', 'Monthly Quota') : bilingual(lang, '累计流量', 'Total Traffic')}</span>
         {hasQuota && <span class={`mono-num text-[10px] ${quotaTone}`}>{Math.round(quotaPercent)}%</span>}
       </>} value={hasQuota ? `${node.trafficUsedTB.toFixed(2)} / ${node.trafficLimitTB} TB` : formatTrafficGB(node.totalUpGB + node.totalDownGB)} />
@@ -80,7 +80,7 @@ export function DetailSystemCard({ node, lang, temperatureRow }: ReadoutProps & 
           <span class="whitespace-nowrap">{temperatureLabel} <span class="mono-num text-foreground">{temperature}</span></span>
         </span>
       ) : node.arch && <span class="mono-num text-[10px] text-(--sg-subtle-fg)">{node.arch}</span>}
-      bodyClass="flex-1 space-y-0.5 p-1.5"
+      bodyClass="flex-1 py-2"
     >
       {node.cpu_name && <SpecRow label={bilingual(lang, '处理器', 'Processor')} value={<span class="block truncate" title={node.cpu_name}>{node.cpu_name}</span>} />}
       <SpecRow label={bilingual(lang, '核心', 'Cores')} value={<span class="mono-num">{cores}</span>} />
@@ -124,19 +124,19 @@ export function DetailBillingCard({ node, lang }: ReadoutProps) {
     : days !== null && days <= 7 ? 'text-(--sg-warn)' : 'text-(--sg-subtle-fg)';
   return (
     <DetailWellCard
-      class="mt-3.5"
+      class="mt-4"
       title={bilingual(lang, '续费信息', 'Billing & Renewal')}
       icon={<Icon name="credit-card" class="sg-panel-title-icon" stroke-width={1.85} />}
       meta={node.region && <span class="mono-num text-[10px] text-(--sg-subtle-fg)">{node.region}</span>}
-      bodyClass="grid grid-cols-2 gap-x-4 gap-y-3 px-3 py-2.5 sm:grid-cols-4"
+      bodyClass="grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3 sm:grid-cols-4"
     >
       <BillingField label={bilingual(lang, '续费周期', 'Cycle')} value={cycle} />
-      <BillingField label={bilingual(lang, '到期日', 'Expires')} valueClass="flex flex-wrap items-baseline gap-x-1.5 mono-num text-foreground" value={<>
+      <BillingField label={bilingual(lang, '到期日', 'Expires')} valueClass="flex flex-wrap items-baseline gap-x-2 mono-num text-foreground" value={<>
         <span>{node.expiredDate || '—'}</span>
         {remaining && <span class={`text-[10.5px] font-normal ${expireTone}`}>{remaining}</span>}
       </>} />
       <BillingField label={bilingual(lang, '续费金额', 'Amount')} value={formatPriceLabel(amount, lang) || '—'} />
-      <BillingField label={bilingual(lang, '自动续期标记', 'Auto-Renewal')} valueClass={`inline-flex items-center gap-1.5 ${node.autoRenewal ? 'text-foreground' : 'text-muted-foreground'}`} value={<>
+      <BillingField label={bilingual(lang, '自动续期标记', 'Auto-Renewal')} valueClass={`inline-flex items-center gap-2 ${node.autoRenewal ? 'text-foreground' : 'text-muted-foreground'}`} value={<>
         <span aria-hidden="true" class={`h-[6px] w-[6px] shrink-0 rounded-[1.5px] ${node.autoRenewal ? 'bg-(--sg-success)' : 'bg-(--sg-subtle-fg)'}`} />
         <span>{node.autoRenewal ? bilingual(lang, '已标记', 'Enabled') : bilingual(lang, '未标记', 'Manual')}</span>
       </>} />

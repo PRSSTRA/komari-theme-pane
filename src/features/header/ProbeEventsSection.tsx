@@ -158,10 +158,10 @@ export function ProbeEventsSection({
               class="sg-probe-event-item rounded-md"
               onClick={(event) => onSelectEvent(item.nodeUuid, event.currentTarget)}
             >
-              <span class="sg-dot-6 mt-[5px]" style={{ background: severityColor(item.severity) }} aria-hidden="true" />
+              <span class="sg-dot-6 mt-1" style={{ background: severityColor(item.severity) }} aria-hidden="true" />
               <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="flex min-w-0 items-center gap-1.5 text-[11.5px] font-semibold text-foreground">
+                  <span class="flex min-w-0 items-center gap-2 text-[11.5px] font-semibold text-foreground">
                     <FlagBadge region={item.region || regionByNode.get(item.nodeUuid)} size="sm" />
                     <span class="truncate">{item.nodeName}</span>
                   </span>
@@ -169,7 +169,7 @@ export function ProbeEventsSection({
                     {item.timeStr}
                   </span>
                 </div>
-                <div class="mt-0.5 truncate text-[10.5px] mono-num text-muted-foreground">
+                <div class="mt-1 truncate text-[10.5px] mono-num text-muted-foreground">
                   {formatTelemetryEvent(item, lang)}
                 </div>
               </div>
