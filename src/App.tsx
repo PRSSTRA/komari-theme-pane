@@ -1,7 +1,6 @@
 import { lazy, Suspense } from 'preact/compat';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createGlobalLoader, type GlobalLoader } from './canvas/loading-controller';
-import { getVisibleAlertEvents } from './core/events';
 import type { LoadHistory, PingHistory } from './core/history';
 import { bilingual } from './core/i18n';
 import { saveFeaturedNodes } from './core/featured-nodes';
@@ -18,7 +17,6 @@ import {
   dispose,
   group,
   effectiveSettings,
-  events,
   historyOverride,
   lang,
   liveNetworkFrames,
@@ -91,9 +89,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
   const modal = activeModal.value;
   const selectedNode = nodes.value.find((node) => node.uuid === selectedNodeId.value) ?? null;
   const overviewMode = settings.mobile_overview_inline ? 'inline' : 'tab';
-  const hasVisibleAlerts = getVisibleAlertEvents(events.value, loggedIn.value === true, privateSite.value).length > 0;
-  const hasOverview = settings.show_world_map || settings.show_summary_bar
-    || (settings.show_event_feed && hasVisibleAlerts);
+  const hasOverview = settings.show_world_map || settings.show_summary_bar;
   const atlasHero = (settings.show_world_map || settings.show_summary_bar)
     && !(mobileAppMode.value && overviewMode === 'tab' && mobileTab === 'nodes');
   const privateLocked = privateSite.value && !loggedIn.value;
@@ -254,7 +250,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       data-atlas-hero={String(atlasHero)}
       class="km-layout flex flex-col"
     >
-      <Navbar onOpenManaged={openDrawer} onOpenAuth={openAuth} />
+      <Navbar onOpenManaged={openDrawer} onOpenAuth={openAuth} onSelectNode={openNode} />
       <main class="km-main flex w-full flex-1 flex-col gap-4 px-5 pb-5 pt-1 sm:px-7">
         <div id="hero-stage" class="relative isolate w-full">
           <OverviewSection overlapMode={overlapMode} onOpenDetail={openNode} />

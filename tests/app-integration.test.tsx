@@ -665,12 +665,14 @@ describe('App integration', () => {
     expect(total()).toBe(before);
   });
 
-  it('keeps the notice below the overview when alerts are visible and hides empty event overview', () => {
+  it('surfaces live alert events inside the navbar probe hub and opens node detail from an event row', async () => {
     displayOverrides.value = { ...displayOverrides.value, show_event_feed: true };
     const { container } = render(<App bootstrapApp={async () => false} />);
     expect(container.querySelector('#hero-wordmark-wrap')).toBeNull();
     expect(container.querySelector('#event-feed-panel')).toBeNull();
     expect(container.querySelector('#overview-hero')?.className).toContain('hidden');
+    expect(container.querySelector('#overview-hero ~ #notice-bar')).not.toBeNull();
+    expect(screen.getByText('Fleet ready')).not.toBeNull();
 
     act(() => {
       events.value = [{
@@ -684,9 +686,13 @@ describe('App integration', () => {
         timeStr: '12:00:00',
       }];
     });
-    expect(container.querySelector('#overview-hero > #event-feed-panel')).not.toBeNull();
-    expect(container.querySelector('#overview-hero ~ #notice-bar')).not.toBeNull();
-    expect(screen.getByText('Fleet ready')).not.toBeNull();
+    expect(container.querySelector('#probe-alert-badge')?.textContent).toBe('1');
+    const trigger = container.querySelector<HTMLButtonElement>('#probe-status-trigger')!;
+    fireEvent.click(trigger);
+    const row = container.querySelector<HTMLButtonElement>('#probe-status-menu [data-event-node="node-a"]')!;
+    fireEvent.click(row);
+    await waitFor(() => expect(container.querySelector<HTMLDialogElement>('#detail-modal')?.open).toBe(true));
+    expect(container.querySelector('#detail-title')?.textContent).toBe('Tokyo Edge');
   });
 
   it('keeps a valid direct link behind the startup loader until telemetry is ready', async () => {

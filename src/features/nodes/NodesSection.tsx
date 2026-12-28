@@ -1,6 +1,6 @@
 import { t } from '../../core/i18n';
 import { connection, effectiveSettings, filteredNodes, lang, loading, loggedIn, nodes, openDetail, privateSite, siteSettings } from '../../core/store';
-import { dashboardConnectionMessage } from '../overview/EventFeedPanel';
+import { dashboardConnectionMessage } from '../header/ProbeEventsSection';
 import { NodeCardGrid } from './NodeCardGrid';
 import { NodeTableView } from './NodeTableView';
 

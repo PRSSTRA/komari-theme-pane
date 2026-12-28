@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PREFERENCES, PREFERENCES_KEY } from '../src/core/preferences';
-import { displayOverrides, effectiveSettings, initializeRuntime, loggedIn, nodes, resetStoreForTest, siteDisplayDefaults, siteSettings } from '../src/core/store';
+import { displayOverrides, effectiveSettings, initializeRuntime, loggedIn, mobileAppMode, nodes, resetStoreForTest, siteDisplayDefaults, siteSettings } from '../src/core/store';
 import type {
   LoginResultStatus,
   NormalizedNode,
@@ -536,11 +536,18 @@ describe('ThemeDrawer', () => {
     expect(drawerProps.onMapOverlapModeChange).toHaveBeenLastCalledWith('cluster');
   });
 
-  it('does not render the removed loading effect selector for signed-in admins', () => {
+  it('does not render the removed loading effect selector or narrow overview merge switch', () => {
     loggedIn.value = true;
-    const { container } = render(<ThemeDrawer {...drawerProps} />);
-    expect(container.querySelector('#drawer-loading-effects-field')).toBeNull();
-    expect(container.querySelector('[data-loading-effect]')).toBeNull();
+    const desktop = render(<ThemeDrawer {...drawerProps} />);
+    expect(desktop.container.querySelector('#drawer-loading-effects-field')).toBeNull();
+    expect(desktop.container.querySelector('[data-loading-effect]')).toBeNull();
+    expect(desktop.container.querySelector('#drawer-overview-merge-label')).toBeNull();
+    expect(desktop.container.querySelector('[data-sw="mobile_overview_inline"]')).toBeNull();
+
+    mobileAppMode.value = true;
+    desktop.rerender(<ThemeDrawer {...drawerProps} />);
+    expect(desktop.container.querySelector('#drawer-overview-merge-label')).toBeNull();
+    expect(desktop.container.querySelector('[data-sw="mobile_overview_inline"]')).toBeNull();
   });
 
   it('disables the title editor when the wordmark is hidden', () => {

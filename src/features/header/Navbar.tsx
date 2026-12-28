@@ -12,6 +12,7 @@ export interface NavbarProps {
   probe?: ComponentChildren;
   onOpenManaged?: (invoker: HTMLButtonElement) => void;
   onOpenAuth?: (invoker: HTMLButtonElement) => void;
+  onSelectNode?: (nodeId: string, invoker?: HTMLElement | null) => void;
 }
 
 const themeOptions = [
@@ -112,7 +113,7 @@ function NavbarBrand() {
   );
 }
 
-export function Navbar({ probe, onOpenManaged, onOpenAuth }: NavbarProps) {
+export function Navbar({ probe, onOpenManaged, onOpenAuth, onSelectNode }: NavbarProps) {
   const { headerRef, controlsRef } = useNavbarFitter();
   const isZh = lang.value === 'zh-CN';
   const toggleTheme = () => setAppearance(resolvedTheme.value === 'dark' ? 'light' : 'dark');
@@ -127,7 +128,7 @@ export function Navbar({ probe, onOpenManaged, onOpenAuth }: NavbarProps) {
     <header ref={headerRef} data-nav-compact="0" class="km-navbar relative z-30 flex w-full flex-nowrap items-center justify-between gap-2 px-5 pt-4 sm:px-7">
       <NavbarBrand />
       <div ref={controlsRef} class="km-navbar-controls ml-auto flex flex-nowrap items-center justify-end gap-2 sm:gap-2.5">
-        {probe === undefined ? <ProbeStatusPopover /> : probe}
+        {probe === undefined ? <ProbeStatusPopover onSelectNode={onSelectNode} /> : probe}
         <div id="theme-tabs" data-slot="tabs-list" data-variant="default" role="tablist"
           aria-label={isZh ? '外观主题' : 'Appearance theme'}
           class="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg bg-muted p-[3px]">

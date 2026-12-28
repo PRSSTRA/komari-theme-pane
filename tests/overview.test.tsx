@@ -1,22 +1,15 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  activePopover,
   displayOverrides,
-  events,
-  loggedIn,
-  privateSite,
   resetStoreForTest,
-  signOut,
 } from '../src/core/store';
 import type {
   DisplayPreferences,
   LiveNetworkFrame,
   NormalizedNode,
-  TelemetryEventItem,
 } from '../src/core/types';
 import { DetailLiveNetCard } from '../src/features/detail/DetailLiveNetCard';
-import { EventFeedPanel } from '../src/features/overview/EventFeedPanel';
 import { NetworkPanel } from '../src/features/overview/NetworkPanel';
 import { OverviewSection } from '../src/features/overview/OverviewSection';
 import {
@@ -159,24 +152,6 @@ function node(uuid: string, overrides: Partial<NormalizedNode> = {}): Normalized
   };
 }
 
-function event(
-  id: number,
-  type: TelemetryEventItem['type'],
-  overrides: Partial<TelemetryEventItem> = {},
-): TelemetryEventItem {
-  return {
-    id,
-    nodeUuid: `node-${id}`,
-    nodeName: `Node ${id}`,
-    region: 'US',
-    type,
-    severity: type === 'online' ? 'success' : 'warn',
-    isAlert: type !== 'online',
-    timeStr: '12:34:56',
-    ...overrides,
-  };
-}
-
 function frame(time: string, up: number, down: number): LiveNetworkFrame {
   return { time, up, down, byNode: new Map() };
 }
@@ -227,116 +202,53 @@ afterEach(() => {
 });
 
 describe('OverviewSection layouts', () => {
-  const atlasCombinations = [
-    { network: false, feed: false, alert: false, showEvents: false },
-    { network: true, feed: false, alert: false, showEvents: false },
-    { network: false, feed: true, alert: false, showEvents: false },
-    { network: true, feed: true, alert: false, showEvents: false },
-    { network: false, feed: true, alert: true, showEvents: true },
-    { network: true, feed: true, alert: true, showEvents: true },
-  ] as const;
-
-  it.each(atlasCombinations)(
-    'renders borderless atlas hero with map=true network=$network feed=$feed alert=$alert',
-    (item) => {
-      displayOverrides.value = preferences(true, item.network, item.feed);
-      events.value = item.alert ? [event(1, 'offline', { severity: 'danger', isAlert: true })] : [];
+  it.each([false, true] as const)(
+    'renders borderless atlas hero with map=true network=%s without standalone event docks',
+    (network) => {
+      displayOverrides.value = preferences(true, network, true);
       const view = render(<OverviewSection/>);
       const hero = view.container.querySelector<HTMLElement>('#overview-hero')!;
       expect(hero.dataset.overviewLayout).toBe('atlas');
       expect(view.container.querySelector('#world-map-panel')?.getAttribute('data-atlas')).toBe('true');
       expect(view.container.querySelector('#map-viewport')?.getAttribute('data-viewport-mode')).toBe('atlas');
       const summary = view.container.querySelector('#summary-bar[data-network-variant="atlas"]');
-      expect(Boolean(summary)).toBe(item.network);
-      if (item.network) {
+      expect(Boolean(summary)).toBe(network);
+      if (network) {
         expect(summary?.className).toContain('glass-panel');
         expect(view.container.querySelector('#net-slats-canvas')).not.toBeNull();
         expect(view.container.querySelector('[data-network-track-stage="up"]')).not.toBeNull();
         expect(view.container.querySelector('[data-network-track-stage="down"]')).not.toBeNull();
       }
-      expect(Boolean(view.container.querySelector('#event-feed-panel[data-event-variant="capsule"]'))).toBe(item.showEvents);
-      expect(Boolean(view.container.querySelector('.sg-atlas-event-dock'))).toBe(item.showEvents);
+      expect(view.container.querySelector('#event-feed-panel')).toBeNull();
+      expect(view.container.querySelector('.sg-atlas-event-dock')).toBeNull();
     },
   );
 
-  it('hides the event feed for healthy-only, guest expiring-only, and private-site states in both layouts', () => {
-    for (const showMap of [true, false]) {
-      displayOverrides.value = preferences(showMap, true, true);
-      loggedIn.value = false;
-      privateSite.value = false;
-      events.value = [
-        event(1, 'online', { severity: 'success', isAlert: false }),
-        event(2, 'recovered', { severity: 'success', isAlert: false }),
-        event(3, 'expiring', { severity: 'warn', isAlert: true, days: 3 }),
-      ];
-      const view = render(<OverviewSection/>);
-      expect(view.container.querySelector('#event-feed-panel')).toBeNull();
-
-      act(() => { loggedIn.value = true; });
-      expect(view.container.querySelector('#event-feed-panel')).not.toBeNull();
-
-      act(() => { privateSite.value = true; });
-      expect(view.container.querySelector('#event-feed-panel')).toBeNull();
-      view.unmount();
-    }
-  });
-
-  it('dismisses an open events popover when alerts clear or signOut removes expiring alerts', () => {
-    displayOverrides.value = preferences(true, true, true);
-    loggedIn.value = true;
-    events.value = [event(1, 'expiring', { severity: 'warn', isAlert: true, days: 2 })];
-    const view = render(<div id="sg-stage"><OverviewSection/></div>);
-    const trigger = view.container.querySelector<HTMLButtonElement>('#event-capsule-trigger')!;
-    fireEvent.click(trigger);
-    expect(activePopover.value).toBe('events');
-
-    act(() => { signOut(); });
-    expect(view.container.querySelector('#event-feed-panel')).toBeNull();
-    expect(activePopover.value).toBeNull();
-
-    act(() => { events.value = [event(2, 'offline', { severity: 'danger', isAlert: true })]; });
-    fireEvent.click(view.container.querySelector<HTMLButtonElement>('#event-capsule-trigger')!);
-    expect(activePopover.value).toBe('events');
-
-    act(() => { events.value = [event(3, 'online', { severity: 'success', isAlert: false })]; });
-    expect(view.container.querySelector('#event-feed-panel')).toBeNull();
-    expect(activePopover.value).toBeNull();
-  });
-
-  const fallbackCombinations = [
-    { network: true, feed: false, alert: false, layout: 'network', showEvents: false },
-    { network: false, feed: true, alert: false, layout: 'cards', grid: 'hidden', showEvents: false },
-    { network: false, feed: true, alert: true, layout: 'cards', grid: 'grid-cols-1', showEvents: true },
-    { network: true, feed: true, alert: false, layout: 'network', showEvents: false },
-    { network: true, feed: true, alert: true, layout: 'network', showEvents: true },
-  ] as const;
-
-  it.each(fallbackCombinations)(
-    'renders borderless network hero or event card when map=false network=$network feed=$feed alert=$alert',
+  it.each([
+    { network: true, layout: 'network' },
+    { network: false, layout: 'cards' },
+  ] as const)(
+    'renders borderless network hero or hidden overview when map=false network=$network',
     (item) => {
-      displayOverrides.value = preferences(false, item.network, item.feed);
-      events.value = item.alert ? [event(1, 'high_cpu', { severity: 'warn', isAlert: true })] : [];
+      displayOverrides.value = preferences(false, item.network, true);
       const view = render(<OverviewSection/>);
       const hero = view.container.querySelector<HTMLElement>('#overview-hero')!;
       expect(hero.dataset.overviewLayout).toBe(item.layout);
       expect(view.container.querySelector('#world-map-panel')).toBeNull();
-      if (item.layout === 'network') {
+      expect(view.container.querySelector('#event-feed-panel')).toBeNull();
+      if (item.network) {
         const summary = view.container.querySelector('#summary-bar[data-network-variant="hero"]');
         expect(summary).not.toBeNull();
         expect(summary?.className).not.toContain('glass-panel');
         expect(view.container.querySelector('#net-slats-canvas')).not.toBeNull();
-        expect(Boolean(view.container.querySelector('.sg-net-hero-event-dock'))).toBe(item.showEvents);
-        expect(Boolean(view.container.querySelector('#event-feed-panel[data-event-variant="capsule"]'))).toBe(item.showEvents);
       } else {
-        expect(hero.className).toContain(item.grid);
+        expect(hero.className).toContain('hidden');
         expect(view.container.querySelector('#summary-bar')).toBeNull();
-        expect(Boolean(view.container.querySelector('#event-feed-panel:not([data-event-variant="capsule"])'))).toBe(item.showEvents);
       }
     },
   );
 
   it('keeps atlas and borderless network hero out of mobile carousel mode', () => {
-    events.value = [event(1, 'offline', { severity: 'danger', isAlert: true })];
     displayOverrides.value = { ...preferences(true, true, true), mobile_overview_inline: true };
     const atlas = render(<div id="sg-stage"><OverviewSection/></div>);
     expect(atlas.container.querySelector('#sg-stage')?.getAttribute('data-overview-carousel')).toBe('false');
@@ -665,87 +577,6 @@ describe('NetworkPanel', () => {
     fireEvent.pointerDown(view.container.querySelector('#outside-touch')!);
     act(() => flushAnimationFrames());
     expect(view.container.querySelector('#net-unified-tip')).toBeNull();
-  });
-});
-
-describe('EventFeedPanel', () => {
-  it('filters expiring events before rendering for signed-out visitors', () => {
-    const onFilterChange = vi.fn();
-    const onSelectNode = vi.fn();
-    const view = render(<EventFeedPanel nodes={[]} events={[
-      event(1, 'expiring', { days: 2, price: '$5' }),
-      event(2, 'offline'),
-      event(3, 'online'),
-    ]} filter="all" loggedIn={false} privateSite={false} connection="live" lang="en"
-      onFilterChange={onFilterChange} onSelectNode={onSelectNode}/>);
-    expect(view.container.textContent).not.toContain('Expires in');
-    expect(view.container.textContent).toContain('Node offline');
-    fireEvent.click(screen.getByRole('button', { name: /Alerts/ }));
-    expect(onFilterChange).toHaveBeenCalledWith('alert');
-  });
-
-  it('keeps the private event feed locked and uses last-data wording for public disconnects', () => {
-    const props = { nodes: [node('stable')], events: [event(2, 'offline')], filter: 'all',
-      loggedIn: false, connection: 'disconnected', lang: 'en', onFilterChange: vi.fn(), onSelectNode: vi.fn() } as const;
-    const view = render(<EventFeedPanel {...props} privateSite />);
-    expect(screen.getByRole('status').textContent).toBe('');
-    expect(screen.getByText('Sign in to view nodes')).not.toBeNull();
-    expect(view.container.querySelector('[data-event-node]')).toBeNull();
-    view.rerender(<EventFeedPanel {...props} privateSite={false} />);
-    expect(screen.getByRole('status').textContent).toBe('Connection lost · Showing last data');
-    expect(screen.getByText(/Node offline/)).not.toBeNull();
-  });
-
-  it('renders filter empty state and opens detail from a stable mounted event row', () => {
-    const onSelectNode = vi.fn();
-    const item = event(4, 'online', { nodeUuid: 'stable', isAlert: false });
-    const view = render(<EventFeedPanel nodes={[node('stable')]} events={[item]}
-      filter="alert" loggedIn privateSite={false} connection="live" lang="en"
-      onFilterChange={vi.fn()} onSelectNode={onSelectNode}/>);
-    expect(view.container.textContent).toContain('No active alerts');
-    view.rerender(<EventFeedPanel nodes={[node('stable')]} events={[item]}
-      filter="all" loggedIn privateSite={false} connection="live" lang="en"
-      onFilterChange={vi.fn()} onSelectNode={onSelectNode}/>);
-    const row = view.container.querySelector<HTMLButtonElement>('[data-event-node="stable"]')!;
-    fireEvent.click(row);
-    expect(onSelectNode).toHaveBeenCalledWith('stable', row);
-    expect(row.isConnected).toBe(true);
-  });
-
-  it('filters expiring events in capsule mode, toggles popover via click/Escape/outside, and selects nodes', () => {
-    const onSelectNode = vi.fn();
-    const view = render(<div id="sg-stage">
-      <EventFeedPanel variant="capsule" nodes={[node('n1')]} events={[
-        event(1, 'expiring', { nodeUuid: 'n1', days: 2, price: '$5', severity: 'warn', isAlert: true }),
-        event(2, 'offline', { nodeUuid: 'n2', severity: 'danger', isAlert: true }),
-      ]} filter="all" loggedIn={false} privateSite={false} connection="live" lang="en"
-        onFilterChange={vi.fn()} onSelectNode={onSelectNode}/>
-      <button type="button" id="outside-btn">Outside</button>
-    </div>);
-    const trigger = view.container.querySelector<HTMLButtonElement>('#event-capsule-trigger')!;
-    const popover = view.container.querySelector<HTMLElement>('#event-feed-popover')!;
-    expect(view.container.querySelector('#event-capsule-title')?.textContent).toBe('1 alert active');
-    expect(popover.dataset.open).toBe('false');
-    expect(popover.textContent).not.toContain('Expires in');
-
-    fireEvent.click(trigger);
-    expect(popover.dataset.open).toBe('true');
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
-
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(popover.dataset.open).toBe('false');
-    expect(document.activeElement).toBe(trigger);
-
-    fireEvent.click(trigger);
-    expect(popover.dataset.open).toBe('true');
-    fireEvent.pointerDown(view.container.querySelector('#outside-btn')!);
-    expect(popover.dataset.open).toBe('false');
-
-    fireEvent.click(trigger);
-    const row = view.container.querySelector<HTMLButtonElement>('[data-event-node="n2"]')!;
-    fireEvent.click(row);
-    expect(popover.dataset.open).toBe('false');
-    expect(onSelectNode).toHaveBeenCalledWith('n2', trigger);
   });
 });
 

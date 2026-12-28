@@ -27,7 +27,6 @@ interface WorldMapPanelProps {
   readonly viewportMode?: WorldMapViewportMode;
   readonly underNavbar?: boolean;
   readonly hasBottomOverlay?: boolean;
-  readonly hasEventCapsule?: boolean;
   readonly onSelectNode: (uuid: string, invoker: HTMLElement) => void;
 }
 
@@ -69,7 +68,7 @@ function trackedClusters(
 export function WorldMapPanel({
   nodes, filteredNodeIds, overlapMode, theme, lang, showClock, showSolarTerminator,
   mobileAppMode = false, viewportMode = 'grid', underNavbar = false,
-  hasBottomOverlay = false, hasEventCapsule = false, onSelectNode,
+  hasBottomOverlay = false, onSelectNode,
 }: WorldMapPanelProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -174,7 +173,7 @@ export function WorldMapPanel({
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
       context.clearRect(0, 0, rect.width, rect.height);
       const isAtlas = viewportMode === 'atlas';
-      const desktopBottom = hasEventCapsule ? 56 : hasBottomOverlay ? 50 : 28;
+      const desktopBottom = hasBottomOverlay ? 50 : 28;
       const atlasInset = isAtlas
         ? rect.width <= 560
           ? { top: underNavbar ? 54 : 18, bottom: 16, x: 8, pitch: 4.5 }
@@ -199,7 +198,7 @@ export function WorldMapPanel({
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = 0;
     };
-  }, [clusters, hasBottomOverlay, hasEventCapsule, keyboardCluster?.key, keyboardFocused, minuteBucket,
+  }, [clusters, hasBottomOverlay, keyboardCluster?.key, keyboardFocused, minuteBucket,
     overlapMode, resizeVersion, selectedKeys, showSolarTerminator, theme, underNavbar, viewportMode]);
 
 
@@ -235,10 +234,7 @@ export function WorldMapPanel({
     if (left < pad) left = x + gap;
     left = Math.max(pad, Math.min(left, width - tipWidth - pad));
     const desktopAtlas = viewportMode === 'atlas' && width > 560;
-    const avoidsCapsule = desktopAtlas && hasEventCapsule && left + tipWidth > width - 272;
-    const bottomPad = avoidsCapsule
-      ? (hasBottomOverlay ? 102 : 76)
-      : desktopAtlas && hasBottomOverlay ? 36 : pad;
+    const bottomPad = desktopAtlas && hasBottomOverlay ? 36 : pad;
     const relY = (y - topPad) / Math.max(1, height - topPad - bottomPad);
     let top = relY < 0.42 ? y + gap : y - tipHeight - gap;
     if (top < topPad) top = y + gap;
@@ -246,7 +242,7 @@ export function WorldMapPanel({
     top = Math.max(topPad, Math.min(top, maxTop));
     tooltip.style.left = `${Math.round(left)}px`;
     tooltip.style.top = `${Math.round(top)}px`;
-  }, [hasBottomOverlay, hasEventCapsule, positionVersion, selectedClusters, selection, underNavbar, viewportMode]);
+  }, [hasBottomOverlay, positionVersion, selectedClusters, selection, underNavbar, viewportMode]);
 
   const tooltipInteractive = Boolean(selection
     && (selection.interactive || selection.pinned || selection.keyboard));

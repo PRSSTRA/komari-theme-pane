@@ -3,14 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   activeModal,
   activePopover,
+  connection,
   displayOverrides,
+  eventFilter,
+  events,
   lastSyncAt,
   lang,
+  nodes,
+  privateSite,
   search,
   resetStoreForTest,
   loggedIn,
   sortBy,
 } from '../src/core/store';
+import type { NormalizedNode, TelemetryEventItem } from '../src/core/types';
 import { Navbar } from '../src/features/header/Navbar';
 import { ProbeStatusPopover } from '../src/features/header/ProbeStatusPopover';
 import { prepareSiteNotice, SiteNotice } from '../src/features/header/SiteNotice';
@@ -219,6 +225,80 @@ describe('probe refresh controls', () => {
 
     view.unmount();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('merges live events into the probe hub with alert badge, filtering, guest gating, toggle, and node navigation', () => {
+    const sampleNode = (uuid: string, overrides: Partial<NormalizedNode> = {}): NormalizedNode => ({
+      uuid, name: uuid, region: 'US', flag: '🇺🇸', group: '', city: 'LA', lng: 0, lat: 0,
+      os: '', kernel: '', virt: '', arch: '', cpu_name: '', cores: 1, physicalCores: 1, gpuName: '',
+      public_remark: '', online: true, hasTelemetry: true, updatedAt: null, weight: 0, tags: [],
+      price: '', billingAmount: '', billingCycleDays: 0, autoRenewal: false, expiredDate: '',
+      expireDays: null, uptimeSec: 0, cpu: 20, ramUsed: 0, ramTotal: 0, diskUsed: 0, diskTotal: 0,
+      swapUsedGB: 0, swapTotalGB: 0, netIn: 0, netOut: 0, trafficUsedTB: 0, trafficLimitTB: 0,
+      totalUpGB: 0, totalDownGB: 0, load: 0, load5: 0, load15: 0, temp: 0, proc: 0, tcp: 0, udp: 0,
+      ...overrides,
+    });
+    const sampleEvent = (id: number, type: TelemetryEventItem['type'], overrides: Partial<TelemetryEventItem> = {}): TelemetryEventItem => ({
+      id,
+      nodeUuid: `n${id}`,
+      nodeName: `Node ${id}`,
+      region: 'JP',
+      type,
+      severity: type === 'offline' ? 'danger' : type === 'online' || type === 'recovered' ? 'success' : 'warn',
+      isAlert: type !== 'online' && type !== 'recovered',
+      timeStr: '12:00:00',
+      ...overrides,
+    });
+
+    connection.value = 'live';
+    nodes.value = [sampleNode('n1'), sampleNode('n2', { online: false })];
+    events.value = [];
+    const onSelectNode = vi.fn();
+    const view = render(<ProbeStatusPopover onSelectNode={onSelectNode} />);
+    const trigger = view.container.querySelector<HTMLButtonElement>('#probe-status-trigger')!;
+
+    expect(view.container.querySelector('#probe-alert-badge')).toBeNull();
+    fireEvent.click(trigger);
+    expect(view.container.querySelector('#probe-events-section')).not.toBeNull();
+    expect(view.container.querySelector('#probe-events-status-badge')?.textContent).toBe('运行平稳');
+    expect(view.container.querySelector('#event-feed-list')).toBeNull();
+
+    act(() => {
+      events.value = [
+        sampleEvent(1, 'expiring', { nodeUuid: 'n1', days: 3, price: '$5' }),
+        sampleEvent(2, 'offline', { nodeUuid: 'n2' }),
+        sampleEvent(3, 'online', { nodeUuid: 'n1' }),
+      ];
+    });
+    const badge = view.container.querySelector<HTMLElement>('#probe-alert-badge');
+    expect(badge?.textContent).toBe('1');
+    expect(badge?.dataset.severity).toBe('danger');
+    expect(trigger.dataset.alertSeverity).toBe('danger');
+    expect(trigger.getAttribute('aria-label')).toContain('1 项异常');
+    expect(view.container.textContent).not.toContain('距到期仅剩');
+    expect(view.container.textContent).toContain('节点离线');
+
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('[data-evfilter="alert"]')!);
+    expect(eventFilter.value).toBe('alert');
+    expect(view.container.querySelectorAll('[data-event-node]')).toHaveLength(1);
+
+    act(() => { loggedIn.value = true; });
+    expect(view.container.querySelector('#probe-alert-badge')?.textContent).toBe('2');
+    expect(view.container.textContent).toContain('距到期仅剩 3 天');
+
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('[data-event-node="n2"]')!);
+    expect(activePopover.value).toBeNull();
+    expect(onSelectNode).toHaveBeenCalledWith('n2', trigger);
+
+    act(() => { displayOverrides.value = { show_event_feed: false }; });
+    expect(view.container.querySelector('#probe-alert-badge')).toBeNull();
+    expect(view.container.querySelector('#probe-events-section')).toBeNull();
+
+    act(() => {
+      displayOverrides.value = { show_event_feed: true };
+      privateSite.value = true;
+    });
+    expect(view.container.querySelector('#probe-status-root')?.hasAttribute('hidden')).toBe(true);
   });
 
   it('positions the portaled menu from layout dimensions before opening and retains its exit geometry', async () => {

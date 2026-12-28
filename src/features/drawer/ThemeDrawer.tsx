@@ -136,15 +136,6 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
           <div id="managed-switches" class="space-y-3">
             <div class={CARD}>
               <div class={ROW}>
-                <CardLabel icon="overview-desktop" id="drawer-overview-merge-label">
-                  {mobileAppMode.value ? text('合并概览与节点', 'Merge Overview & Nodes') : text('窄屏合并概览', 'Merge Narrow Overview')}
-                </CardLabel>
-                <PreferenceSwitch field="mobile_overview_inline" labelId="drawer-overview-merge-label" />
-              </div>
-            </div>
-
-            <div class={CARD}>
-              <div class={ROW}>
                 <CardLabel icon="globe" id="drawer-map-label">{t(locale, 'mapTitle')}</CardLabel>
                 <PreferenceSwitch field="show_world_map" labelId="drawer-map-label" />
               </div>

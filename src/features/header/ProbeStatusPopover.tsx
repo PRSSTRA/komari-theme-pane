@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { getVisibleAlertEvents } from '../../core/events';
 import { formatRefreshBadge } from '../../core/format';
 import { bilingual } from '../../core/i18n';
 import { REFRESH_PRESET_SECONDS } from '../../core/preferences';
 import {
-  activePopover, connection, dismissPopover, effectiveSettings, lang,
-  lastSyncAt, nodes, privateSite, refreshNow, setRefreshInterval, togglePopover,
+  activePopover, connection, dismissPopover, effectiveSettings, eventFilter, events, lang,
+  lastSyncAt, loggedIn, nodes, openDetail, privateSite, refreshNow, setRefreshInterval, togglePopover,
 } from '../../core/store';
 import type { ConnectionStatus } from '../../core/types';
 import { Icon } from '../../ui/icons';
@@ -14,10 +15,15 @@ import {
   bindPopoverDismiss, MobilePopoverPortal, useAnchoredMobilePopover,
   useExitPresence, useMobilePopoverMode,
 } from './popoverPortal';
+import { ProbeEventsSection } from './ProbeEventsSection';
+
+export interface ProbeStatusPopoverProps {
+  readonly onSelectNode?: (nodeId: string, invoker?: HTMLElement | null) => void;
+}
 
 const FEEDBACK_MS = 1_800;
 const PROBE_BUTTON = 'rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
-const dismissProbe = (trigger?: HTMLElement) => dismissPopover('probe', trigger);
+const dismissProbe = (trigger?: HTMLElement | null) => dismissPopover('probe', trigger);
 
 function parseCustomSeconds(raw: string): number | null {
   const seconds = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
@@ -26,30 +32,39 @@ function parseCustomSeconds(raw: string): number | null {
 
 function statusCopy(status: ConnectionStatus, isZh: boolean): string {
   const copy: Record<ConnectionStatus, readonly [string, string]> = {
-    connecting: ['正在连接探针…', 'Connecting…'],
+    connecting: ['正在重新连接…', 'Reconnecting…'],
     live: ['实时遥测在线', 'Live Telemetry'],
     paused: ['实时刷新已暂停', 'Live Refresh Paused'],
-    stale: ['遥测连接中断', 'Telemetry Disconnected'],
-    disconnected: ['遥测连接中断', 'Telemetry Disconnected'],
+    stale: ['连接已断开', 'Connection Lost'],
+    disconnected: ['连接已断开', 'Connection Lost'],
   };
   return copy[status][isZh ? 0 : 1];
 }
 
-function statusColor(status: ConnectionStatus, online: number, total: number): string {
+function statusColor(
+  status: ConnectionStatus,
+  online: number,
+  total: number,
+  alertSeverity: 'danger' | 'warn' | null,
+): string {
   if (status === 'disconnected' || status === 'stale') return 'var(--sg-danger)';
   if (status === 'connecting') return 'var(--sg-warn)';
+  if (alertSeverity === 'danger') return 'var(--sg-danger)';
+  if (alertSeverity === 'warn') return 'var(--sg-warn)';
   if (status === 'paused' || total === 0) return 'var(--sg-subtle-fg)';
   if (online === 0) return 'var(--sg-danger)';
   return online < total ? 'var(--sg-warn)' : 'var(--sg-success)';
 }
 
-export function ProbeStatusPopover() {
+export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const customInputRef = useRef<HTMLInputElement>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>();
   const spinTimer = useRef<ReturnType<typeof setTimeout>>();
-  const interval = effectiveSettings.value.refresh_interval;
+  const settings = effectiveSettings.value;
+  const interval = settings.refresh_interval;
+  const showEventFeed = settings.show_event_feed;
   const isZh = lang.value === 'zh-CN';
   const currentStatus = connection.value === 'disconnected' || connection.value === 'stale'
     ? connection.value : interval === 0 ? 'paused' : connection.value;
@@ -63,19 +78,27 @@ export function ProbeStatusPopover() {
   const [applied, setApplied] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshRun, setRefreshRun] = useState(0);
-  const total = nodes.value.length;
+  const isPrivate = privateSite.value;
+  const isLoggedIn = loggedIn.value === true;
+  const currentNodes = nodes.value;
+  const total = currentNodes.length;
   let online = 0, highLoad = 0, offline = 0;
-  if (!privateSite.value) {
-    for (const node of nodes.value) {
+  if (!isPrivate) {
+    for (const node of currentNodes) {
       if (node.online === true) {
         online++;
         if (node.cpu >= 88) highLoad++;
       } else if (node.online === false) offline++;
     }
   }
+  const visibleAlerts = showEventFeed ? getVisibleAlertEvents(events.value, isLoggedIn, isPrivate) : [];
+  const alertCount = visibleAlerts.length;
+  const alertSeverity: 'danger' | 'warn' | null = alertCount > 0
+    ? (visibleAlerts.some((item) => item.severity === 'danger') ? 'danger' : 'warn')
+    : null;
 
   useAnchoredMobilePopover({
-    open: open && !privateSite.value,
+    open: open && !isPrivate,
     mobile,
     fitZoomedViewport: true,
     anchorRef: rootRef,
@@ -105,7 +128,7 @@ export function ProbeStatusPopover() {
       Boolean(rootRef.current?.contains(target) || menuRef.current?.contains(target)));
   }, [mobile, open]);
 
-  if (privateSite.value) return <div id="probe-status-root" ref={rootRef} class="relative shrink-0" hidden />;
+  if (isPrivate) return <div id="probe-status-root" ref={rootRef} class="relative shrink-0" hidden />;
 
   const clearFeedback = () => {
     if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
@@ -157,17 +180,27 @@ export function ProbeStatusPopover() {
     }, 540);
     feedbackTimer.current = setTimeout(clearFeedback, FEEDBACK_MS);
   };
+  const handleSelectEvent = (nodeId: string, invoker: HTMLElement) => {
+    const trigger = rootRef.current?.querySelector<HTMLButtonElement>('#probe-status-trigger') ?? invoker;
+    dismissProbe(trigger);
+    if (onSelectNode) onSelectNode(nodeId, trigger);
+    else openDetail(nodeId);
+  };
 
   const status = statusCopy(currentStatus, isZh);
   const disconnected = currentStatus === 'disconnected' || currentStatus === 'stale';
   const connecting = currentStatus === 'connecting';
   const paused = currentStatus === 'paused';
-  const color = statusColor(currentStatus, online, total);
-  const pulse = connecting || (currentStatus === 'live' && online > 0);
+  const color = statusColor(currentStatus, online, total, alertSeverity);
+  const pulse = connecting || alertCount > 0 || (currentStatus === 'live' && online > 0);
   const rate = formatRefreshBadge(interval, lang.value);
   const lastSync = lastSyncAt.value
     ? new Date(lastSyncAt.value).toLocaleTimeString('en-GB', { hour12: false })
     : '—';
+  const badgeText = alertCount > 99 ? '99+' : String(alertCount);
+  const triggerAriaLabel = isZh
+    ? `探针状态：${status}，${online}/${total} 在线，刷新频率 ${rate}${alertCount > 0 ? `，${alertCount} 项异常` : ''}`
+    : `Probe status: ${status}, ${online}/${total} online, refresh ${rate}${alertCount > 0 ? `, ${alertCount} ${alertCount === 1 ? 'alert' : 'alerts'}` : ''}`;
 
   const stats = [
     ['online', isZh ? '在线' : 'Online', online, 'var(--sg-success)', ''],
@@ -181,7 +214,7 @@ export function ProbeStatusPopover() {
       data-open={mobile ? undefined : String(open)}
       role="dialog" aria-labelledby="probe-menu-title"
       aria-hidden={open ? undefined : 'true'} inert={open ? undefined : true}
-      class="bg-popover sg-popover-anim sg-probe-popover absolute right-0 top-10 z-40 w-[304px] max-w-[calc(100vw-24px)] rounded-lg text-xs sm:w-80"
+      class="bg-popover sg-popover-anim sg-probe-popover absolute right-0 top-10 z-40 w-[304px] max-w-[calc(100vw-24px)] rounded-lg text-xs sm:w-[348px]"
     >
       <div class="sg-probe-head">
         <div class="min-w-0 flex-1">
@@ -217,6 +250,20 @@ export function ProbeStatusPopover() {
           </div>
         ))}
       </div>
+
+      {showEventFeed && (
+        <ProbeEventsSection
+          nodes={currentNodes}
+          events={events.value}
+          filter={eventFilter.value}
+          loggedIn={isLoggedIn}
+          privateSite={isPrivate}
+          connection={currentStatus}
+          lang={lang.value}
+          onFilterChange={(value) => { eventFilter.value = value; }}
+          onSelectEvent={handleSelectEvent}
+        />
+      )}
 
       <div class="sg-probe-section">
         <div class="flex items-center justify-start gap-2">
@@ -278,10 +325,9 @@ export function ProbeStatusPopover() {
     <div id="probe-status-root" ref={rootRef} class="relative shrink-0">
       <button
         type="button" id="probe-status-trigger" data-slot="button" data-variant="outline"
+        data-alert-severity={alertSeverity ?? undefined}
         aria-expanded={open ? 'true' : 'false'} aria-controls="probe-status-menu"
-        aria-label={isZh
-          ? `探针状态：${status}，${online}/${total} 在线，刷新频率 ${rate}`
-          : `Probe status: ${status}, ${online}/${total} online, refresh ${rate}`}
+        aria-label={triggerAriaLabel}
         class={`${PROBE_BUTTON} inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap border border-transparent px-2.5 text-xs font-medium sm:px-3`}
         onClick={() => togglePopover('probe')}
       >
@@ -294,6 +340,11 @@ export function ProbeStatusPopover() {
           <span class="sg-probe-verbose">{isZh ? ' 在线' : ' online'}</span>
         </>}</span>
         <span id="probe-status-rate" class="mono-num sg-probe-verbose" hidden={connecting || disconnected || (paused && total === 0)}>{rate}</span>
+        {alertCount > 0 && (
+          <span id="probe-alert-badge" class="sg-probe-alert-badge mono-num" data-severity={alertSeverity} aria-hidden="true">
+            {badgeText}
+          </span>
+        )}
         <Icon name="chevron-down" class="sg-probe-chevron h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       </button>
       {!mobile && menu}
