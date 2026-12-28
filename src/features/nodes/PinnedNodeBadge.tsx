@@ -13,7 +13,7 @@ interface Props {
 export function PinnedNodeBadge({ node, lang, loggedIn, onUnpin }: Props) {
   const label = lang === 'en' ? 'Pinned' : '置顶';
   const content = <><Icon name="pin" class="size-3 shrink-0" /><span>{label}</span></>;
-  if (loggedIn !== true) return <NodeBadge>{content}</NodeBadge>;
+  if (loggedIn !== true) return <NodeBadge class="sg-pin-badge">{content}</NodeBadge>;
 
   const tip = lang === 'en' ? 'Click to unpin' : '点击取消置顶';
   const buttonProps = {
@@ -27,5 +27,5 @@ export function PinnedNodeBadge({ node, lang, loggedIn, onUnpin }: Props) {
     },
     onKeyDown(event: JSX.TargetedKeyboardEvent<HTMLButtonElement>) { event.stopPropagation(); },
   };
-  return <NodeBadge class="sg-pin-badge-btn" buttonProps={buttonProps}>{content}</NodeBadge>;
+  return <NodeBadge class="sg-pin-badge sg-pin-badge-btn" buttonProps={buttonProps}>{content}</NodeBadge>;
 }

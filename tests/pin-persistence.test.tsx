@@ -91,6 +91,7 @@ describe('pin persistence across dashboard entry points', () => {
     expect(container.querySelector('[data-unpin-node="a"]')).toBeNull();
 
     if (entry === 'table') {
+      fireEvent.click(container.querySelector<HTMLElement>('#btn-view-options')!);
       await open(container, '#btn-view-table', '.km-ui-table [data-unpin-node="b"]');
       fireEvent.click(container.querySelector<HTMLElement>('.km-ui-table [data-unpin-node="b"]')!);
     } else {

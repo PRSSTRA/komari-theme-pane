@@ -256,15 +256,15 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
           <OverviewSection overlapMode={overlapMode} onOpenDetail={openNode} />
           <SiteNotice notice={notice} />
         </div>
-        <section id="nodes-panel" data-slot="panel" class="glass-panel relative isolate z-20 flex w-full flex-col rounded-lg">
-          <div id="toolbar-section" class="relative z-20 flex flex-col gap-2.5 px-4 pb-3 pt-3.5 md:flex-row md:flex-wrap md:items-center">
-            <div class="w-full min-w-0 sm:w-auto sm:max-w-full sm:self-start md:grow md:self-auto">
+        <section id="nodes-panel" data-slot="panel" class="relative isolate z-20 flex w-full flex-col">
+          <div id="toolbar-section" class="sg-filter-bar relative z-20 flex flex-col gap-2.5 pb-3.5 pt-1 md:flex-row md:items-center md:justify-between md:gap-4">
+            <div class="w-full min-w-0 md:flex-1">
               <GroupTabs nodes={privateLocked ? [] : nodes.value} selected={group.value} lang={lang.value}
                 onSelect={(value) => { group.value = value; }} />
             </div>
             <ToolbarControls />
           </div>
-          <p id="detail-route-status" role="status" class="px-4 pb-3 text-xs text-muted-foreground empty:sr-only">
+          <p id="detail-route-status" role="status" class="pb-3 text-xs text-muted-foreground empty:sr-only">
             {detailRouteMissing.value ? bilingual(lang.value, '找不到该节点。', 'Node not found.') : ''}
           </p>
           <NodesSection onOpenDetail={openNode} />

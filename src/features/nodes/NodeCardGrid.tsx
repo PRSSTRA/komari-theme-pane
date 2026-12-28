@@ -6,14 +6,24 @@ import {
   formatRate,
   formatTrafficGB,
   formatUptime,
-  nodeStatusColor,
   toneColor,
 } from '../../core/format';
 import { isNodeFeatured } from '../../core/nodes';
 import type { DisplayPreferences, LangCode, NormalizedNode } from '../../core/types';
-import { NodeBadge, Tag } from '../../ui/primitives';
+import { Tag } from '../../ui/primitives';
 import { PinnedNodeBadge } from './PinnedNodeBadge';
-import { pinSaveFailure, unpinFeaturedNode } from '../../core/featured-nodes';
+import { unpinFeaturedNode } from '../../core/featured-nodes';
+import {
+  clampPercent,
+  expireToneClass,
+  hasBillingInfo,
+  metricValueColor,
+  NodeBilling,
+  PinSaveStatus,
+  ratioPercent,
+  statusToneClass,
+  tempValueColor,
+} from './nodeParts';
 
 export interface NodeCardGridProps {
   nodes: readonly NormalizedNode[];
@@ -25,34 +35,27 @@ export interface NodeCardGridProps {
   onUnpin?: (nodeId: string) => void;
 }
 
-interface MeterProps {
+interface MetricColumnProps {
   label: string;
   metric: 'cpu' | 'ram' | 'disk';
   value: string;
   percent: number;
+  online: boolean;
   detail?: string;
 }
 
-function clampPercent(value: number): number {
-  return Math.min(100, Math.max(0, Number.isFinite(value) ? value : 0));
-}
-
-function percent(used: number, total: number): number {
-  return total > 0 ? used / total * 100 : 0;
-}
-
-function Meter({ label, metric, value, percent: valuePercent, detail }: MeterProps) {
-  const width = clampPercent(valuePercent);
-  const color = toneColor(width);
+function MetricColumn({ label, metric, value, percent, online, detail }: MetricColumnProps) {
+  const width = online ? clampPercent(percent) : 0;
   return (
-    <div class="space-y-1">
-      <div class="flex items-center justify-between text-[11px]">
-        <span class="text-muted-foreground">{label}</span>
-        <span data-m-val={metric} class="mono-num font-medium" style={{ color: width >= 70 ? color : 'var(--foreground)' }}>
-          {value}
-          {detail && <span class="ml-1 font-normal text-[var(--sg-subtle-fg)]">{detail}</span>}
-        </span>
-      </div>
+    <div class="sg-metric-col">
+      <span class="sg-metric-label">{label}</span>
+      <span
+        data-m-val={metric}
+        class="sg-metric-val mono-num"
+        style={{ color: metricValueColor(online, width) }}
+      >
+        {value}
+      </span>
       <div
         role="progressbar"
         aria-label={label}
@@ -66,24 +69,216 @@ function Meter({ label, metric, value, percent: valuePercent, detail }: MeterPro
           data-m-bar={metric}
           data-slot="progress-indicator"
           class="h-full rounded-full"
-          style={{ width: `${width}%`, background: color }}
+          style={{ width: `${width}%`, background: toneColor(width) }}
         />
+      </div>
+      {detail && <span class="sg-metric-cap mono-num">{detail}</span>}
+    </div>
+  );
+}
+
+interface CardTrafficProps {
+  node: NormalizedNode;
+  showTotal: boolean;
+  showQuota: boolean;
+  quotaPercent: number;
+  en: boolean;
+}
+
+function CardTraffic({ node, showTotal, showQuota, quotaPercent, en }: CardTrafficProps) {
+  const online = node.online === true;
+  const upText = online ? formatRate(node.netOut) : '—';
+  const downText = online ? formatRate(node.netIn) : '—';
+  const clamped = clampPercent(quotaPercent);
+  return (
+    <div class="sg-stat-tile sg-card-traffic">
+      <div class="sg-traffic-live mono-num">
+        <span class="sg-traffic-pair">
+          <span class="sg-dir-arrow" aria-hidden="true">↑</span>
+          <strong data-m-up class={`sg-traffic-live-val ${online ? '' : 'sg-traffic-offline'}`}>
+            {upText}
+          </strong>
+        </span>
+        <span class="sg-traffic-pair">
+          <span class="sg-dir-arrow" aria-hidden="true">↓</span>
+          <strong data-m-down class={`sg-traffic-live-val ${online ? '' : 'sg-traffic-offline'}`}>
+            {downText}
+          </strong>
+        </span>
+      </div>
+
+      {showTotal && (
+        <div class="sg-traffic-total mono-num">
+          <span class="sg-traffic-pair">
+            <span class="sg-dir-arrow" aria-hidden="true">↑</span>
+            <span data-m-totup>{formatTrafficGB(node.totalUpGB)}</span>
+          </span>
+          <span class="sg-traffic-pair">
+            <span class="sg-dir-arrow" aria-hidden="true">↓</span>
+            <span data-m-totdown>{formatTrafficGB(node.totalDownGB)}</span>
+          </span>
+        </div>
+      )}
+
+      {showQuota && (
+        <div class="sg-card-quota">
+          <div class="sg-card-quota-head">
+            <span class="sg-card-quota-left">
+              <span class="sg-card-quota-label">{en ? 'Monthly Quota' : '月流量'}</span>
+              <span
+                class="sg-card-quota-pct mono-num"
+                style={{ color: quotaPercent >= 70 ? toneColor(quotaPercent) : undefined }}
+              >
+                {quotaPercent.toFixed(0)}%
+              </span>
+            </span>
+            <span class="sg-card-quota-right mono-num">
+              <span class="sg-card-quota-used">{node.trafficUsedTB.toFixed(2)} TB</span>
+              <span class="sg-card-quota-limit">
+                {en ? `of ${node.trafficLimitTB.toFixed(1)} TB` : `限 ${node.trafficLimitTB.toFixed(1)} TB`}
+              </span>
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label={en ? 'Monthly Quota' : '月流量'}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(clamped)}
+            data-slot="progress-track"
+            class="h-1 w-full overflow-hidden rounded-full bg-muted"
+          >
+            <div
+              data-slot="progress-indicator"
+              class="h-full rounded-full"
+              style={{ width: `${clamped}%`, background: toneColor(quotaPercent) }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface CardExtProps {
+  node: NormalizedNode;
+  showTags: boolean;
+  showLoad: boolean;
+  showBilling: boolean;
+  maxTags: number;
+  lang: LangCode;
+}
+
+function LoadInlineTile({ node, en }: { node: NormalizedNode; en: boolean }) {
+  if (node.temp <= 0) {
+    return (
+      <div class="sg-stat-tile sg-stat-tile-inline">
+        <span class="sg-stat-label">{en ? 'Load' : '负载'}</span>
+        <span data-m-load class="sg-stat-val mono-num">{node.load.toFixed(2)}</span>
+      </div>
+    );
+  }
+  return (
+    <div class="sg-stat-tile sg-stat-tile-inline">
+      <span class="sg-stat-pair">
+        <span class="sg-stat-label">{en ? 'Load' : '负载'}</span>
+        <span data-m-load class="sg-stat-val mono-num">{node.load.toFixed(2)}</span>
+      </span>
+      <span class="sg-stat-pair">
+        <span class="sg-stat-label">{en ? 'Temp' : '温度'}</span>
+        <span data-m-temp class="sg-stat-val mono-num" style={{ color: tempValueColor(node.temp) }}>
+          {node.temp.toFixed(0)}°C
+        </span>
+      </span>
+    </div>
+  );
+}
+
+function LoadStackTile({ node, en }: { node: NormalizedNode; en: boolean }) {
+  return (
+    <div class="sg-stat-tile sg-stat-tile-stack">
+      <span class="sg-stat-label">
+        {node.temp > 0 ? (en ? 'Load & Temp' : '负载与温度') : (en ? 'Load' : '负载')}
+      </span>
+      <div class="sg-stat-rows">
+        <div class="sg-stat-row">
+          <span class="sg-stat-key">{en ? 'Load' : '负载'}</span>
+          <span data-m-load class="sg-stat-val mono-num">{node.load.toFixed(2)}</span>
+        </div>
+        {node.temp > 0 && (
+          <div class="sg-stat-row">
+            <span class="sg-stat-key">{en ? 'Temp' : '温度'}</span>
+            <span data-m-temp class="sg-stat-val mono-num" style={{ color: tempValueColor(node.temp) }}>
+              {node.temp.toFixed(0)}°C
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function Billing({ node, lang }: { node: NormalizedNode; lang: LangCode }) {
+function BillingStackTile({ node, lang, en }: { node: NormalizedNode; lang: LangCode; en: boolean }) {
   const primary = node.price || node.billingAmount;
+  const hasSecondary = Boolean(node.billingAmount && node.billingAmount !== primary);
   return (
-    <span class="text-muted-foreground">
-      {primary && <span data-billing-price>{formatPriceLabel(primary, lang)}</span>}
-      {node.billingAmount && node.billingAmount !== primary && (
-        <span data-billing-amount> · {formatPriceLabel(node.billingAmount, lang)}</span>
+    <div class="sg-stat-tile sg-stat-tile-stack">
+      <span class="sg-stat-label">
+        {node.expireDays !== null && primary
+          ? (en ? 'Billing & Expiry' : '费用与到期')
+          : (en ? 'Billing' : '费用')}
+      </span>
+      <div class="sg-stat-rows">
+        {primary && (
+          <div class="sg-stat-billing-price mono-num">
+            <span data-billing-price class="sg-stat-val">{formatPriceLabel(primary, lang)}</span>
+            {hasSecondary && (
+              <span data-billing-amount class="sg-stat-sub">{formatPriceLabel(node.billingAmount, lang)}</span>
+            )}
+          </div>
+        )}
+        {node.expireDays !== null && (
+          <div class="sg-stat-row">
+            <span class="sg-stat-key">{en ? 'Left' : '剩余'}</span>
+            <span data-expire-days class={`sg-expire-pill rounded-sm mono-num ${expireToneClass(node.expireDays)}`}>
+              {node.expireDays}d
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CardExt({ node, showTags, showLoad, showBilling, maxTags, lang }: CardExtProps) {
+  const en = lang === 'en';
+  const showStats = showLoad || showBilling;
+  const bothStats = showLoad && showBilling;
+  return (
+    <div class="sg-card-ext">
+      {showStats && (
+        <div class="sg-card-stats" data-cols={bothStats ? '2' : '1'}>
+          {bothStats ? (
+            <>
+              <LoadStackTile node={node} en={en} />
+              <BillingStackTile node={node} lang={lang} en={en} />
+            </>
+          ) : showLoad ? (
+            <LoadInlineTile node={node} en={en} />
+          ) : (
+            <div class="sg-stat-tile sg-stat-tile-inline">
+              <span class="sg-stat-label">{en ? 'Billing' : '费用'}</span>
+              <NodeBilling node={node} lang={lang} class="sg-card-billing mono-num" pillExpire />
+            </div>
+          )}
+        </div>
       )}
-      {primary && node.expireDays !== null && ' · '}
-      {node.expireDays !== null && <span data-expire-days>{node.expireDays}d</span>}
-    </span>
+      {showTags && (
+        <div class="sg-card-tags">
+          {node.tags.slice(0, maxTags).map((tag) => <Tag key={tag} class="sg-card-tag">{tag}</Tag>)}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -98,27 +293,26 @@ export function NodeCardGrid({
 }: NodeCardGridProps) {
   const compact = settings.card_density === 'compact';
   const roomy = settings.card_density === 'roomy';
-  const minCardWidth = compact ? '272px' : roomy ? '360px' : '320px';
-  const gap = compact ? 'gap-3' : roomy ? 'gap-4' : 'gap-3.5';
+  const maxTags = compact ? 2 : roomy ? 4 : 3;
+  const en = lang === 'en';
+
   return (
-    <div
-      data-density={settings.card_density}
-      class={`grid ${gap} px-4 pb-4 pt-1`}
-      style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${minCardWidth}), 1fr))` }}
-    >
-      <p role="status" aria-live="polite" class="col-span-full empty:hidden px-1 text-xs text-(--sg-danger)">
-        {pinSaveFailure.value === 'nodes' ? (lang === 'en' ? 'Pinned nodes could not be saved' : '未能保存置顶节点') : ''}
-      </p>
+    <div data-density={settings.card_density} class="sg-cards-grid">
+      <PinSaveStatus lang={lang} class="col-span-full empty:hidden px-1 text-xs text-(--sg-danger)" />
       {nodes.map((node) => {
-        const ramPercent = percent(node.ramUsed, node.ramTotal);
-        const diskPercent = percent(node.diskUsed, node.diskTotal);
-        const quotaPercent = percent(node.trafficUsedTB, node.trafficLimitTB);
+        const online = node.online === true;
+        const ramPercent = ratioPercent(node.ramUsed, node.ramTotal);
+        const diskPercent = ratioPercent(node.diskUsed, node.diskTotal);
+        const quotaPercent = ratioPercent(node.trafficUsedTB, node.trafficLimitTB);
+        const showQuota = settings.show_traffic_bar && node.trafficLimitTB > 0;
         const showTags = settings.show_tags && node.tags.length > 0;
-        const showLoad = settings.show_load_temp && node.online === true;
-        const showBilling = loggedIn === true
-          && settings.show_pricing
-          && Boolean(node.price || node.billingAmount || node.expireDays !== null);
-        const hasFooter = showTags || showLoad || showBilling;
+        const showTotal = settings.show_total_traffic;
+        const showLoad = settings.show_load_temp && online;
+        const showBilling = loggedIn === true && settings.show_pricing && hasBillingInfo(node);
+        const hasExt = showTags || showLoad || showBilling;
+        const uptimeText = online ? formatUptime(node.uptimeSec) : (en ? 'Offline' : '离线');
+        const toneClass = statusToneClass(node);
+
         return (
           <article
             key={node.uuid}
@@ -126,95 +320,75 @@ export function NodeCardGrid({
             data-node={node.uuid}
             tabIndex={0}
             role="button"
-            aria-label={lang === 'en' ? `Open ${node.name}` : `打开 ${node.name}`}
-            class={`km-node-card relative flex cursor-pointer flex-col rounded-lg bg-card hover:bg-card/80 ${compact ? 'gap-3 p-4' : 'gap-4 p-5'} ${node.online === true ? '' : 'sg-node-offline'}`}
+            aria-label={en ? `Open ${node.name}` : `打开 ${node.name}`}
+            class={`km-node-card flex cursor-pointer flex-col rounded-lg bg-card ${online ? '' : 'sg-node-offline'}`}
             onClick={(event) => onOpenDetail(node.uuid, event.currentTarget)}
             onKeyDown={(event) => activateNodeFromKeyboard(event, node.uuid, onOpenDetail)}
           >
-            <div class="flex items-center justify-between gap-2">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <FlagBadge region={node.region} size="md" unsetLabel={lang === 'en' ? 'Region unset' : '未设置地区'} />
-                  <h3 class="truncate text-sm font-medium tracking-tight">{node.name}</h3>
+            <div class="sg-card-main">
+              <div class="sg-card-id">
+                <div class="sg-card-name-row">
+                  <FlagBadge region={node.region} size="md" unsetLabel={en ? 'Region unset' : '未设置地区'} />
+                  <h3 class="sg-card-name">{node.name}</h3>
                   {isNodeFeatured(node, featuredNodes) && (
                     <PinnedNodeBadge node={node} lang={lang} loggedIn={loggedIn} onUnpin={onUnpin} />
                   )}
                 </div>
+                <div class="sg-card-meta-row">
+                  <span class={`km-node-badge sg-card-status ${online ? '' : 'km-node-badge-offline'}`}>
+                    <span data-m-uptime class={`sg-card-meta-text mono-num ${toneClass}`}>{uptimeText}</span>
+                  </span>
+                </div>
               </div>
-              <NodeBadge class={node.online === true ? 'mono-num' : 'mono-num km-node-badge-offline'}>
-                <span
-                  data-m-dot=""
-                  aria-hidden="true"
-                  class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]"
-                  style={{ background: nodeStatusColor(node) }}
+
+              <div class="sg-metrics-row">
+                <MetricColumn
+                  label="CPU"
+                  metric="cpu"
+                  value={online ? `${node.cpu.toFixed(1)}%` : '—'}
+                  percent={node.cpu}
+                  online={online}
                 />
-                <span data-m-uptime>{node.online === true ? formatUptime(node.uptimeSec) : lang === 'en' ? 'Offline' : '离线'}</span>
-              </NodeBadge>
-            </div>
-
-            <div class={`grid ${compact ? 'grid-cols-3 gap-2.5' : roomy ? 'grid-cols-1 gap-2.5' : 'grid-cols-1 gap-2'}`}>
-              <Meter label="CPU" metric="cpu" value={node.online === true ? `${node.cpu.toFixed(1)}%` : '—'} percent={node.online === true ? node.cpu : 0} />
-              <Meter
-                label="RAM"
-                metric="ram"
-                value={node.online === true && node.ramTotal > 0 ? `${ramPercent.toFixed(0)}%` : '—'}
-                percent={node.online === true ? ramPercent : 0}
-                detail={!compact && node.online === true && node.ramTotal > 0
-                  ? `${formatCapacity(node.ramUsed)}/${formatCapacity(node.ramTotal)}G`
-                  : undefined}
-              />
-              <Meter
-                label="Disk"
-                metric="disk"
-                value={node.hasTelemetry && node.diskTotal > 0 ? `${diskPercent.toFixed(0)}%` : '—'}
-                percent={diskPercent}
-                detail={!compact && node.hasTelemetry && node.diskTotal > 0
-                  ? `${formatCapacity(node.diskUsed)}/${formatCapacity(node.diskTotal)}G`
-                  : undefined}
-              />
-            </div>
-
-            <div class="rounded-md border px-2.5 py-2 text-[11px]">
-              <div class="mono-num flex items-center justify-between">
-                <span class="text-muted-foreground">↑ <strong data-m-up class="font-medium text-foreground">{formatRate(node.online === true ? node.netOut : 0)}</strong></span>
-                <span class="text-muted-foreground">↓ <strong data-m-down class="font-medium text-foreground">{formatRate(node.online === true ? node.netIn : 0)}</strong></span>
+                <MetricColumn
+                  label="RAM"
+                  metric="ram"
+                  value={online && node.ramTotal > 0 ? `${ramPercent.toFixed(0)}%` : '—'}
+                  percent={ramPercent}
+                  online={online}
+                  detail={roomy && online && node.ramTotal > 0
+                    ? `${formatCapacity(node.ramUsed)}/${formatCapacity(node.ramTotal)}G`
+                    : undefined}
+                />
+                <MetricColumn
+                  label="Disk"
+                  metric="disk"
+                  value={online && node.hasTelemetry && node.diskTotal > 0 ? `${diskPercent.toFixed(0)}%` : '—'}
+                  percent={node.hasTelemetry ? diskPercent : 0}
+                  online={online}
+                  detail={roomy && online && node.hasTelemetry && node.diskTotal > 0
+                    ? `${formatCapacity(node.diskUsed)}/${formatCapacity(node.diskTotal)}G`
+                    : undefined}
+                />
               </div>
-              {settings.show_total_traffic && (
-                <div class="mono-num mt-1 flex items-center justify-between text-[10.5px] text-[var(--sg-subtle-fg)]">
-                  <span>↑ <span data-m-totup>{formatTrafficGB(node.totalUpGB)}</span></span>
-                  <span>↓ <span data-m-totdown>{formatTrafficGB(node.totalDownGB)}</span></span>
-                </div>
-              )}
-              {settings.show_traffic_bar && node.trafficLimitTB > 0 && (
-                <div class="mt-2 space-y-1">
-                  <div class="mono-num flex items-center justify-between text-[10px] text-[var(--sg-subtle-fg)]">
-                    <span>{lang === 'en' ? 'Quota' : '月流量'}</span>
-                    <span>{node.trafficUsedTB.toFixed(2)} / {node.trafficLimitTB.toFixed(1)} TB ({quotaPercent.toFixed(0)}%)</span>
-                  </div>
-                  <div data-slot="progress-track" class="h-1 w-full overflow-hidden rounded-full bg-muted">
-                    <div data-slot="progress-indicator" class="h-full rounded-full" style={{ width: `${clampPercent(quotaPercent)}%`, background: toneColor(quotaPercent) }} />
-                  </div>
-                </div>
-              )}
+
+              <CardTraffic
+                node={node}
+                showTotal={showTotal}
+                showQuota={showQuota}
+                quotaPercent={quotaPercent}
+                en={en}
+              />
             </div>
 
-            {hasFooter && (
-              <div class={`mt-auto flex min-h-[24px] flex-wrap items-center gap-2 pt-0.5 text-[11px] text-[var(--sg-subtle-fg)] ${showTags ? 'justify-between' : 'justify-end'}`}>
-                {showTags && (
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    {node.tags.slice(0, compact ? 2 : roomy ? 4 : 3).map((tag) => (
-                      <Tag key={tag}>{tag}</Tag>
-                    ))}
-                  </div>
-                )}
-                {(showLoad || showBilling) && (
-                  <div class="mono-num flex items-center gap-2">
-                    {showLoad && <span data-m-load>L {node.load.toFixed(2)}</span>}
-                    {showLoad && node.temp > 0 && <span>{node.temp.toFixed(0)}°C</span>}
-                    {showBilling && <Billing node={node} lang={lang} />}
-                  </div>
-                )}
-              </div>
+            {hasExt && (
+              <CardExt
+                node={node}
+                showTags={showTags}
+                showLoad={showLoad}
+                showBilling={showBilling}
+                maxTags={maxTags}
+                lang={lang}
+              />
             )}
           </article>
         );

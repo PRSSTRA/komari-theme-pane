@@ -4,21 +4,15 @@ import { bilingual } from '../../core/i18n';
 import {
   activePopover,
   dismissPopover,
-  effectiveSettings,
   lang,
-  loggedIn,
   onlyOnline,
-  nodes,
   search,
-  setDisplayPreferences,
   sortBy,
   togglePopover,
 } from '../../core/store';
-import type { DisplayPreferences, NodeViewMode, SortKey } from '../../core/types';
+import type { SortKey } from '../../core/types';
 import { positionMenu } from '../../ui/floating';
 import { Icon, type IconName } from '../../ui/icons';
-import { GlassSwitch } from '../../ui/primitives';
-import { TactileButton } from '../../ui/tactile';
 import {
   bindPopoverDismiss,
   MobilePopoverPortal,
@@ -26,36 +20,9 @@ import {
   useExitPresence,
   useMobilePopoverMode,
 } from './popoverPortal';
-
-type BooleanPreference =
-  | 'show_offline_first'
-  | 'show_total_traffic'
-  | 'show_tags'
-  | 'show_pricing'
-  | 'show_traffic_bar'
-  | 'show_load_temp';
-
-interface ToggleOption {
-  key: BooleanPreference;
-  zh: string;
-  en: string;
-  icon: IconName;
-  admin?: boolean;
-  tableZh?: string;
-  tableEn?: string;
-}
+import { ViewOptionsMenu } from './ViewOptionsMenu';
 
 const BUTTON = 'rounded-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
-const VIEW_TAB = 'inline-flex h-full cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) px-2.5 text-xs md:px-3';
-
-const toggleOptions: readonly ToggleOption[] = [
-  { key: 'show_offline_first', zh: '离线节点置顶', en: 'Pin Offline First', icon: 'pin' },
-  { key: 'show_total_traffic', zh: '节点累计流量', en: 'Cumulative Traffic', tableZh: '累计流量列', icon: 'traffic' },
-  { key: 'show_pricing', zh: '费用与到期时间', en: 'Billing & Expiry', tableEn: 'Billing Info', icon: 'credit-card', admin: true },
-  { key: 'show_traffic_bar', zh: '月流量配额进度条', en: 'Monthly Quota Bar', tableEn: 'Monthly Quota', icon: 'toggle' },
-  { key: 'show_tags', zh: '节点标签', en: 'Node Tags', icon: 'tag' },
-  { key: 'show_load_temp', zh: 'Load 负载与温度', en: 'Load & Temp', icon: 'thermometer' },
-];
 
 const sortOptions: readonly { value: SortKey; zh: string; en: string; icon: IconName }[] = [
   { value: 'weight', zh: '默认', en: 'Default', icon: 'sort-default' },
@@ -65,13 +32,6 @@ const sortOptions: readonly { value: SortKey; zh: string; en: string; icon: Icon
   { value: 'traffic', zh: '累计流量', en: 'Total Traffic', icon: 'traffic' },
 ];
 
-function setBooleanPreference(key: BooleanPreference, value: boolean, hasTags: boolean) {
-  const changes: Partial<DisplayPreferences> = { [key]: value };
-  if (value && key === 'show_tags') changes.show_load_temp = true;
-  if (value && key === 'show_load_temp' && hasTags) changes.show_tags = true;
-  setDisplayPreferences(changes);
-}
-
 const dismissViewOptions = (trigger?: HTMLElement) => dismissPopover('view-options', trigger);
 const dismissSort = (trigger?: HTMLElement) => dismissPopover('sort', trigger);
 
@@ -80,12 +40,10 @@ export function ToolbarControls() {
   const viewMenu = useRef<HTMLDivElement>(null);
   const sortRoot = useRef<HTMLDivElement>(null);
   const sortMenu = useRef<HTMLDivElement>(null);
-  const settings = effectiveSettings.value;
   const isZh = lang.value === 'zh-CN';
-  const isCard = settings.view === 'card';
-  const hasTags = nodes.value.some((node) => node.tags.length > 0);
   const viewOpen = activePopover.value === 'view-options';
   const sortOpen = activePopover.value === 'sort';
+  const filterActive = onlyOnline.value;
   const mobile = useMobilePopoverMode();
   const viewPortalMounted = useExitPresence(viewOpen && mobile);
   const sortPortalMounted = useExitPresence(sortOpen && mobile);
@@ -124,7 +82,6 @@ export function ToolbarControls() {
         || viewMenu.current?.contains(target) || sortMenu.current?.contains(target)));
   }, [mobile, sortOpen, viewOpen]);
 
-  const selectView = (view: NodeViewMode) => setDisplayPreferences({ view });
   const closeSort = () => {
     dismissPopover('sort', sortRoot.current?.querySelector<HTMLButtonElement>('#sort-select-trigger'));
   };
@@ -171,45 +128,7 @@ export function ToolbarControls() {
     options[next]?.focus({ preventScroll: true });
   };
 
-  const viewMenuNode = (
-    <div
-      id="view-options-menu"
-      ref={viewMenu}
-      data-slot="menubar-content"
-      data-open={mobile ? undefined : String(viewOpen)}
-      role="dialog"
-      aria-label={isZh ? '显示项设置' : 'Display options'}
-      aria-hidden={viewOpen ? undefined : 'true'}
-      inert={viewOpen ? undefined : true}
-      class="bg-popover sg-popover-anim absolute right-0 top-10 z-40 w-64 max-w-[calc(100vw-24px)] rounded-lg p-3 text-xs"
-    >
-      <div class="mb-2.5 flex items-center">
-        <span class="text-[11px] font-semibold tracking-tight text-foreground">{isCard ? (isZh ? '卡片显示项' : 'Card Display') : (isZh ? '列表显示项' : 'Table Columns')}</span>
-      </div>
-      <div class="space-y-1">
-        {toggleOptions.filter((option) => !option.admin || loggedIn.value === true).map((option) => {
-          const disabled = option.key === 'show_tags' && !hasTags;
-          const checked = !disabled && settings[option.key];
-          const title = isZh ? (!isCard && option.tableZh || option.zh) : (!isCard && option.tableEn || option.en);
-          return <div class="sg-vo-row flex items-center justify-between gap-2.5 rounded-sm px-2 py-1.5 transition-colors hover:bg-[var(--hover-faint)]" key={option.key}>
-            <div class="flex min-w-0 items-center gap-2">
-              <span data-vo-icon={option.key} class={`inline-flex shrink-0 items-center transition-colors duration-150 ${checked ? 'text-foreground' : 'text-muted-foreground'}`}>
-                <Icon name={option.icon} class="h-3.5 w-3.5 shrink-0" />
-              </span>
-              <div class="min-w-0">
-                <div id={`vo-label-${option.key}`} class="truncate text-xs text-foreground">{title}</div>
-                {option.key === 'show_tags' && <div id="vo-tags-unavailable" class="text-[10px] text-muted-foreground" hidden={hasTags}>{isZh ? '暂无带标签的服务器' : 'No servers have tags'}</div>}
-                {option.key === 'show_total_traffic' && <div class="mono-num truncate text-[10px] text-(--sg-subtle-fg)">{isZh ? '↑ 上行 / ↓ 下行' : 'Up / Down'}</div>}
-              </div>
-            </div>
-            <GlassSwitch checked={checked} disabled={disabled} data-vo-sw={option.key}
-              aria-labelledby={`vo-label-${option.key}`} aria-describedby={disabled ? 'vo-tags-unavailable' : undefined}
-              onCheckedChange={(next) => setBooleanPreference(option.key, next, hasTags)} />
-          </div>;
-        })}
-      </div>
-    </div>
-  );
+  const viewMenuNode = <ViewOptionsMenu menuRef={viewMenu} open={viewOpen} mobile={mobile} />;
 
   const sortMenuNode = (
     <div
@@ -250,8 +169,8 @@ export function ToolbarControls() {
   );
 
   return (
-    <div class="sg-toolbar-controls flex w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 md:contents">
-      <div data-slot="input-group" class="rounded-lg border transition-colors flex h-9 min-w-[180px] flex-1 items-center gap-2 px-3 md:w-56 md:min-w-0 md:max-w-full md:flex-none">
+    <div class="sg-toolbar-controls flex w-full min-w-0 items-center gap-2 md:w-auto md:shrink-0">
+      <div data-slot="input-group" class="rounded-lg border transition-colors flex h-9 min-w-0 flex-1 items-center gap-2 px-3 md:w-52 md:flex-none lg:w-56">
         <Icon name="search" class="h-3.5 w-3.5 shrink-0 text-(--sg-subtle-fg)" />
         <span class="sg-input-scale-slot">
           <input
@@ -265,50 +184,32 @@ export function ToolbarControls() {
           />
         </span>
       </div>
-      <div class="sg-toolbar-actions flex max-w-full min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 md:w-max">
-        <TactileButton
-          id="btn-online-only"
-          tactile="tap"
-          data-slot="toggle"
-          data-variant="outline"
-          aria-pressed={onlyOnline.value ? 'true' : 'false'}
-          class={`group/online-filter ${BUTTON} inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border border-input px-3 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:text-foreground`}
-          onClick={() => { onlyOnline.value = !onlyOnline.value; }}
-        >
-          <span aria-hidden="true" class="h-[6px] w-[6px] shrink-0 rounded-[1.5px] bg-(--sg-success) group-aria-pressed/online-filter:hidden" />
-          <Icon name="check-small" class="hidden h-3 w-3 shrink-0 text-(--sg-success) group-aria-pressed/online-filter:inline" />
-          <span class="sg-control-label" data-i18n="onlyOnline">{isZh ? '仅看在线' : 'Online only'}</span>
-        </TactileButton>
-        <div ref={viewRoot} id="view-tabs-root" class="relative flex shrink-0 items-center gap-2">
-          <div id="view-tabs" data-slot="tabs-list" data-variant="default" role="tablist"
-            aria-label={isZh ? '视图切换' : 'Switch view'} class="inline-flex h-9 items-center gap-0.5 rounded-lg bg-muted p-[3px]">
-            {([
-              ['card', 'grid', 'cardView', isZh ? '卡片' : 'Cards'],
-              ['table', 'list', 'tableView', isZh ? '列表' : 'Table'],
-            ] as const).map(([view, icon, labelKey, label]) => {
-              const selected = settings.view === view;
-              return <button key={view} id={`btn-view-${view}`} type="button" role="tab" data-slot="tabs-trigger"
-                aria-label={label} aria-selected={selected} data-active={String(selected)} class={VIEW_TAB} onClick={() => selectView(view)}>
-                <Icon name={icon} class="h-3.5 w-3.5 shrink-0" />
-                <span class="hidden md:inline" data-i18n={labelKey}>{label}</span>
-              </button>;
-            })}
-          </div>
+      <div class="sg-toolbar-actions flex shrink-0 items-center gap-2">
+        <div ref={viewRoot} id="view-options-root" class="relative flex shrink-0 items-center">
           <button
             type="button"
             id="btn-view-options"
             data-slot="button"
             data-variant="outline"
+            data-filter-active={filterActive ? 'true' : undefined}
             aria-haspopup="dialog"
             aria-controls="view-options-menu"
             aria-expanded={viewOpen ? 'true' : 'false'}
             aria-label={isZh ? '显示项设置' : 'Display options'}
             title={isZh ? '显示项设置' : 'Display options'}
             data-tooltip={isZh ? '显示项设置' : 'Display options'}
-            class={`sg-view-options-trigger ${BUTTON} inline-flex h-9 w-9 shrink-0 items-center justify-center border border-transparent`}
+            class={`sg-view-options-trigger ${BUTTON} inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border border-transparent px-3 text-xs font-medium`}
             onClick={() => togglePopover('view-options')}
           >
-            <Icon name="list-check" class="h-3.5 w-3.5" />
+            <Icon name="list-check" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span class="sg-control-label sg-vo-trigger-label">{isZh ? '显示项' : 'Display'}</span>
+            {filterActive && (
+              <span
+                data-vo-active-dot=""
+                aria-hidden="true"
+                class="h-[6px] w-[6px] shrink-0 rounded-[1.5px] bg-(--sg-success)"
+              />
+            )}
           </button>
           {!mobile && viewMenuNode}
         </div>
@@ -320,7 +221,7 @@ export function ToolbarControls() {
             aria-haspopup="listbox"
             aria-controls="sort-select-menu"
             aria-expanded={sortOpen ? 'true' : 'false'}
-            class="rounded-lg border transition-colors aria-expanded:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) inline-flex h-9 min-w-[104px] shrink-0 items-center justify-between gap-2 whitespace-nowrap px-3 text-xs font-medium text-foreground md:min-w-[116px]"
+            class="rounded-lg border transition-colors aria-expanded:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line) inline-flex h-9 min-w-[100px] shrink-0 items-center justify-between gap-2 whitespace-nowrap px-3 text-xs font-medium text-foreground md:min-w-[112px]"
             onClick={() => togglePopover('sort')}
           >
             <span class="inline-flex min-w-0 items-center gap-1.5">

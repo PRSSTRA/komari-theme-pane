@@ -20,7 +20,7 @@ interface GroupEntry {
 }
 
 const TAB_CLASS =
-  'inline-flex h-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-transparent px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
+  'sg-group-tab focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
 
 function buildGroups(nodes: readonly NormalizedNode[]): GroupEntry[] {
   const counts = new Map<string, number>([['ALL', nodes.length]]);
@@ -129,10 +129,9 @@ export function GroupTabs({ nodes, selected, lang, onSelect }: GroupTabsProps) {
       id="group-tabs"
       ref={containerRef}
       data-slot="tabs-list"
-      data-variant="default"
       role="tablist"
       aria-label={lang === 'en' ? 'Node groups' : '节点分组'}
-      class="sg-scroll-none inline-flex h-9 max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg bg-muted p-[3px]"
+      class="sg-group-nav sg-scroll-none"
       onBlur={(event) => {
         const next = event.relatedTarget;
         if (!(next instanceof Node) || !event.currentTarget.contains(next)) setFocused(selected);
@@ -191,7 +190,7 @@ export function GroupTabs({ nodes, selected, lang, onSelect }: GroupTabsProps) {
               }}
             >
               <span>{formatGroupLabel(key, lang)}</span>
-              <span class="mono-num shrink-0 text-[11px] opacity-65">{count}</span>
+              <span class="sg-group-count mono-num shrink-0">{count}</span>
             </button>
           </>
         );

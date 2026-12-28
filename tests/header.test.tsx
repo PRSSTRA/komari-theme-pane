@@ -10,6 +10,7 @@ import {
   lastSyncAt,
   lang,
   nodes,
+  onlyOnline,
   privateSite,
   search,
   resetStoreForTest,
@@ -96,6 +97,19 @@ function touchPress(target: Element, { drag = false, compatibleClick = false } =
     });
     fireEvent(target, event);
   }
+}
+
+function sampleNode(uuid: string, overrides: Partial<NormalizedNode> = {}): NormalizedNode {
+  return {
+    uuid, name: uuid, region: 'US', flag: '🇺🇸', group: '', city: 'LA', lng: 0, lat: 0,
+    os: '', kernel: '', virt: '', arch: '', cpu_name: '', cores: 1, physicalCores: 1, gpuName: '',
+    public_remark: '', online: true, hasTelemetry: true, updatedAt: null, weight: 0, tags: [],
+    price: '', billingAmount: '', billingCycleDays: 0, autoRenewal: false, expiredDate: '',
+    expireDays: null, uptimeSec: 0, cpu: 20, ramUsed: 0, ramTotal: 0, diskUsed: 0, diskTotal: 0,
+    swapUsedGB: 0, swapTotalGB: 0, netIn: 0, netOut: 0, trafficUsedTB: 0, trafficLimitTB: 0,
+    totalUpGB: 0, totalDownGB: 0, load: 0, load5: 0, load15: 0, temp: 0, proc: 0, tcp: 0, udp: 0,
+    ...overrides,
+  };
 }
 
 beforeEach(() => {
@@ -228,16 +242,6 @@ describe('probe refresh controls', () => {
   });
 
   it('merges live events into the probe hub with alert badge, filtering, guest gating, toggle, and node navigation', () => {
-    const sampleNode = (uuid: string, overrides: Partial<NormalizedNode> = {}): NormalizedNode => ({
-      uuid, name: uuid, region: 'US', flag: '🇺🇸', group: '', city: 'LA', lng: 0, lat: 0,
-      os: '', kernel: '', virt: '', arch: '', cpu_name: '', cores: 1, physicalCores: 1, gpuName: '',
-      public_remark: '', online: true, hasTelemetry: true, updatedAt: null, weight: 0, tags: [],
-      price: '', billingAmount: '', billingCycleDays: 0, autoRenewal: false, expiredDate: '',
-      expireDays: null, uptimeSec: 0, cpu: 20, ramUsed: 0, ramTotal: 0, diskUsed: 0, diskTotal: 0,
-      swapUsedGB: 0, swapTotalGB: 0, netIn: 0, netOut: 0, trafficUsedTB: 0, trafficLimitTB: 0,
-      totalUpGB: 0, totalDownGB: 0, load: 0, load5: 0, load15: 0, temp: 0, proc: 0, tcp: 0, udp: 0,
-      ...overrides,
-    });
     const sampleEvent = (id: number, type: TelemetryEventItem['type'], overrides: Partial<TelemetryEventItem> = {}): TelemetryEventItem => ({
       id,
       nodeUuid: `n${id}`,
@@ -444,15 +448,57 @@ describe('mutually exclusive header popovers', () => {
     expect(activePopover.value).toBeNull();
   });
 
-  it('keeps the display menu limited to node options in their original order', () => {
+  it('merges view mode, online-only filter, and display switches into the display menu while keeping three toolbar controls', () => {
     const { container } = render(<ToolbarControls />);
+    expect(container.querySelector('#search-input')).not.toBeNull();
+    expect(container.querySelector('#btn-view-options')).not.toBeNull();
+    expect(container.querySelector('#sort-select-trigger')).not.toBeNull();
+    expect(container.querySelector('#btn-online-only')).toBeNull();
+    expect(container.querySelector('#view-options-menu #view-tabs')).not.toBeNull();
+    expect(container.querySelector('#btn-view-options')?.getAttribute('data-filter-active')).toBeNull();
+
     fireEvent.click(screen.getByRole('button', { name: '显示项设置' }));
     const switches = () => [...container.querySelectorAll<HTMLElement>('#view-options-menu [role="switch"]')]
       .map((entry) => entry.dataset.voSw);
-    const guest = ['show_offline_first', 'show_total_traffic', 'show_traffic_bar', 'show_tags', 'show_load_temp'];
+    const guest = ['only_online', 'show_offline_first', 'show_total_traffic', 'show_traffic_bar', 'show_tags', 'show_load_temp'];
     expect(switches()).toEqual(guest);
+
+    fireEvent.click(container.querySelector<HTMLButtonElement>('#btn-view-table')!);
+    expect(displayOverrides.value.view).toBe('table');
+    expect(container.querySelector('#btn-view-table')?.getAttribute('aria-selected')).toBe('true');
+
+    const onlineSwitch = container.querySelector<HTMLButtonElement>('[data-vo-sw="only_online"]')!;
+    fireEvent.click(onlineSwitch);
+    expect(onlyOnline.value).toBe(true);
+    expect(onlineSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(onlineSwitch.hasAttribute('data-checked')).toBe(true);
+    expect(container.querySelector('#btn-view-options')?.getAttribute('data-filter-active')).toBe('true');
+    expect(container.querySelector('#btn-view-options [data-vo-active-dot]')).not.toBeNull();
+
     act(() => { loggedIn.value = true; });
-    expect(switches()).toEqual([...guest.slice(0, 2), 'show_pricing', ...guest.slice(2)]);
+    expect(switches()).toEqual([...guest.slice(0, 3), 'show_pricing', ...guest.slice(3)]);
+  });
+
+  it('toggles show_tags and show_load_temp independently without coupling them', () => {
+    nodes.value = [sampleNode('n1', { tags: ['edge'] })];
+    displayOverrides.value = { show_tags: false, show_load_temp: false };
+    const { container } = render(<ToolbarControls />);
+
+    fireEvent.click(screen.getByRole('button', { name: '显示项设置' }));
+    const tagsSwitch = container.querySelector<HTMLButtonElement>('[data-vo-sw="show_tags"]')!;
+    const loadSwitch = container.querySelector<HTMLButtonElement>('[data-vo-sw="show_load_temp"]')!;
+
+    fireEvent.click(tagsSwitch);
+    expect(displayOverrides.value.show_tags).toBe(true);
+    expect(displayOverrides.value.show_load_temp).toBe(false);
+
+    fireEvent.click(tagsSwitch);
+    expect(displayOverrides.value.show_tags).toBe(false);
+    expect(displayOverrides.value.show_load_temp).toBe(false);
+
+    fireEvent.click(loadSwitch);
+    expect(displayOverrides.value.show_load_temp).toBe(true);
+    expect(displayOverrides.value.show_tags).toBe(false);
   });
 
   it('uses the native text field for search and clearing', () => {

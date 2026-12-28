@@ -91,6 +91,11 @@ describe('GroupTabs', () => {
       />,
     );
     expect(screen.getByRole('tab', { name: 'All 3' }).getAttribute('aria-selected')).toBe('true');
+    const tablist = result.container.querySelector<HTMLElement>('#group-tabs')!;
+    expect(tablist.classList.contains('sg-group-nav')).toBe(true);
+    expect(tablist.classList.contains('bg-muted')).toBe(false);
+    expect(tablist.dataset.variant).toBeUndefined();
+    expect(tablist.querySelector('.sg-group-divider[role="separator"]')).not.toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Europe 1' }));
     expect(onSelect).toHaveBeenCalledWith('欧洲');
     expect(observe).toHaveBeenCalledTimes(1);
@@ -328,5 +333,325 @@ describe('billing privacy', () => {
     expect(table.container.textContent).not.toContain('PRIVATE_PRICE');
     expect(table.container.textContent).not.toContain('PRIVATE_BILLING');
     expect(table.container.textContent).not.toContain('9d');
+  });
+});
+
+describe('Plan B display options, densities, and node states', () => {
+  const allOff = {
+    ...DEFAULT_PREFERENCES,
+    show_total_traffic: false,
+    show_traffic_bar: false,
+    show_tags: false,
+    show_load_temp: false,
+    show_pricing: false,
+  } as const;
+
+  it('fuses live rate, total traffic, and quota inside borderless .sg-stat-tile.sg-card-traffic, omits .sg-card-ext when options are off, and keeps header clean', () => {
+    const bare = render(
+      <NodeCardGrid nodes={[makeNode()]} settings={allOff} featuredNodes={[]} loggedIn lang="en" onOpenDetail={vi.fn()} />,
+    );
+    const metaRow = bare.container.querySelector('.sg-card-meta-row')!;
+    expect(bare.container.querySelector('.km-node-card [data-m-dot]')).toBeNull();
+    expect(metaRow.querySelector('.km-node-badge')).not.toBeNull();
+    expect(metaRow.querySelector('[data-m-uptime]')?.textContent).toBe('1d 2h');
+    expect(metaRow.textContent).not.toContain('Asia');
+    expect(metaRow.textContent).not.toContain('·');
+
+    const bareTraffic = bare.container.querySelector('.sg-stat-tile.sg-card-traffic')!;
+    expect(bareTraffic.querySelector('.sg-traffic-live [data-m-up]')?.textContent).toBe('3.0 MB/s');
+    expect(bareTraffic.querySelector('.sg-traffic-live [data-m-down]')?.textContent).toBe('2.0 MB/s');
+    expect(bareTraffic.querySelector('.sg-traffic-total')).toBeNull();
+    expect(bareTraffic.querySelector('[data-m-totup]')).toBeNull();
+    expect(bareTraffic.querySelector('.sg-card-quota')).toBeNull();
+    expect(bare.container.querySelector('.sg-card-ext')).toBeNull();
+    expect(bare.container.querySelector('.sg-card-stats')).toBeNull();
+    expect(bare.container.querySelector('[data-m-load]')).toBeNull();
+    bare.unmount();
+
+    const full = render(
+      <NodeCardGrid
+        nodes={[makeNode({ tags: ['t1', 't2', 't3', 't4', 't5'] })]}
+        settings={{ ...settings, show_total_traffic: true, show_tags: true }}
+        featuredNodes={[]}
+        loggedIn
+        lang="en"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    const fullTraffic = full.container.querySelector('.sg-stat-tile.sg-card-traffic')!;
+    expect(fullTraffic.querySelector('.sg-traffic-live [data-m-up]')?.textContent).toBe('3.0 MB/s');
+    expect(fullTraffic.querySelector('.sg-traffic-live [data-m-down]')?.textContent).toBe('2.0 MB/s');
+    expect(fullTraffic.querySelector('.sg-traffic-total [data-m-totup]')?.textContent).toBe('20.0 GB');
+    expect(fullTraffic.querySelector('.sg-traffic-total [data-m-totdown]')?.textContent).toBe('30.0 GB');
+    const quota = fullTraffic.querySelector('.sg-card-quota')!;
+    const quotaText = quota.textContent ?? '';
+    expect(quotaText).toContain('Monthly Quota');
+    expect(quotaText).toContain('40%');
+    expect(quotaText).toContain('0.40 TB');
+    expect(quotaText).toContain('of 1.0 TB');
+    expect(quotaText).not.toContain('/');
+    expect(quota.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('40');
+
+    const ext = full.container.querySelector('.sg-card-ext')!;
+    expect(ext.textContent).not.toContain('·');
+    const stats = ext.querySelector('.sg-card-stats')!;
+    expect(stats.getAttribute('data-cols')).toBe('2');
+    const tiles = [...stats.querySelectorAll('.sg-stat-tile.sg-stat-tile-stack')];
+    expect(tiles).toHaveLength(2);
+
+    const loadTile = tiles[0]!;
+    expect(loadTile.querySelector('.sg-stat-label')?.textContent).toBe('Load & Temp');
+    expect(loadTile.querySelector('[data-m-load]')?.textContent).toBe('0.80');
+    expect(loadTile.querySelector('[data-m-temp]')?.textContent).toBe('48°C');
+
+    const billingTile = tiles[1]!;
+    expect(billingTile.querySelector('.sg-stat-label')?.textContent).toBe('Billing & Expiry');
+    expect(billingTile.textContent).not.toContain('·');
+    expect(billingTile.querySelector('[data-billing-price]')?.textContent).toBe('PRIVATE_PRICE');
+    expect(billingTile.querySelector('[data-billing-amount]')?.textContent).toBe('PRIVATE_BILLING');
+    const expire = billingTile.querySelector('[data-expire-days]')!;
+    expect(expire.textContent).toBe('9d');
+    expect(expire.classList.contains('sg-expire-pill')).toBe(true);
+    expect(expire.classList.contains('sg-expire-normal')).toBe(true);
+
+    const tagsRow = ext.querySelector('.sg-card-tags')!;
+    expect(tagsRow.previousElementSibling).toBe(stats);
+    expect(tagsRow.querySelectorAll('.sg-card-tag')).toHaveLength(3);
+  });
+
+  it('adapts fused traffic rows, zh-CN quota copy, single/dual stat tiles with warning tones, and privacy gating', () => {
+    const totalOnly = render(
+      <NodeCardGrid
+        nodes={[makeNode()]}
+        settings={{ ...allOff, show_total_traffic: true }}
+        featuredNodes={[]}
+        loggedIn={false}
+        lang="zh-CN"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    expect(totalOnly.container.querySelector('.sg-stat-tile.sg-card-traffic [data-m-totup]')?.textContent).toBe('20.0 GB');
+    expect(totalOnly.container.querySelector('.sg-stat-tile.sg-card-traffic [data-m-totdown]')?.textContent).toBe('30.0 GB');
+    expect(totalOnly.container.querySelector('.sg-card-quota')).toBeNull();
+    expect(totalOnly.container.querySelector('.sg-card-ext')).toBeNull();
+    totalOnly.unmount();
+
+    const loadWarm = render(
+      <NodeCardGrid
+        nodes={[
+          makeNode({ uuid: 'warm', temp: 78, trafficUsedTB: 0.75 }),
+          makeNode({ uuid: 'crit', temp: 88 }),
+          makeNode({ uuid: 'notemp', temp: 0 }),
+        ]}
+        settings={{ ...allOff, show_load_temp: true, show_traffic_bar: true }}
+        featuredNodes={[]}
+        loggedIn={false}
+        lang="zh-CN"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    const warmCard = loadWarm.container.querySelector<HTMLElement>('[data-node="warm"]')!;
+    const warmStats = warmCard.querySelector('.sg-card-ext .sg-card-stats')!;
+    expect(warmStats.getAttribute('data-cols')).toBe('1');
+    const warmTile = warmStats.querySelector('.sg-stat-tile.sg-stat-tile-inline')!;
+    expect(warmTile.querySelectorAll('.sg-stat-pair')).toHaveLength(2);
+    expect(warmTile.textContent).toContain('负载');
+    expect(warmTile.textContent).toContain('温度');
+    expect(warmTile.querySelector('[data-m-load]')?.textContent).toBe('0.80');
+    expect(warmTile.querySelector<HTMLElement>('[data-m-temp]')?.textContent).toBe('78°C');
+    expect(warmTile.querySelector<HTMLElement>('[data-m-temp]')?.style.color).toBe('var(--sg-warn)');
+    expect(warmTile.textContent).not.toContain('·');
+    const zhQuota = warmCard.querySelector('.sg-stat-tile.sg-card-traffic .sg-card-quota')!;
+    expect(zhQuota.textContent).toContain('月流量');
+    expect(zhQuota.textContent).toContain('限 1.0 TB');
+    expect(zhQuota.textContent).not.toContain('/');
+    expect(zhQuota.querySelector<HTMLElement>('.sg-card-quota-pct')?.style.color).toBe('var(--sg-warn)');
+    const critCard = loadWarm.container.querySelector<HTMLElement>('[data-node="crit"]')!;
+    expect(critCard.querySelector<HTMLElement>('[data-m-temp]')?.style.color).toBe('var(--sg-danger)');
+    const noTempCard = loadWarm.container.querySelector<HTMLElement>('[data-node="notemp"]')!;
+    const noTempTile = noTempCard.querySelector('.sg-card-stats[data-cols="1"] .sg-stat-tile.sg-stat-tile-inline')!;
+    expect(noTempTile.querySelectorAll('.sg-stat-pair')).toHaveLength(0);
+    expect(noTempTile.querySelector('.sg-stat-label')?.textContent).toBe('负载');
+    expect(noTempTile.querySelector('[data-m-load]')?.textContent).toBe('0.80');
+    expect(noTempTile.querySelector('[data-m-temp]')).toBeNull();
+    loadWarm.unmount();
+
+    const billingOnly = render(
+      <NodeCardGrid
+        nodes={[
+          makeNode({ uuid: 'soon', tags: [], expireDays: 5 }),
+          makeNode({ uuid: 'urgent', tags: [], expireDays: 2 }),
+        ]}
+        settings={{ ...allOff, show_pricing: true }}
+        featuredNodes={[]}
+        loggedIn
+        lang="en"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    const soonCard = billingOnly.container.querySelector<HTMLElement>('[data-node="soon"]')!;
+    const soonStats = soonCard.querySelector('.sg-card-ext .sg-card-stats')!;
+    expect(soonStats.getAttribute('data-cols')).toBe('1');
+    const soonTile = soonStats.querySelector('.sg-stat-tile.sg-stat-tile-inline')!;
+    expect(soonTile.querySelector('.sg-stat-label')?.textContent).toBe('Billing');
+    expect(soonTile.querySelector('.sg-card-billing')).not.toBeNull();
+    expect(soonTile.textContent).not.toContain('·');
+    expect(soonTile.querySelector('[data-expire-days]')?.classList.contains('sg-expire-warn')).toBe(true);
+    const urgentCard = billingOnly.container.querySelector<HTMLElement>('[data-node="urgent"]')!;
+    expect(urgentCard.querySelector('[data-expire-days]')?.classList.contains('sg-expire-danger')).toBe(true);
+    billingOnly.unmount();
+
+    const loadAndBilling = render(
+      <NodeCardGrid
+        nodes={[
+          makeNode({ uuid: 'dual-zh', tags: [], temp: 0, price: '', billingAmount: '', expireDays: 5 }),
+          makeNode({ uuid: 'dual-full', tags: ['bgp'], temp: 82, price: '$5/月', billingAmount: '$60/年', expireDays: 2 }),
+        ]}
+        settings={{ ...allOff, show_load_temp: true, show_pricing: true, show_tags: true }}
+        featuredNodes={[]}
+        loggedIn
+        lang="zh-CN"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    const dualZhCard = loadAndBilling.container.querySelector<HTMLElement>('[data-node="dual-zh"]')!;
+    const dualZhTiles = [...dualZhCard.querySelectorAll('.sg-card-stats[data-cols="2"] .sg-stat-tile.sg-stat-tile-stack')];
+    expect(dualZhTiles).toHaveLength(2);
+    expect(dualZhTiles[0]!.querySelector('.sg-stat-label')?.textContent).toBe('负载');
+    expect(dualZhTiles[0]!.querySelector('[data-m-temp]')).toBeNull();
+    expect(dualZhTiles[1]!.querySelector('.sg-stat-label')?.textContent).toBe('费用');
+    expect(dualZhTiles[1]!.querySelector('[data-billing-price]')).toBeNull();
+    expect(dualZhTiles[1]!.textContent).toContain('剩余');
+    expect(dualZhTiles[1]!.querySelector('[data-expire-days]')?.classList.contains('sg-expire-warn')).toBe(true);
+    expect(dualZhCard.querySelector('.sg-card-tags')).toBeNull();
+
+    const dualFullCard = loadAndBilling.container.querySelector<HTMLElement>('[data-node="dual-full"]')!;
+    const dualFullTiles = [...dualFullCard.querySelectorAll('.sg-card-stats[data-cols="2"] .sg-stat-tile.sg-stat-tile-stack')];
+    expect(dualFullTiles[0]!.querySelector('.sg-stat-label')?.textContent).toBe('负载与温度');
+    expect(dualFullTiles[0]!.querySelector<HTMLElement>('[data-m-temp]')?.style.color).toBe('var(--sg-warn)');
+    expect(dualFullTiles[1]!.querySelector('.sg-stat-label')?.textContent).toBe('费用与到期');
+    expect(dualFullTiles[1]!.querySelector('[data-billing-price]')?.textContent).toBe('$5/月');
+    expect(dualFullTiles[1]!.querySelector('[data-billing-amount]')?.textContent).toBe('$60/年');
+    expect(dualFullTiles[1]!.querySelector('[data-expire-days]')?.classList.contains('sg-expire-danger')).toBe(true);
+    expect(dualFullCard.querySelector('.sg-card-ext > .sg-card-tags .sg-card-tag')?.textContent).toBe('bgp');
+    loadAndBilling.unmount();
+
+    const billingLoggedOut = render(
+      <NodeCardGrid
+        nodes={[makeNode({ tags: [] })]}
+        settings={{ ...allOff, show_pricing: true }}
+        featuredNodes={[]}
+        loggedIn={false}
+        lang="en"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    expect(billingLoggedOut.container.querySelector('.sg-card-ext')).toBeNull();
+    expect(billingLoggedOut.container.querySelector('[data-billing-price]')).toBeNull();
+  });
+
+  it('applies compact, comfortable, and roomy density rules for tags and RAM/Disk capacity details', () => {
+    const tagged = makeNode({ tags: ['a', 'b', 'c', 'd', 'e'], ramUsed: 3.4, ramTotal: 8, diskUsed: 68, diskTotal: 160 });
+
+    const compact = render(
+      <NodeCardGrid
+        nodes={[tagged]}
+        settings={{ ...settings, card_density: 'compact', show_tags: true }}
+        featuredNodes={[]}
+        loggedIn={false}
+        lang="en"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    expect(compact.container.querySelector('[data-density="compact"]')).not.toBeNull();
+    expect(compact.container.querySelectorAll('.sg-card-tag')).toHaveLength(2);
+    expect(compact.container.querySelector('.sg-metric-cap')).toBeNull();
+    compact.unmount();
+
+    const comfortable = render(
+      <NodeCardGrid
+        nodes={[tagged]}
+        settings={{ ...settings, card_density: 'comfortable', show_tags: true }}
+        featuredNodes={[]}
+        loggedIn={false}
+        lang="en"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    expect(comfortable.container.querySelectorAll('.sg-card-tag')).toHaveLength(3);
+    expect(comfortable.container.querySelector('.sg-metric-cap')).toBeNull();
+    comfortable.unmount();
+
+    const roomy = render(
+      <NodeCardGrid
+        nodes={[tagged]}
+        settings={{ ...settings, card_density: 'roomy', show_tags: true }}
+        featuredNodes={[]}
+        loggedIn={false}
+        lang="en"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    expect(roomy.container.querySelector('[data-density="roomy"]')).not.toBeNull();
+    expect(roomy.container.querySelectorAll('.sg-card-tag')).toHaveLength(4);
+    const caps = [...roomy.container.querySelectorAll('.sg-metric-cap')].map((el) => el.textContent);
+    expect(caps).toEqual(['3.4/8G', '68/160G']);
+  });
+
+  it('renders offline zero-width bars, high-load amber state, and wide-row list dynamic columns', () => {
+    const offline = makeNode({ uuid: 'off', name: 'Toronto', online: false, trafficLimitTB: 0 });
+    const hot = makeNode({ uuid: 'hot', name: 'HK Hot', online: true, cpu: 92.4, tags: ['cmi', 'bgp', 'edge', 'vip'] });
+
+    const card = render(
+      <NodeCardGrid
+        nodes={[offline, hot]}
+        settings={{ ...settings, show_load_temp: true }}
+        featuredNodes={[]}
+        loggedIn={false}
+        lang="en"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    const offlineCard = card.container.querySelector<HTMLElement>('[data-node="off"]')!;
+    expect(offlineCard.classList.contains('sg-node-offline')).toBe(true);
+    expect(offlineCard.querySelector('.sg-meta-danger')?.textContent).toContain('Offline');
+    for (const metric of ['cpu', 'ram', 'disk']) {
+      expect(offlineCard.querySelector<HTMLElement>(`[data-m-bar="${metric}"]`)?.style.width).toBe('0%');
+      expect(offlineCard.querySelector(`[data-m-val="${metric}"]`)?.textContent).toBe('—');
+    }
+    expect(offlineCard.querySelector('[data-m-up]')?.textContent).toBe('—');
+    expect(offlineCard.querySelector('[data-m-down]')?.textContent).toBe('—');
+    expect(offlineCard.querySelector('[data-m-load]')).toBeNull();
+
+    const hotCard = card.container.querySelector<HTMLElement>('[data-node="hot"]')!;
+    expect(hotCard.querySelector('.sg-meta-warn')).not.toBeNull();
+    card.unmount();
+
+    const table = render(
+      <NodeTableView
+        nodes={[offline, hot]}
+        settings={{ ...settings, card_density: 'roomy', show_total_traffic: true, show_traffic_bar: true, show_load_temp: true, show_tags: true }}
+        featuredNodes={['hot']}
+        loggedIn
+        lang="en"
+        onOpenDetail={vi.fn()}
+      />,
+    );
+    expect(table.container.querySelector('.sg-table-shell')).toBeNull();
+    expect(table.container.querySelector('.km-ui-table.sg-wide-list')).not.toBeNull();
+    expect(table.container.querySelector('.sg-table-body')).not.toBeNull();
+    expect(table.container.querySelector('[data-density="roomy"]')).not.toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Total Traffic' })).not.toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Monthly Quota' })).not.toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Load / Temp' })).not.toBeNull();
+    const offlineRow = table.container.querySelector<HTMLElement>('[data-node="off"]')!;
+    expect(offlineRow.classList.contains('sg-node-offline')).toBe(true);
+    expect(offlineRow.textContent).toContain('Unlimited');
+    expect(offlineRow.querySelector('[data-m-load]')?.textContent).toBe('—');
+    expect(offlineRow.querySelector('[data-m-uptime]')?.classList.contains('sg-meta-danger')).toBe(true);
+    const hotRow = table.container.querySelector<HTMLElement>('[data-node="hot"]')!;
+    expect(hotRow.textContent).toContain('cmi / bgp / edge / vip');
+    expect(hotRow.querySelector('[data-m-uptime]')?.classList.contains('sg-meta-warn')).toBe(true);
+    expect(hotRow.querySelector('[data-billing-price]')).not.toBeNull();
   });
 });

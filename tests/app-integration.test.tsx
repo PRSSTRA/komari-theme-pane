@@ -152,6 +152,7 @@ describe('App integration', () => {
     expect(view.container.querySelector('.km-main')).not.toBeNull();
     expect(view.container.querySelector('.km-footer')?.textContent).toContain('Powered by Komari Monitor.');
     const panel = view.container.querySelector('#nodes-panel')!;
+    expect(panel.classList.contains('glass-panel')).toBe(false);
     expect(panel.querySelector('#toolbar-section > div:first-child > #group-tabs')?.textContent).toContain('1');
     expect(panel.querySelector('#toolbar-section + p#detail-route-status[role="status"] + #nodes-container')).not.toBeNull();
     expect(panel.querySelector(':scope > #nodes-container.km-node-display .km-node-card')).not.toBeNull();
