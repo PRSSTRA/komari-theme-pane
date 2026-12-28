@@ -4,16 +4,21 @@ import { clamp } from './easing';
 import { drawSlatRoundRect, fillEasedVignette } from './slats';
 import {
   ensurePatternWavesField,
+  getWorldMapPalette,
+  mixRgb,
   PATTERN_WAVES,
+  resolveFieldCellStyle,
   type PatternWavesField,
+  type RgbColor,
   type WorldMapInset,
 } from './world-map-field';
 
 export function fadeWorldMap(ctx: CanvasRenderingContext2D, width: number, height: number): void {
   if (width <= 0 || height <= 0 || typeof ctx.createLinearGradient !== 'function') return;
-  const topH = Math.min(92, height * 0.28);
-  const botH = Math.min(98, height * 0.3);
-  const sideW = Math.min(148, width * 0.18);
+  const compact = width <= 639;
+  const topH = compact ? Math.min(56, height * 0.20) : Math.min(92, height * 0.25);
+  const botH = compact ? Math.min(42, height * 0.15) : Math.min(90, height * 0.25);
+  const sideW = compact ? Math.min(28, width * 0.07) : Math.min(132, width * 0.15);
   ctx.save();
   ctx.globalCompositeOperation = 'destination-out';
   try {
@@ -235,14 +240,7 @@ function drawBackgroundField(
   context: CanvasRenderingContext2D, field: PatternWavesField,
   serverCells: ReadonlyMap<number, ServerCell>, options: WorldMapRenderOptions,
 ): void {
-  const light = options.isLight;
-  const palette: Palette = {
-    dayBase: light ? [102, 102, 116] : [192, 192, 206],
-    nightBase: light ? [62, 62, 74] : [192, 192, 206],
-    flatBase: light ? [68, 68, 82] : [192, 192, 206],
-    accent: light ? [34, 34, 44] : [236, 236, 246],
-    ocean: light ? [72, 72, 86] : [196, 196, 210],
-  };
+  const palette = getWorldMapPalette(options.isLight);
   const span = field.pitch * PATTERN_WAVES.markSize;
   for (let row = 0; row < field.rows; row += 1) {
     for (let column = 0; column < field.cols; column += 1) {
@@ -250,7 +248,8 @@ function drawBackgroundField(
       if (serverCells.has(index)) continue;
       const x = field.originX + (column + 0.5) * field.pitch;
       const y = field.originY + (row + 0.5) * field.pitch - field.lift[index]! * field.pitch;
-      drawFieldCell(context, field, index, x, y, span, options, palette);
+      const style = resolveFieldCellStyle(field, index, span, options.isLight, options.showTerminator, palette);
+      drawSquare(context, x, y, style.extent, style.color, style.alpha, style.minimumAlpha);
     }
   }
 }
@@ -260,70 +259,21 @@ function drawServerMarkers(
   serverCells: ReadonlyMap<number, ServerCell>, options: WorldMapRenderOptions,
 ): void {
   const span = field.pitch * PATTERN_WAVES.markSize;
-  const target = options.isLight ? [24, 28, 34] : [255, 255, 255];
+  const target: RgbColor = options.isLight ? [24, 28, 34] : [255, 255, 255];
+  const compact = options.width <= 639;
   for (const server of serverCells.values()) {
     const highlighted = options.keyboardKey === server.cluster.key || options.selectedKeys?.has(server.cluster.key) === true;
     const mix = Math.min(1, (options.isLight ? 0 : field.emphasis[server.index]! * 0.08) + (highlighted ? 0.22 : 0));
-    const scale = options.edgeFade ? (highlighted ? 1.16 : 1.08) : (highlighted ? 1.05 : 1);
-    drawSquare(context, server.cx, server.cy, span * 0.5 * scale, mixColor(server.rgb, target, mix), server.active ? 1 : 0.24);
+    const scale = options.edgeFade
+      ? compact ? (highlighted ? 1.28 : 1.18) : (highlighted ? 1.16 : 1.08)
+      : (highlighted ? 1.05 : 1);
+    drawSquare(context, server.cx, server.cy, span * 0.5 * scale, mixRgb(server.rgb, target, mix), server.active ? 1 : 0.24);
   }
-}
-
-type Palette = Readonly<Record<'dayBase' | 'nightBase' | 'flatBase' | 'accent' | 'ocean', readonly number[]>>;
-
-function drawFieldCell(
-  context: CanvasRenderingContext2D, field: PatternWavesField, index: number,
-  x: number, y: number, span: number, options: WorldMapRenderOptions, palette: Palette,
-): void {
-  const coverage = field.land[index]!;
-  const day = field.dayFactor[index]!;
-  const dome = field.sunDome[index]!;
-  const glow = field.termGlow[index]!;
-  const emphasis = field.emphasis[index]!;
-  const fade = field.fade[index]!;
-  const light = options.isLight;
-  if (coverage > 0.06) {
-    if (!options.showTerminator) {
-      const level = clamp(coverage * ((light ? 0.42 : 0.44) + (day - 0.5) * 0.14), 0, 0.88);
-      drawSquare(context, x, y, span * 0.5 * Math.max(Math.sqrt(level), 0.18), palette.flatBase,
-        ((light ? 0.44 : 0.32) + (light ? 0.56 : 0.68) * fade) * (light ? 0.5 : 0.46));
-    } else if (light) {
-      const night = 1 - day;
-      const level = clamp(coverage * (0.25 + night * 0.26 + glow * 0.44), 0, 0.88);
-      const base = palette.dayBase.map((c, i) => c + (palette.nightBase[i]! - c) * night);
-      drawSquare(context, x, y, span * 0.5 * Math.max(Math.sqrt(level), 0.2),
-        mixColor(base, palette.accent, clamp(emphasis * 0.78)),
-        (0.48 + 0.52 * fade) * clamp(0.35 + night * 0.2 + glow * 0.3, 0, 0.76));
-    } else {
-      const level = clamp(coverage * (0.28 + day * 0.23 + dome * 0.06 + glow * 0.34), 0, 0.88);
-      drawSquare(context, x, y, span * 0.5 * Math.max(Math.sqrt(level), 0.18),
-        mixColor(palette.dayBase, palette.accent, clamp(emphasis * 0.68)),
-        (0.3 + 0.7 * fade) * clamp(0.28 + day * 0.2 + dome * 0.05 + glow * 0.26, 0, 0.76));
-    }
-    return;
-  }
-  const oceanFade = 0.14 + 0.86 * fade;
-  if (!options.showTerminator) {
-    drawSquare(context, x, y, span * 0.11, palette.ocean, oceanFade * (light ? 0.08 : 0.095), 0.008);
-  } else if (light) {
-    const night = 1 - day;
-    drawSquare(context, x, y, span * 0.5 * (0.2 + night * 0.07 + glow * 0.25),
-      mixColor(palette.ocean, palette.accent, clamp(emphasis * 0.72)),
-      oceanFade * clamp(0.065 + night * 0.055 + glow * 0.24, 0, 0.36), 0.008);
-  } else {
-    drawSquare(context, x, y, span * 0.5 * (0.22 + day * 0.07 + glow * 0.19),
-      mixColor(palette.ocean, palette.accent, clamp(emphasis * 0.65)),
-      oceanFade * (0.085 + day * 0.045 + glow * 0.16), 0.008);
-  }
-}
-
-function mixColor(from: readonly number[], to: readonly number[], amount: number): readonly number[] {
-  return from.map((channel, index) => Math.round(channel + (to[index]! - channel) * amount));
 }
 
 function drawSquare(
   context: CanvasRenderingContext2D, x: number, y: number, extent: number,
-  color: readonly number[], alpha: number, minimumAlpha = 0.015,
+  color: RgbColor, alpha: number, minimumAlpha = 0.015,
 ): void {
   if (alpha < minimumAlpha) return;
   context.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},${alpha.toFixed(3)})`;

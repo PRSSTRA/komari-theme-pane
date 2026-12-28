@@ -988,7 +988,7 @@ html:not(.dark) .sg-flag {
   position: relative;
 }
 .sg-atlas-viewport {
-  height: 220px;
+  height: clamp(264px, 68vw, 332px);
   overflow: visible;
 }
 .sg-map-canvas {
@@ -1083,7 +1083,7 @@ html:not(.dark) .sg-flag {
 .sg-atlas-network-dock {
   position: relative;
   z-index: 20;
-  margin-top: -10px;
+  margin-top: -4px;
   padding-left: var(--sg-atlas-gutter-l);
   padding-right: var(--sg-atlas-gutter-r);
 }
@@ -1206,7 +1206,7 @@ html:not(.dark) .sg-flag {
     --sg-atlas-gutter-r: max(1.75rem, env(safe-area-inset-right, 0px));
   }
   .sg-atlas-viewport {
-    height: clamp(350px, 30vw, 420px);
+    height: clamp(360px, 38vw, 436px);
   }
   .sg-atlas-network-dock {
     margin-top: -26px;

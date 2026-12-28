@@ -9,7 +9,13 @@ import {
   WORLD_MASK_COLUMNS,
   WORLD_MASK_ROWS,
 } from '../src/data/world-mask';
-import { ensurePatternWavesField, getSolarSubpoint } from '../src/canvas/world-map-field';
+import {
+  ensurePatternWavesField,
+  getSolarSubpoint,
+  getWorldMapPalette,
+  PATTERN_WAVES,
+  resolveFieldCellStyle,
+} from '../src/canvas/world-map-field';
 import {
   buildMapClusters,
   renderWorldMap,
@@ -229,6 +235,121 @@ describe('solar terminator', () => {
     expect(roundRect.mock.lastCall?.[2]).toBeCloseTo(9.15, 5);
     expect(roundRect.mock.lastCall?.[4]).toBe(2.5);
     expect(ctx.lineWidth).toBe(1);
+  });
+
+  it('uses compact edge fade bounds and enlarged marker scale on narrow atlas viewports', () => {
+    const marker = node('mobile-marker', { lng: 139, lat: 35 });
+    const nowMs = Date.UTC(2024, 2, 20, 12);
+    const gradientCoords: number[][] = [];
+    const roundRect = vi.fn();
+    const ctx = {
+      ...context,
+      roundRect,
+      createLinearGradient: vi.fn((x0: number, y0: number, x1: number, y1: number) => {
+        gradientCoords.push([x0, y0, x1, y1]);
+        return { addColorStop: vi.fn() };
+      }),
+      fillRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+
+    const [{ cx, cy } = { cx: NaN, cy: NaN }] = renderWorldMap(ctx, {
+      width: 390,
+      height: 265,
+      clusters: buildMapClusters([marker], new Set([marker.uuid]), 'cluster'),
+      overlapMode: 'cluster',
+      isLight: false,
+      showTerminator: false,
+      nowMs,
+      edgeFade: true,
+      atlasInset: { top: 48, bottom: 8, x: 2, pitch: 4.5 },
+    });
+
+    expect(gradientCoords[0]).toEqual([0, 0, 0, 53]);
+    expect(gradientCoords[1]).toEqual([0, 265, 0, 225.25]);
+    expect(gradientCoords[2]?.[2]).toBeCloseTo(27.3, 6);
+    expect(gradientCoords[3]?.[2]).toBeCloseTo(362.7, 6);
+    const expectedSize = 4.5 * 0.95 * 1.18;
+    expect(roundRect).toHaveBeenCalledWith(
+      cx - expectedSize * 0.5,
+      cy - expectedSize * 0.5,
+      expectedSize,
+      expectedSize,
+      expectedSize * 0.5 * 0.3,
+    );
+  });
+
+  it('masks terminator bands to zero outside ultrawide map bounds with smooth edge falloff', () => {
+    const nowMs = Date.UTC(2024, 2, 20, 12);
+    const field = ensurePatternWavesField(1800, 436, false, true, nowMs, {
+      top: 52, bottom: 50, x: 40,
+    });
+    let outsideCount = 0;
+    let boundaryMidCount = 0;
+    for (let row = 0; row < field.rows; row += 1) {
+      const y = field.originY + (row + 0.5) * field.pitch;
+      const v = (y - field.mapY) / field.mapH;
+      for (let column = 0; column < field.cols; column += 1) {
+        const x = field.originX + (column + 0.5) * field.pitch;
+        const u = (x - field.mapX) / field.mapW;
+        const index = row * field.cols + column;
+        if (u <= 0 || u >= 1) {
+          outsideCount += 1;
+          expect(field.termGlow[index]).toBe(0);
+          expect(field.emphasis[index]).toBe(0);
+          expect(field.dayFactor[index]).toBe(0.5);
+          expect(field.sunDome[index]).toBe(0);
+          expect(field.lift[index]).toBe(0);
+        } else if (u < 0.03 && v > 0.25 && v < 0.75 && field.dayFactor[index] !== 0.5) {
+          const deviation = Math.abs(field.dayFactor[index]! - 0.5);
+          if (deviation > 0.01 && deviation < 0.45) boundaryMidCount += 1;
+        }
+      }
+    }
+    expect(outsideCount).toBeGreaterThan(200);
+    expect(boundaryMidCount).toBeGreaterThan(0);
+  });
+
+  it('narrows the terminator glow band on compact viewports compared to wide viewports', () => {
+    const nowMs = Date.UTC(2024, 2, 20, 12);
+    const narrow = ensurePatternWavesField(390, 265, true, true, nowMs, {
+      top: 48, bottom: 8, x: 2, pitch: 4.5,
+    });
+    const wide = ensurePatternWavesField(1440, 436, true, true, nowMs, {
+      top: 52, bottom: 50, x: 40,
+    });
+    const avgBandColumns = (field: typeof narrow): number => {
+      const midRow = Math.floor(field.rows * 0.5);
+      let bright = 0;
+      for (let col = 0; col < field.cols; col += 1) {
+        if (field.termGlow[midRow * field.cols + col]! > 0.25) bright += 1;
+      }
+      return bright;
+    };
+    expect(avgBandColumns(narrow)).toBeGreaterThan(0);
+    expect(avgBandColumns(wide)).toBeGreaterThan(avgBandColumns(narrow));
+  });
+
+  it('keeps light-mode daytime land legible and balanced against nighttime land', () => {
+    const nowMs = Date.UTC(2024, 2, 20, 12);
+    const field = ensurePatternWavesField(1024, 473, true, true, nowMs);
+    const palette = getWorldMapPalette(true);
+    const span = field.pitch * PATTERN_WAVES.markSize;
+    let dayIndex = -1;
+    let nightIndex = -1;
+    for (let index = 0; index < field.land.length; index += 1) {
+      if (field.land[index]! < 0.9 || field.fade[index]! < 0.9 || field.termGlow[index]! > 0.05) continue;
+      if (dayIndex < 0 && field.dayFactor[index]! > 0.95) dayIndex = index;
+      if (nightIndex < 0 && field.dayFactor[index]! < 0.05) nightIndex = index;
+      if (dayIndex >= 0 && nightIndex >= 0) break;
+    }
+    expect(dayIndex).toBeGreaterThanOrEqual(0);
+    expect(nightIndex).toBeGreaterThanOrEqual(0);
+    const dayStyle = resolveFieldCellStyle(field, dayIndex, span, true, true, palette);
+    const nightStyle = resolveFieldCellStyle(field, nightIndex, span, true, true, palette);
+    expect(dayStyle.alpha).toBeGreaterThanOrEqual(0.45);
+    expect(dayStyle.extent / nightStyle.extent).toBeGreaterThan(0.8);
+    expect(nightStyle.alpha).toBeGreaterThan(dayStyle.alpha);
+    expect(nightStyle.alpha - dayStyle.alpha).toBeLessThan(0.2);
   });
 });
 
@@ -700,5 +821,50 @@ describe('WorldMapPanel', () => {
     expect(removeWindowListener).toHaveBeenCalledWith('scroll', expect.any(Function), true);
     expect(removeDocumentListener).toHaveBeenCalledWith('click', expect.any(Function), true);
     expect(removeDocumentListener).toHaveBeenCalledWith('keydown', expect.any(Function));
+  });
+
+  it('clamps atlas tooltips below the navbar and inside compact mobile viewports', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('km-navbar')) return domRect(0, 0, 390, 52);
+      if (this.id === 'world-map-canvas' || this.id === 'map-viewport') return domRect(0, 0, 390, 265);
+      return domRect(0, 0, 200, 60);
+    });
+    const highLat = node('iceland', { lng: -21, lat: 64 });
+    const view = render(
+      <div id="sg-stage">
+        <header class="km-navbar" />
+        <WorldMapPanel
+          nodes={[highLat]}
+          overlapMode="cluster"
+          theme="dark"
+          lang="en"
+          showClock
+          showSolarTerminator={false}
+          viewportMode="atlas"
+          underNavbar
+          hasBottomOverlay
+          onSelectNode={vi.fn()}
+        />
+      </div>,
+    );
+    const viewport = view.container.querySelector<HTMLElement>('#map-viewport')!;
+    Object.defineProperties(viewport, {
+      clientWidth: { configurable: true, value: 390 },
+      clientHeight: { configurable: true, value: 265 },
+    });
+    const keyboard = view.container.querySelector<HTMLButtonElement>('#map-keyboard-target')!;
+    fireEvent.click(keyboard);
+    const tooltip = view.container.querySelector<HTMLElement>('#map-tooltip')!;
+    Object.defineProperties(tooltip, {
+      offsetWidth: { configurable: true, value: 224 },
+      offsetHeight: { configurable: true, value: 96 },
+    });
+    fireEvent(window, new Event('scroll'));
+    const top = Number.parseFloat(tooltip.style.top);
+    const left = Number.parseFloat(tooltip.style.left);
+    expect(top).toBeGreaterThanOrEqual(60);
+    expect(top + 96).toBeLessThanOrEqual(253);
+    expect(left).toBeGreaterThanOrEqual(8);
+    expect(left + 224).toBeLessThanOrEqual(382);
   });
 });

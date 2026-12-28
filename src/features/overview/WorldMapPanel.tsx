@@ -173,11 +173,12 @@ export function WorldMapPanel({
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
       context.clearRect(0, 0, rect.width, rect.height);
       const isAtlas = viewportMode === 'atlas';
-      const desktopBottom = hasBottomOverlay ? 50 : 28;
       const atlasInset = isAtlas
-        ? rect.width <= 560
-          ? { top: underNavbar ? 54 : 18, bottom: 16, x: 8, pitch: 4.5 }
-          : { top: underNavbar ? 52 : 24, bottom: desktopBottom, x: 40 }
+        ? rect.width <= 639
+          ? { top: underNavbar ? 48 : 12, bottom: 8, x: 2, pitch: rect.width <= 460 ? 4.5 : 5 }
+          : rect.width <= 1023
+            ? { top: underNavbar ? 52 : 18, bottom: hasBottomOverlay ? 36 : 20, x: 12 }
+            : { top: underNavbar ? 52 : 24, bottom: hasBottomOverlay ? 50 : 28, x: 40 }
         : undefined;
       hitsRef.current = renderWorldMap(context, {
         width: rect.width,
@@ -233,8 +234,8 @@ export function WorldMapPanel({
     let left = anchor.xPct > 58 ? x - tipWidth - gap : x + gap;
     if (left < pad) left = x + gap;
     left = Math.max(pad, Math.min(left, width - tipWidth - pad));
-    const desktopAtlas = viewportMode === 'atlas' && width > 560;
-    const bottomPad = desktopAtlas && hasBottomOverlay ? 36 : pad;
+    const desktopAtlas = viewportMode === 'atlas' && width >= 640;
+    const bottomPad = desktopAtlas && hasBottomOverlay ? 36 : hasBottomOverlay ? 12 : pad;
     const relY = (y - topPad) / Math.max(1, height - topPad - bottomPad);
     let top = relY < 0.42 ? y + gap : y - tipHeight - gap;
     if (top < topPad) top = y + gap;
