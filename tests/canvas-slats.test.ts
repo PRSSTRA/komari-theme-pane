@@ -2,8 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCubicBezier, invertEasing, sgSmoothstep } from '../src/canvas/easing';
 import {
   BREATH_PERIOD_MS,
+  DOT_INTRO_DELAY_MS,
+  DOT_INTRO_DURATION_MS,
   DOT_SIZE,
   HALO_FALLBACK_STOPS,
+  LABEL_INTRO_DELAY_MS,
+  LABEL_INTRO_DURATION_MS,
   MAX_HALO_RADIUS,
   REDUCED_MOTION_PULSE,
   drawLoadingBreathFrame,
@@ -11,6 +15,8 @@ import {
   interleavedGradientNoise,
   quantizeDitheredAlpha,
   sampleBreathPulse,
+  sampleDotIntro,
+  sampleLabelIntro,
 } from '../src/canvas/loading-effects';
 import { fadeDetailSlats } from '../src/canvas/detail-dormant';
 import { SLAT_WIDTH } from '../src/canvas/network-slats';
@@ -248,6 +254,55 @@ describe('loading breath renderer', () => {
     } finally {
       getContextSpy.mockRestore();
     }
+  });
+
+  it('samples monotonic dot and label intro envelopes with label lagging behind dot', () => {
+    expect(DOT_INTRO_DELAY_MS).toBe(60);
+    expect(DOT_INTRO_DURATION_MS).toBe(680);
+    expect(LABEL_INTRO_DELAY_MS).toBe(140);
+    expect(LABEL_INTRO_DURATION_MS).toBe(620);
+    expect(sampleDotIntro(0)).toBe(0);
+    expect(sampleDotIntro(DOT_INTRO_DELAY_MS)).toBe(0);
+    expect(sampleLabelIntro(0)).toBe(0);
+    expect(sampleLabelIntro(LABEL_INTRO_DELAY_MS)).toBe(0);
+
+    let prevDot = 0;
+    let prevLabel = 0;
+    for (let ms = 0; ms <= 800; ms += 20) {
+      const dot = sampleDotIntro(ms);
+      const label = sampleLabelIntro(ms);
+      expect(dot).toBeGreaterThanOrEqual(prevDot);
+      expect(label).toBeGreaterThanOrEqual(prevLabel);
+      if (ms > DOT_INTRO_DELAY_MS && ms < LABEL_INTRO_DELAY_MS + LABEL_INTRO_DURATION_MS) {
+        expect(label).toBeLessThanOrEqual(dot);
+      }
+      prevDot = dot;
+      prevLabel = label;
+    }
+    expect(sampleDotIntro(DOT_INTRO_DELAY_MS + DOT_INTRO_DURATION_MS)).toBe(1);
+    expect(sampleLabelIntro(LABEL_INTRO_DELAY_MS + LABEL_INTRO_DURATION_MS)).toBe(1);
+    expect(sampleLabelIntro(GLOBAL_MIN_DWELL_MS)).toBeGreaterThan(0.38);
+    expect(sampleLabelIntro(GLOBAL_MIN_DWELL_MS)).toBeLessThan(0.48);
+  });
+
+  it('clears completely at intro=0 and scales slats, halo, and dot proportionally during intro', () => {
+    const parseAlpha = (rgba: string) => Number(rgba.match(/([\d.]+)\)$/)?.[1] ?? '0');
+    const blank = createMockCanvasContext();
+    drawLoadingBreathFrame(blank.ctx, { width: 800, height: 600, dotX: 400, dotY: 286, isDark: true, pulse: 1, intro: 0 });
+    expect(blank.ctx.clearRect).toHaveBeenCalledOnce();
+    expect(blank.fills).toHaveLength(0);
+    expect(blank.gradients).toHaveLength(0);
+
+    const half = createMockCanvasContext();
+    const full = createMockCanvasContext();
+    const omitted = createMockCanvasContext();
+    drawLoadingBreathFrame(half.ctx, { width: 800, height: 600, dotX: 400, dotY: 286, isDark: true, pulse: 1, intro: 0.5 });
+    drawLoadingBreathFrame(full.ctx, { width: 800, height: 600, dotX: 400, dotY: 286, isDark: true, pulse: 1, intro: 1 });
+    drawLoadingBreathFrame(omitted.ctx, { width: 800, height: 600, dotX: 400, dotY: 286, isDark: true, pulse: 1 });
+
+    expect(parseAlpha(half.fills.at(-1)!)).toBeCloseTo(parseAlpha(full.fills.at(-1)!) * 0.5, 2);
+    expect(parseAlpha(half.gradients[0]!.stops[0]![1])).toBeCloseTo(parseAlpha(full.gradients[0]!.stops[0]![1]) * 0.5, 3);
+    expect(omitted.fills).toEqual(full.fills);
   });
 });
 
@@ -600,6 +655,55 @@ describe('loading controllers', () => {
     // Verify reduced-motion uses static REDUCED_MOTION_PULSE rather than peak or trough.
     const expectedCenterAlpha = (0.018 + (0.11 - 0.018) * REDUCED_MOTION_PULSE) + (0.005 + (0.038 - 0.005) * REDUCED_MOTION_PULSE);
     expect(centerStop).toContain(expectedCenterAlpha.toFixed(4));
+    const state = overlay.querySelector<HTMLElement>('[data-slot="loading-state"]')!;
+    expect(state.style.getPropertyValue('--sg-dot-intro')).toBe('1');
+    expect(state.style.getPropertyValue('--sg-label-intro')).toBe('1');
+    expect(state.hasAttribute('data-intro-active')).toBe(false);
+    loader.destroy();
+  });
+
+  it('starts blank and fades dot and label in via RAF, resetting on immediate replay and fallback mode', async () => {
+    const frames: FrameRequestCallback[] = [];
+    animationFrame.mockImplementation((cb: FrameRequestCallback) => { frames.push(cb); return frames.length; });
+    const tick = (ms: number) => {
+      const cb = frames.pop();
+      expect(cb).toBeTypeOf('function');
+      cb!(ms);
+    };
+    const overlay = createOverlay();
+    const loader = createGlobalLoader(overlay, { label: '正在连接 Komari' });
+    const state = overlay.querySelector<HTMLElement>('[data-slot="loading-state"]')!;
+    loader.show({ delayMs: 0 });
+    expect(state.style.getPropertyValue('--sg-dot-intro')).toBe('0');
+    expect(state.style.getPropertyValue('--sg-label-intro')).toBe('0');
+    expect(state.dataset.introActive).toBe('true');
+
+    // Works even with null 2D context so DOM fallback dot and label never stick at opacity 0.
+    tick(420);
+    expect(Number(state.style.getPropertyValue('--sg-dot-intro'))).toBeGreaterThan(0.4);
+    expect(Number(state.style.getPropertyValue('--sg-label-intro'))).toBeGreaterThan(0.38);
+    expect(state.dataset.introActive).toBe('true');
+
+    const setProp = vi.spyOn(state.style, 'setProperty');
+    tick(800);
+    expect(state.style.getPropertyValue('--sg-dot-intro')).toBe('1');
+    expect(state.style.getPropertyValue('--sg-label-intro')).toBe('1');
+    expect(state.hasAttribute('data-intro-active')).toBe(false);
+    setProp.mockClear();
+    tick(1200);
+    expect(setProp).not.toHaveBeenCalled();
+
+    // Synchronous immediate hide + replay resets back to blank intro.
+    vi.setSystemTime(1500);
+    await loader.hide({ immediate: true });
+    loader.show({ delayMs: 0, resetTimer: true });
+    expect(state.style.getPropertyValue('--sg-dot-intro')).toBe('0');
+    expect(state.style.getPropertyValue('--sg-label-intro')).toBe('0');
+    expect(state.dataset.introActive).toBe('true');
+    tick(2300);
+    expect(state.style.getPropertyValue('--sg-dot-intro')).toBe('1');
+    expect(state.style.getPropertyValue('--sg-label-intro')).toBe('1');
+    expect(state.hasAttribute('data-intro-active')).toBe(false);
     loader.destroy();
   });
 });

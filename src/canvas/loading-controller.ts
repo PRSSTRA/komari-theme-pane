@@ -1,9 +1,6 @@
 import {
-  LOADING_HALF_WIDTH,
-  LOADING_HALF_HEIGHT,
-  REDUCED_MOTION_PULSE,
-  drawLoadingBreathFrame,
-  sampleBreathPulse,
+  LOADING_HALF_WIDTH, LOADING_HALF_HEIGHT, REDUCED_MOTION_PULSE,
+  drawLoadingBreathFrame, sampleBreathPulse, sampleDotIntro, sampleLabelIntro,
 } from './loading-effects';
 
 export const LOADING_INDICATOR_DELAY_MS = 120;
@@ -17,28 +14,40 @@ interface Animator {
   readonly start: (reset?: boolean) => void;
   readonly stop: () => void;
   readonly redraw: () => void;
+  readonly resetIntro: () => void;
   readonly reducedMotion: () => boolean;
   readonly dispose: () => void;
 }
 
-function createCanvasAnimator(
-  canvas: HTMLCanvasElement,
-  overlay: HTMLElement,
-  state: HTMLElement,
-  dot: HTMLElement,
-): Animator {
-  let frameId: number | null = null;
-  let active = false;
-  let origin = performance.now();
+const fmtIntro = (value: number): string => (value <= 0 ? '0' : value >= 1 ? '1' : value.toFixed(3));
+
+function createCanvasAnimator(canvas: HTMLCanvasElement, overlay: HTMLElement, state: HTMLElement, dot: HTMLElement): Animator {
+  let frameId: number | null = null, active = false, origin = performance.now();
+  let left = NaN, top = NaN, scale = 0;
+  let lastDotIntro = -1, lastLabelIntro = -1, introActive = false;
   const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
   const forced = window.matchMedia?.('(forced-colors: active)') ?? null;
-  let left = NaN, top = NaN, scale = 0;
+  const syncIntro = (dotIntro: number, labelIntro: number): void => {
+    const nextActive = dotIntro < 1 || labelIntro < 1;
+    if (dotIntro !== lastDotIntro) { state.style.setProperty('--sg-dot-intro', fmtIntro(dotIntro)); lastDotIntro = dotIntro; }
+    if (labelIntro !== lastLabelIntro) { state.style.setProperty('--sg-label-intro', fmtIntro(labelIntro)); lastLabelIntro = labelIntro; }
+    if (nextActive !== introActive) {
+      introActive = nextActive;
+      if (nextActive) state.dataset.introActive = 'true';
+      else delete state.dataset.introActive;
+    }
+  };
+  const resetIntro = (): void => {
+    const isStatic = Boolean(motion?.matches || forced?.matches);
+    syncIntro(isStatic ? 1 : 0, isStatic ? 1 : 0);
+  };
 
   const draw = (now = performance.now()): void => {
-    if (forced?.matches) {
-      state.removeAttribute('data-canvas-active');
-      return;
-    }
+    const isStatic = Boolean(forced?.matches || motion?.matches);
+    const elapsed = Math.max(0, now - origin);
+    const dotIntro = isStatic ? 1 : sampleDotIntro(elapsed);
+    syncIntro(dotIntro, isStatic ? 1 : sampleLabelIntro(elapsed));
+    if (forced?.matches) { state.removeAttribute('data-canvas-active'); return; }
     const overlayRect = overlay.getBoundingClientRect();
     const { width, height } = overlayRect;
     if (width < 10 || height < 10) return;
@@ -65,21 +74,10 @@ function createCanvasAnimator(
       scale = dpr;
     }
     const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      state.removeAttribute('data-canvas-active');
-      return;
-    }
+    if (!ctx) { state.removeAttribute('data-canvas-active'); return; }
     ctx.setTransform(dpr, 0, 0, dpr, -x, -y);
-    const pulse = motion?.matches ? REDUCED_MOTION_PULSE : sampleBreathPulse(Math.max(0, now - origin));
-    drawLoadingBreathFrame(ctx, {
-      width,
-      height,
-      dotX,
-      dotY,
-      isDark: document.documentElement.classList.contains('dark'),
-      pulse,
-      dpr,
-    });
+    const pulse = motion?.matches ? REDUCED_MOTION_PULSE : sampleBreathPulse(elapsed);
+    drawLoadingBreathFrame(ctx, { width, height, dotX, dotY, isDark: document.documentElement.classList.contains('dark'), pulse, intro: dotIntro, dpr });
     state.dataset.canvasActive = 'true';
   };
 
@@ -121,13 +119,12 @@ function createCanvasAnimator(
   forced?.addEventListener('change', syncMotion);
 
   return {
-    start,
-    stop,
-    redraw,
+    start, stop, redraw, resetIntro,
     reducedMotion: () => motion?.matches ?? false,
     dispose: () => {
       stop();
       state.removeAttribute('data-canvas-active');
+      delete state.dataset.introActive;
       resizeObserver?.disconnect();
       themeObserver?.disconnect();
       motion?.removeEventListener('change', syncMotion);
@@ -257,6 +254,7 @@ export function createGlobalLoader(overlay: HTMLElement, options: GlobalLoaderOp
     const wasVisible = stateVisible;
     stateVisible = true;
     if (!wasVisible) shownAt = lastLabelChangedAt = performance.now();
+    if (resetAnimation) animator.resetIntro();
     overlay.hidden = false;
     clearSwap();
     labelElement.textContent = currentLabel;

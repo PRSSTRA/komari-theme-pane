@@ -3640,7 +3640,7 @@ button:disabled + .sg-tactile-label {
   flex-shrink: 0;
   border-radius: 1.5px;
   background-color: var(--sg-subtle-fg);
-  opacity: 0.62;
+  opacity: calc(0.62 * var(--sg-dot-intro, 1));
 }
 
 /* Hide the fallback DOM square while Canvas draws dot, halo, and slats in one synced frame. */
@@ -3651,9 +3651,6 @@ button:disabled + .sg-tactile-label {
 
 @starting-style {
   #global-loader:not([data-startup-pending] > *) {
-    opacity: 0;
-  }
-  #global-loader:not([data-startup-pending] > *) .sg-loading-state {
     opacity: 0;
   }
 }
@@ -3754,11 +3751,15 @@ button:disabled + .sg-tactile-label {
   letter-spacing: -0.01em;
   color: var(--muted-foreground);
   white-space: nowrap;
-  opacity: 1;
+  opacity: var(--sg-label-intro, 1);
   transform: translateY(0);
   transition:
     opacity 120ms ease,
     transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#global-loader .sg-loading-state[data-intro-active="true"] .sg-loading-label:not([data-swapping]) {
+  transition: none;
 }
 
 .sg-loading-label[data-swapping="out"] {
@@ -3792,10 +3793,11 @@ button:disabled + .sg-tactile-label {
     transform: none;
     transition: opacity 100ms ease-out;
   }
-  @starting-style {
-    #global-loader .sg-loading-state {
-      transform: none;
-    }
+  #global-loader .sg-loading-state:not([data-canvas-active="true"]) .sg-loading-dot {
+    opacity: 0.62;
+  }
+  #global-loader .sg-loading-label:not([data-swapping]) {
+    opacity: 1;
   }
   .sg-probe-dot[data-pulse="true"],
   .sg-probe-refresh-spin {
@@ -3824,5 +3826,8 @@ button:disabled + .sg-tactile-label {
   .sg-loading-label {
     color: CanvasText;
     text-shadow: none;
+  }
+  .sg-loading-label:not([data-swapping]) {
+    opacity: 1;
   }
 }

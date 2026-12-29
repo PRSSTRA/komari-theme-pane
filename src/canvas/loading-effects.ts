@@ -2,6 +2,10 @@ import { clamp, sgSmoothstep } from './easing';
 import { SLAT_GRID, computeSlatWave, drawSlatRoundRect } from './slats';
 
 export const BREATH_PERIOD_MS = 2800;
+export const DOT_INTRO_DELAY_MS = 60;
+export const DOT_INTRO_DURATION_MS = 680;
+export const LABEL_INTRO_DELAY_MS = 140;
+export const LABEL_INTRO_DURATION_MS = 620;
 export const REDUCED_MOTION_PULSE = 0.55;
 export const DOT_SIZE = 6;
 export const DOT_RADIUS = 1.5;
@@ -29,6 +33,7 @@ export interface LoadingBreathFrame {
   readonly dotY: number;
   readonly isDark: boolean;
   readonly pulse: number;
+  readonly intro?: number;
   readonly dpr?: number;
 }
 
@@ -97,6 +102,16 @@ export function sampleBreathPulse(elapsedMs: number): number {
   const wave = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
   // Power shaping keeps the trough calm and unhurried while rising gently to peak brightness.
   return Math.pow(wave, 1.5);
+}
+
+export function sampleDotIntro(elapsedMs: number): number {
+  if (elapsedMs <= DOT_INTRO_DELAY_MS) return 0;
+  return sgSmoothstep(0, 1, (elapsedMs - DOT_INTRO_DELAY_MS) / DOT_INTRO_DURATION_MS);
+}
+
+export function sampleLabelIntro(elapsedMs: number): number {
+  if (elapsedMs <= LABEL_INTRO_DELAY_MS) return 0;
+  return sgSmoothstep(0, 1, (elapsedMs - LABEL_INTRO_DELAY_MS) / LABEL_INTRO_DURATION_MS);
 }
 
 export function interleavedGradientNoise(x: number, y: number): number {
@@ -210,8 +225,11 @@ function drawDitheredHalo(
   const drawSize = sprite.size / dpr;
   const previousSmoothing = ctx.imageSmoothingEnabled;
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(sprite.canvas, drawX, drawY, drawSize, drawSize);
-  ctx.imageSmoothingEnabled = previousSmoothing;
+  try {
+    ctx.drawImage(sprite.canvas, drawX, drawY, drawSize, drawSize);
+  } finally {
+    ctx.imageSmoothingEnabled = previousSmoothing;
+  }
   return true;
 }
 
@@ -241,8 +259,9 @@ function drawBackgroundSlats(
   frame: LoadingBreathFrame,
   palette: ThemePalette,
   pulse: number,
+  intro: number,
 ): void {
-  const reveal = Math.pow(pulse, 1.35);
+  const reveal = Math.pow(pulse, 1.35) * intro;
   if (reveal <= 0.003) return;
   const radiusX = clamp(frame.width * 0.22, 125, MAX_SLAT_RADIUS_X);
   const radiusY = clamp(frame.height * 0.22, 105, MAX_SLAT_RADIUS_Y);
@@ -288,10 +307,12 @@ export function drawLoadingBreathFrame(
 
   ctx.clearRect(frame.dotX - LOADING_HALF_WIDTH, frame.dotY - LOADING_HALF_HEIGHT,
     LOADING_HALF_WIDTH * 2, LOADING_HALF_HEIGHT * 2);
-  drawBackgroundSlats(ctx, frame, palette, pulse);
+  const intro = frame.intro === undefined ? 1 : clamp(frame.intro, 0, 1);
+  if (intro <= 0.001) return;
+  drawBackgroundSlats(ctx, frame, palette, pulse, intro);
 
-  const innerAlpha = lerp(palette.innerMinAlpha, palette.innerMaxAlpha, pulse);
-  const outerAlpha = lerp(palette.outerMinAlpha, palette.outerMaxAlpha, pulse);
+  const innerAlpha = lerp(palette.innerMinAlpha, palette.innerMaxAlpha, pulse) * intro;
+  const outerAlpha = lerp(palette.outerMinAlpha, palette.outerMaxAlpha, pulse) * intro;
   if (!drawDitheredHalo(ctx, frame, palette, innerAlpha, outerAlpha, dpr)) {
     drawFallbackHalo(ctx, frame, palette, innerAlpha, outerAlpha);
   }
@@ -299,7 +320,7 @@ export function drawLoadingBreathFrame(
   const red = Math.round(lerp(palette.dotDim[0], palette.dotPeak[0], pulse));
   const green = Math.round(lerp(palette.dotDim[1], palette.dotPeak[1], pulse));
   const blue = Math.round(lerp(palette.dotDim[2], palette.dotPeak[2], pulse));
-  const dotAlpha = lerp(palette.dotDimAlpha, palette.dotPeakAlpha, pulse);
+  const dotAlpha = lerp(palette.dotDimAlpha, palette.dotPeakAlpha, pulse) * intro;
   drawSlatRoundRect(ctx, frame.dotX - DOT_SIZE * 0.5, frame.dotY - DOT_SIZE * 0.5, DOT_SIZE, DOT_SIZE, DOT_RADIUS);
   ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${dotAlpha.toFixed(3)})`;
   ctx.fill();
