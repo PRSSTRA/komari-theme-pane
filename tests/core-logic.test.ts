@@ -75,6 +75,7 @@ describe('preferences', () => {
     expect(pickDisplayPreferences({
       view: 'cards',
       card_density: 'standard',
+      map_scale: '250',
       refresh_interval: 61,
       show_tags: 'yes',
       show_pricing: true,

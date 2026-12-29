@@ -1,6 +1,8 @@
 import { clamp, sgSmoothstep } from './easing';
 import { sampleWorldLand } from '../data/world-mask';
 
+export const WORLD_MAP_ASPECT = 1024 / 473;
+
 export const PATTERN_WAVES = {
   spacing: 5,
   markSize: 0.95,
@@ -239,15 +241,14 @@ export function ensurePatternWavesField(
   const key = `${Math.round(width)}x${Math.round(height)}:${isLight ? 'L' : 'D'}:${showTerminator ? 'T' : 'F'}:${minuteBucket}${insetKey}`;
   if (cachedField?.key === key) return cachedField;
 
-  const mapAspect = 1024 / 473;
   const padX = inset?.x ?? 0;
   const padTop = inset?.top ?? 0;
   const padBottom = inset?.bottom ?? 0;
   const availW = Math.max(1, width - padX * 2);
   const availH = Math.max(1, height - padTop - padBottom);
   const viewAspect = availW / availH;
-  const mapH = viewAspect > mapAspect ? availH : availW / mapAspect;
-  const mapW = viewAspect > mapAspect ? availH * mapAspect : availW;
+  const mapH = viewAspect > WORLD_MAP_ASPECT ? availH : availW / WORLD_MAP_ASPECT;
+  const mapW = viewAspect > WORLD_MAP_ASPECT ? availH * WORLD_MAP_ASPECT : availW;
   const mapX = (width - mapW) * 0.5;
   const mapY = padTop + (availH - mapH) * 0.5;
   const pitch = inset?.pitch ?? PATTERN_WAVES.spacing;

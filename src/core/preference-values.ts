@@ -1,4 +1,6 @@
 export const DEFAULT_REFRESH_SECONDS = 2, MIN_REFRESH_SECONDS = 1, MAX_REFRESH_SECONDS = 60;
+export const MAP_SCALES = ['75', '100', '125', '150', '175', '200'] as const;
+export type MapScale = typeof MAP_SCALES[number];
 
 export function normalizeRefreshInterval(value: unknown): number;
 export function normalizeRefreshInterval<T>(value: unknown, fallback: T): number | T;

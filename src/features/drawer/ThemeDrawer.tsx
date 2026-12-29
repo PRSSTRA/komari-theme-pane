@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { bilingual, t } from '../../core/i18n';
 import { pinSaveFailure, saveFeaturedNodes } from '../../core/featured-nodes';
 import { writePreferences } from '../../core/preferences';
+import { MAP_SCALES, type MapScale } from '../../core/preference-values';
 import {
   appearance, captureThemeSettingsWrite, displayOverrides, effectiveSettings, lang, loggedIn, mobileAppMode, nodes,
   setAppearance, setDisplayPreferences, siteSettings,
@@ -139,9 +140,10 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
                 <CardLabel icon="globe" id="drawer-map-label">{t(locale, 'mapTitle')}</CardLabel>
                 <PreferenceSwitch field="show_world_map" labelId="drawer-map-label" />
               </div>
-              <div id="drawer-map-subopts" class={`mt-3 space-y-3 transition-opacity duration-200${settings.show_world_map ? '' : ' pointer-events-none opacity-45'}`}>
+              <div id="drawer-map-subopts" inert={!settings.show_world_map} class={`mt-3 space-y-3 transition-opacity duration-200${settings.show_world_map ? '' : ' pointer-events-none opacity-45'}`}>
                 <Choices labelId="drawer-map-overlap-label" label={text('同区策略', 'Overlap Strategy')} optionAttribute="data-overlap"
                   selected={mapOverlapMode} options={[['cluster', text('聚合', 'Cluster')], ['spread', text('微散开', 'Spread')]]} onSelect={setOverlap} />
+                <MapScaleSlider label={text('地图大小', 'Map Size')} value={settings.map_scale} />
                 <div class={ROW}>
                   <span id="drawer-terminator-label" class="text-muted-foreground">{text('地图昼夜晨昏线', 'Solar Terminator')}</span>
                   <PreferenceSwitch field="show_solar_terminator" labelId="drawer-terminator-label" />
@@ -194,6 +196,23 @@ type BooleanField = { [K in keyof DisplayPreferences]: DisplayPreferences[K] ext
 function PreferenceSwitch({ field, labelId, id }: { field: BooleanField; labelId: string; id?: string }) {
   return <GlassSwitch id={id} data-sw={field} checked={effectiveSettings.value[field]} aria-labelledby={labelId}
     onCheckedChange={(checked) => setDisplayPreferences({ [field]: checked })} />;
+}
+
+function MapScaleSlider({ label, value }: { label: string; value: MapScale }) {
+  const position = MAP_SCALES.indexOf(value) / (MAP_SCALES.length - 1);
+  return <div class="space-y-2">
+    <label for="drawer-map-scale" class="block text-[11px] text-muted-foreground">{label}</label>
+    <div data-slot="tabs-list" data-variant="default" class="sg-map-scale grid h-8 items-center rounded-lg bg-muted">
+      <div aria-hidden="true" class="flex justify-between text-muted-foreground">
+        {MAP_SCALES.map((scale) => <span key={scale} class={`size-1 rounded-full bg-current ${scale === value ? 'invisible' : 'opacity-60'}`} />)}
+      </div>
+      <span aria-hidden="true" data-slot="tabs-trigger" data-active="true" style={{ '--position': position }}
+        class="grid h-full place-items-center border text-xs font-medium text-foreground tabular-nums">{value}%</span>
+      <input id="drawer-map-scale" type="range" min={MAP_SCALES[0]} max={MAP_SCALES.at(-1)} step={25}
+        value={value} aria-valuetext={`${value}%`} class="h-8 w-full min-w-0 cursor-pointer appearance-none opacity-0"
+        onInput={(event) => setDisplayPreferences({ map_scale: event.currentTarget.value as MapScale })} />
+    </div>
+  </div>;
 }
 
 function Choices<Value extends string>({ id, labelId, label, optionAttribute, selected, options, onSelect }: {

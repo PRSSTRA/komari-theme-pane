@@ -536,6 +536,22 @@ describe('ThemeDrawer', () => {
     expect(drawerProps.onMapOverlapModeChange).toHaveBeenLastCalledWith('cluster');
   });
 
+  it('keeps the original and maximum map sizes locally and restores the recommended size', () => {
+    render(<ThemeDrawer {...drawerProps} />);
+    const slider = screen.getByRole('slider', { name: '地图大小' });
+    for (const scale of ['75', '125', '200']) {
+      fireEvent.input(slider, { target: { value: scale } });
+      expect(slider.getAttribute('aria-valuetext')).toBe(`${scale}%`);
+      expect(screen.getAllByText(/^\d+%$/).map((item) => item.textContent)).toEqual([`${scale}%`]);
+      expect(effectiveSettings.value.map_scale).toBe(scale);
+      expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? '{}').displayOverrides.map_scale).toBe(scale);
+    }
+    fireEvent.click(screen.getByText('恢复站点默认'));
+    expect(effectiveSettings.value.map_scale).toBe('100');
+    fireEvent.click(screen.getByRole('switch', { name: '全球节点分布' }));
+    expect(slider.getAttribute('aria-valuetext')).toBe('100%');
+  });
+
   it('does not render the removed loading effect selector, refresh interval control, or narrow overview merge switch', () => {
     loggedIn.value = true;
     const desktop = render(<ThemeDrawer {...drawerProps} />);

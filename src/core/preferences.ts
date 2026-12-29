@@ -6,7 +6,7 @@ import type {
   RawThemeSettings,
   SiteManagedSettings,
 } from './types';
-import { DEFAULT_REFRESH_SECONDS, normalizeRefreshInterval } from './preference-values';
+import { DEFAULT_REFRESH_SECONDS, MAP_SCALES, normalizeRefreshInterval } from './preference-values';
 
 export const PREFERENCES_KEY = 'komari-pane-preferences';
 export const REFRESH_PRESET_SECONDS = [1, 2, 5, 10, 0] as const;
@@ -18,6 +18,7 @@ export const DEFAULT_PREFERENCES: Readonly<DisplayPreferences> = {
   show_summary_bar: true,
   show_event_feed: true,
   show_world_map: true,
+  map_scale: '100',
   show_map_clock: true,
   show_solar_terminator: true,
   show_offline_first: true,
@@ -96,6 +97,8 @@ export function pickDisplayPreferences(settings: unknown): DisplayPreferenceOver
   const values = settings as StoredPreferences;
   const result: DisplayPreferenceOverrides = {};
   if (values.view === 'card' || values.view === 'table') result.view = values.view;
+  const scale = MAP_SCALES.find((value) => value === values.map_scale);
+  if (scale) result.map_scale = scale;
   if (values.card_density === 'compact' || values.card_density === 'comfortable' || values.card_density === 'roomy') {
     result.card_density = values.card_density;
   }

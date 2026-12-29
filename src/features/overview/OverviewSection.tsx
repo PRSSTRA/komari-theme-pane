@@ -44,6 +44,7 @@ export function OverviewSection({
             lang={currentLang}
             viewportMode="atlas"
             underNavbar
+            mapScale={settings.map_scale}
             hasBottomOverlay={showSummary}
             showSolarTerminator={settings.show_solar_terminator}
             mobileAppMode={mobileAppMode.value}

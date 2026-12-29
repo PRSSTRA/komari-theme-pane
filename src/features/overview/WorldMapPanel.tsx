@@ -1,4 +1,7 @@
 import type { LangCode, MapOverlapMode, NormalizedNode, ResolvedTheme } from '../../core/types';
+import type { MapScale } from '../../core/preference-values';
+import { clamp } from '../../canvas/easing';
+import { WORLD_MAP_ASPECT } from '../../canvas/world-map-field';
 import { bilingual, t } from '../../core/i18n';
 import { activePopover } from '../../core/store';
 import {
@@ -24,6 +27,7 @@ interface WorldMapPanelProps {
   readonly showSolarTerminator: boolean;
   readonly mobileAppMode?: boolean;
   readonly viewportMode?: WorldMapViewportMode;
+  readonly mapScale?: MapScale;
   readonly underNavbar?: boolean;
   readonly hasBottomOverlay?: boolean;
   readonly onSelectNode: (uuid: string, invoker: HTMLElement) => void;
@@ -64,13 +68,30 @@ function trackedClusters(
 }
 
 
+function atlasLayout(width: number, scale: MapScale, underNav: boolean, mobile: boolean, overlay: boolean) {
+  const inset = width <= 639
+    ? { top: underNav ? (mobile ? 62 : 52) : 12, bottom: 8, x: 2, pitch: width <= 460 ? 4.5 : 5 }
+    : width <= 1023
+      ? { top: underNav ? 52 : 16, bottom: overlay ? 28 : 16, x: 12 }
+      : { top: underNav ? 52 : 20, bottom: overlay ? 32 : 20, x: 36 };
+  const base = width <= 639 ? clamp(width * 0.56, 212, 260) : clamp(width * 0.3, 296, 356);
+  const original = Math.min(base - inset.top - inset.bottom, (width - 2 * inset.x) / WORLD_MAP_ASPECT);
+  const height = scale === '75' ? original : original * 1.25 * Number(scale) / 100;
+  return {
+    inset,
+    height: base + height - original,
+    width: Math.max(width, height * WORLD_MAP_ASPECT + 2 * inset.x),
+  };
+}
+
 export function WorldMapPanel({
   nodes, filteredNodeIds, overlapMode, theme, lang, showSolarTerminator,
-  mobileAppMode = false, viewportMode = 'grid', underNavbar = false,
+  mobileAppMode = false, viewportMode = 'grid', mapScale = '100', underNavbar = false,
   hasBottomOverlay = false, onSelectNode,
 }: WorldMapPanelProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const keyboardRef = useRef<HTMLButtonElement>(null);
   const hitsRef = useRef<readonly MapHit[]>([]);
@@ -78,6 +99,10 @@ export function WorldMapPanel({
   const rafRef = useRef(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [resizeVersion, setResizeVersion] = useState(0);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const atlas = useMemo(() => viewportMode === 'atlas' && viewportWidth
+    ? atlasLayout(viewportWidth, mapScale, underNavbar, mobileAppMode, hasBottomOverlay) : null,
+  [viewportMode, viewportWidth, mapScale, underNavbar, mobileAppMode, hasBottomOverlay]);
   const [positionVersion, setPositionVersion] = useState(0);
   const [keyboardNodeId, setKeyboardNodeId] = useState<string | null>(null);
   const [keyboardFocused, setKeyboardFocused] = useState(false);
@@ -117,10 +142,14 @@ export function WorldMapPanel({
     return () => window.clearInterval(interval);
   }, [showSolarTerminator]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
-    const bumpResize = (): void => setResizeVersion((value) => value + 1);
+    const bumpResize = (): void => {
+      setViewportWidth(viewport.clientWidth);
+      setResizeVersion((value) => value + 1);
+    };
+    setViewportWidth(viewport.clientWidth);
     const bumpPosition = (): void => setPositionVersion((value) => value + 1);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(bumpResize);
     observer?.observe(viewport);
@@ -132,6 +161,11 @@ export function WorldMapPanel({
       window.removeEventListener('scroll', bumpPosition, true);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    if (scroll && atlas) scroll.scrollLeft = (atlas.width - viewportWidth) / 2;
+  }, [atlas, viewportWidth]);
 
   useLayoutEffect(() => {
     if (!selection || selectedClusters.length === 0) return;
@@ -173,13 +207,6 @@ export function WorldMapPanel({
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
       context.clearRect(0, 0, rect.width, rect.height);
       const isAtlas = viewportMode === 'atlas';
-      const atlasInset = isAtlas
-        ? rect.width <= 639
-          ? { top: underNavbar ? (mobileAppMode ? 62 : 52) : 12, bottom: 8, x: 2, pitch: rect.width <= 460 ? 4.5 : 5 }
-          : rect.width <= 1023
-            ? { top: underNavbar ? 52 : 16, bottom: hasBottomOverlay ? 28 : 16, x: 12 }
-            : { top: underNavbar ? 52 : 20, bottom: hasBottomOverlay ? 32 : 20, x: 36 }
-        : undefined;
       hitsRef.current = renderWorldMap(context, {
         width: rect.width,
         height: rect.height,
@@ -191,16 +218,23 @@ export function WorldMapPanel({
         keyboardKey: keyboardFocused ? keyboardCluster?.key : null,
         nowMs: Date.now(),
         edgeFade: isAtlas,
-        atlasInset,
+        atlasInset: atlas?.inset,
       });
+      const scroll = scrollRef.current;
+      if (scroll && keyboardFocused) {
+        const hit = hitsRef.current.find((item) => item.cluster.key === keyboardCluster?.key);
+        if (hit && (hit.cx < scroll.scrollLeft + 12 || hit.cx > scroll.scrollLeft + scroll.clientWidth - 12)) {
+          scroll.scrollLeft = hit.cx - scroll.clientWidth / 2;
+        }
+      }
       setPositionVersion((value) => value + 1);
     });
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = 0;
     };
-  }, [clusters, hasBottomOverlay, keyboardCluster?.key, keyboardFocused, minuteBucket,
-    mobileAppMode, overlapMode, resizeVersion, selectedKeys, showSolarTerminator, theme, underNavbar, viewportMode]);
+  }, [atlas, clusters, keyboardCluster?.key, keyboardFocused, minuteBucket,
+    overlapMode, resizeVersion, selectedKeys, showSolarTerminator, theme, viewportMode]);
 
 
   useLayoutEffect(() => {
@@ -218,8 +252,8 @@ export function WorldMapPanel({
     if (!anchor) return;
     const width = viewport.clientWidth;
     const height = viewport.clientHeight;
-    const x = anchor.xPct * width / 100;
-    const y = anchor.yPct * height / 100;
+    const x = anchor.xPct * (atlas?.width ?? width) / 100 - (scrollRef.current?.scrollLeft ?? 0);
+    const y = anchor.yPct * (atlas?.height ?? height) / 100;
     const gap = 12;
     const pad = 8;
     const nav = underNavbar
@@ -231,7 +265,7 @@ export function WorldMapPanel({
     const topPad = Math.max(pad, Math.ceil(navOverlap) + pad);
     const tipWidth = tooltip.offsetWidth;
     const tipHeight = tooltip.offsetHeight;
-    let left = anchor.xPct > 58 ? x - tipWidth - gap : x + gap;
+    let left = x > width * 0.58 ? x - tipWidth - gap : x + gap;
     if (left < pad) left = x + gap;
     left = Math.max(pad, Math.min(left, width - tipWidth - pad));
     const desktopAtlas = viewportMode === 'atlas' && width >= 640;
@@ -243,7 +277,7 @@ export function WorldMapPanel({
     top = Math.max(topPad, Math.min(top, maxTop));
     tooltip.style.left = `${Math.round(left)}px`;
     tooltip.style.top = `${Math.round(top)}px`;
-  }, [hasBottomOverlay, positionVersion, selectedClusters, selection, underNavbar, viewportMode]);
+  }, [atlas, hasBottomOverlay, positionVersion, selectedClusters, selection, underNavbar, viewportMode]);
 
   const tooltipInteractive = Boolean(selection
     && (selection.interactive || selection.pinned || selection.keyboard));
@@ -293,6 +327,10 @@ export function WorldMapPanel({
     onPointerMove={interaction.onCanvasPointerMove}
     onPointerLeave={interaction.onCanvasPointerLeave}
     onClick={supportsNativeTactileSwitch() ? undefined : interaction.onCanvasClick}/>;
+  const surface = supportsNativeTactileSwitch() ? <label class="absolute inset-0 block" onClick={interaction.onCanvasClick}>
+    {canvas}
+    <input {...NATIVE_SWITCH_PROPS} class="sg-tactile-switch" type="checkbox" tabIndex={-1} aria-hidden="true"/>
+  </label> : canvas;
 
   const isAtlas = viewportMode === 'atlas';
   const viewportClass = isAtlas ? 'sg-atlas-viewport relative w-full'
@@ -322,10 +360,9 @@ export function WorldMapPanel({
     </div>}
     <div id="map-viewport" ref={viewportRef} data-viewport-mode={viewportMode} class={viewportClass}
       style={viewportMode === 'grid' ? { aspectRatio: '1024 / 473', maxHeight: '400px' } : undefined}>
-      {supportsNativeTactileSwitch() ? <label class="absolute inset-0 block" onClick={interaction.onCanvasClick}>
-        {canvas}
-        <input {...NATIVE_SWITCH_PROPS} class="sg-tactile-switch" type="checkbox" tabIndex={-1} aria-hidden="true"/>
-      </label> : canvas}
+      {isAtlas ? <div ref={scrollRef} class="sg-scroll-thin overflow-x-auto overscroll-x-contain">
+        <div class="relative" style={{ width: atlas?.width, height: atlas?.height }}>{surface}</div>
+      </div> : surface}
       <button id="map-keyboard-target" ref={keyboardRef} type="button" hidden={clusters.length === 0}
         class={`sg-map-keyboard bg-popover rounded-lg ${isAtlas ? (underNavbar ? 'top-14 left-1/2 -translate-x-1/2 z-30' : 'top-2 left-1/2 -translate-x-1/2 z-30') : 'bottom-2 left-2 z-10'}`}
         aria-labelledby="world-map-title map-keyboard-label" aria-describedby="map-keyboard-help"

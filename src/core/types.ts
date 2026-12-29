@@ -1,3 +1,5 @@
+import type { MapScale } from './preference-values';
+
 export type AppearanceMode = 'dark' | 'light' | 'system';
 export type ResolvedTheme = 'dark' | 'light';
 export type LangCode = 'zh-CN' | 'en';
@@ -20,6 +22,7 @@ export interface DisplayPreferences {
   show_summary_bar: boolean;
   show_event_feed: boolean;
   show_world_map: boolean;
+  map_scale: MapScale;
   show_map_clock: boolean;
   show_solar_terminator: boolean;
   show_offline_first: boolean;
