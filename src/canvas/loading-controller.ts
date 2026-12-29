@@ -1,4 +1,6 @@
 import {
+  LOADING_HALF_WIDTH,
+  LOADING_HALF_HEIGHT,
   REDUCED_MOTION_PULSE,
   drawLoadingBreathFrame,
   sampleBreathPulse,
@@ -29,29 +31,45 @@ function createCanvasAnimator(
   let active = false;
   let origin = performance.now();
   const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
+  const forced = window.matchMedia?.('(forced-colors: active)') ?? null;
+  let left = NaN, top = NaN, scale = 0;
 
   const draw = (now = performance.now()): void => {
+    if (forced?.matches) {
+      state.removeAttribute('data-canvas-active');
+      return;
+    }
     const overlayRect = overlay.getBoundingClientRect();
     const { width, height } = overlayRect;
     if (width < 10 || height < 10) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const pixelWidth = Math.round(width * dpr);
-    const pixelHeight = Math.round(height * dpr);
-    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    const dotRect = dot.getBoundingClientRect();
+    const dotX = dotRect.width > 0 ? dotRect.left - overlayRect.left + dotRect.width * 0.5 : width * 0.5;
+    const dotY = dotRect.height > 0 ? dotRect.top - overlayRect.top + dotRect.height * 0.5 : height * 0.5 - 14;
+    const x = Math.max(0, Math.floor((dotX - LOADING_HALF_WIDTH) * dpr));
+    const y = Math.max(0, Math.floor((dotY - LOADING_HALF_HEIGHT) * dpr));
+    const pixelWidth = Math.min(Math.round(width * dpr), Math.ceil((dotX + LOADING_HALF_WIDTH) * dpr)) - x;
+    const pixelHeight = Math.min(Math.round(height * dpr), Math.ceil((dotY + LOADING_HALF_HEIGHT) * dpr)) - y;
+    if (pixelWidth <= 0 || pixelHeight <= 0) return;
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight || scale !== dpr) {
       canvas.width = pixelWidth;
       canvas.height = pixelHeight;
+      canvas.style.width = `${pixelWidth / dpr}px`;
+      canvas.style.height = `${pixelHeight / dpr}px`;
+    }
+    if (left !== x || top !== y || scale !== dpr) {
+      canvas.style.left = `${x / dpr}px`;
+      canvas.style.top = `${y / dpr}px`;
+      left = x;
+      top = y;
+      scale = dpr;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       state.removeAttribute('data-canvas-active');
       return;
     }
-    // Hide the fallback DOM square once Canvas paints dot, halo, and slats in one synced frame.
-    state.dataset.canvasActive = 'true';
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const dotRect = dot.getBoundingClientRect();
-    const dotX = dotRect.width > 0 ? dotRect.left - overlayRect.left + dotRect.width * 0.5 : width * 0.5;
-    const dotY = dotRect.height > 0 ? dotRect.top - overlayRect.top + dotRect.height * 0.5 : height * 0.5 - 14;
+    ctx.setTransform(dpr, 0, 0, dpr, -x, -y);
     const pulse = motion?.matches ? REDUCED_MOTION_PULSE : sampleBreathPulse(Math.max(0, now - origin));
     drawLoadingBreathFrame(ctx, {
       width,
@@ -62,10 +80,11 @@ function createCanvasAnimator(
       pulse,
       dpr,
     });
+    state.dataset.canvasActive = 'true';
   };
 
   const tick = (now: number): void => {
-    if (!active || motion?.matches) {
+    if (!active || motion?.matches || forced?.matches) {
       frameId = null;
       return;
     }
@@ -84,7 +103,7 @@ function createCanvasAnimator(
     active = true;
     if (reset) origin = performance.now();
     draw();
-    if (!motion?.matches) frameId = requestAnimationFrame(tick);
+    if (!motion?.matches && !forced?.matches) frameId = requestAnimationFrame(tick);
   };
 
   const redraw = (): void => {
@@ -99,6 +118,7 @@ function createCanvasAnimator(
     if (active) start(false);
   };
   motion?.addEventListener('change', syncMotion);
+  forced?.addEventListener('change', syncMotion);
 
   return {
     start,
@@ -111,6 +131,7 @@ function createCanvasAnimator(
       resizeObserver?.disconnect();
       themeObserver?.disconnect();
       motion?.removeEventListener('change', syncMotion);
+      forced?.removeEventListener('change', syncMotion);
     },
   };
 }

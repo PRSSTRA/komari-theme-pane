@@ -58,7 +58,7 @@ export function attachSheetSwipeDismiss(
     ));
   const nativeInputTarget = (target: EventTarget | null): boolean =>
     target instanceof Element && Boolean(target.closest(
-      "input[type='range'], select, textarea, [role='slider']",
+      "input[type='range'], select, textarea, [role='slider'], .sg-detail-remark",
     ));
 
   const collectScrollAncestors = (target: EventTarget | null, root: HTMLElement): HTMLElement[] => {

@@ -606,6 +606,31 @@ describe('Plan B display options, densities, and node states', () => {
     expect(caps).toEqual(['3.4/8G', '68/160G']);
   });
 
+  it('distinguishes missing quota readings from zero and known usage in cards and rows', () => {
+    const props = {
+      nodes: [
+        makeNode({ uuid: 'missing', quotaKnown: false, trafficUsedTB: 0 }),
+        makeNode({ uuid: 'zero', quotaKnown: true, trafficUsedTB: 0 }),
+        makeNode({ uuid: 'known', quotaKnown: true, trafficUsedTB: 0.4 }),
+      ],
+      settings, featuredNodes: [], loggedIn: false, lang: 'en' as const, onOpenDetail: () => {},
+    };
+    for (const View of [NodeCardGrid, NodeTableView]) {
+      const view = render(<View {...props} />);
+      const quota = (id: string) => view.container.querySelector(`[data-node="${id}"] :is(.sg-card-quota, .sg-list-cell-quota)`)!;
+      const missing = quota('missing');
+      expect(missing.textContent).toContain('—');
+      expect(missing.textContent).toMatch(/1(?:\.0)?\s*T/);
+      expect(missing.textContent).not.toContain('0%');
+      expect(missing.querySelector('[role="progressbar"], [aria-valuenow], [data-slot="progress-indicator"]')).toBeNull();
+      expect(quota('zero').textContent).toContain('0.00');
+      expect(quota('zero').querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0');
+      expect(quota('known').textContent).toContain('0.40');
+      expect(quota('known').querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('40');
+      view.unmount();
+    }
+  });
+
   it('renders offline zero-width bars, high-load amber state, and wide-row list dynamic columns', () => {
     const offline = makeNode({ uuid: 'off', name: 'Toronto', online: false, trafficLimitTB: 0 });
     const hot = makeNode({ uuid: 'hot', name: 'HK Hot', online: true, cpu: 92.4, tags: ['cmi', 'bgp', 'edge', 'vip'] });

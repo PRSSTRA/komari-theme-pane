@@ -1,27 +1,14 @@
 import { liveNetworkWindowSize } from '../core/live-network';
 
-function isTrackVariant(cell: HTMLElement | null): boolean {
-  const variant = cell?.dataset.networkVariant;
-  return variant === 'atlas' || variant === 'hero';
-}
-
-function atlasTrackElement(cell: HTMLElement | null): HTMLElement | null {
-  if (!isTrackVariant(cell)) return null;
-  return cell!.querySelector<HTMLElement>('[data-network-track-stage="up"]')
-    ?? cell!.querySelector<HTMLElement>('[data-network-track-stage]');
-}
-
 export function liveNetworkWindowForLayout(document: Document, chartWidth: number): number {
   const stage = document.getElementById('sg-stage');
   const cell = document.getElementById('network-traffic-cell');
   let overviewWidth: number | undefined;
   if (stage?.dataset.mobileApp === 'true' && stage.dataset.mobileOverview === 'tab') {
     overviewWidth = document.getElementById('hero-stage')?.clientWidth;
-  } else if (isTrackVariant(cell)) {
-    const trackWidth = atlasTrackElement(cell)?.offsetWidth ?? 0;
-    overviewWidth = trackWidth >= 60 ? trackWidth : undefined;
   } else {
-    overviewWidth = cell?.offsetWidth;
+    const trackWidth = cell?.querySelector<HTMLElement>('[data-network-track-stage="up"]')?.offsetWidth ?? 0;
+    overviewWidth = trackWidth >= 60 ? trackWidth : undefined;
   }
   return liveNetworkWindowSize(overviewWidth || chartWidth);
 }
@@ -33,8 +20,7 @@ export function observeLiveNetworkLayout(host: HTMLElement, observer: ResizeObse
   const overview = document.getElementById('overview-hero');
   let observed: HTMLElement | null = null;
   const observeTarget = () => {
-    const cell = document.getElementById('network-traffic-cell');
-    const next = atlasTrackElement(cell) ?? cell;
+    const next = document.querySelector<HTMLElement>('#network-traffic-cell [data-network-track-stage="up"]');
     if (observed === next) return;
     if (observed && observed !== host) observer?.unobserve(observed);
     observed = next;

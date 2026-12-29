@@ -106,9 +106,9 @@ describe('source design-contract gate', () => {
     const root = createFixture();
     fs.writeFileSync(
       path.join(root, 'src', 'contract-probe.ts'),
-      'export function fadeNetworkSlats(ctx: CanvasRenderingContext2D): void { ctx.save(); ctx.restore(); }\n',
+      'export function fadeNetworkAtlas(ctx: CanvasRenderingContext2D): void { ctx.save(); ctx.restore(); }\n',
     );
-    expectGateFailure(runGate(root), /fadeNetworkSlats must resolve to a local function body/);
+    expectGateFailure(runGate(root), /fadeNetworkAtlas must resolve to a local function body/);
   });
 
   it('rejects a native dialog without closedby="any"', () => {

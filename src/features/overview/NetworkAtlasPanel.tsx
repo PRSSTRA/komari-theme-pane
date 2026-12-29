@@ -26,7 +26,6 @@ export interface NetworkAtlasPanelProps {
   readonly frames: readonly LiveNetworkFrame[];
   readonly theme: ResolvedTheme;
   readonly lang: LangCode;
-  readonly class?: string;
 }
 
 interface AtlasTooltip {
@@ -88,7 +87,6 @@ export function NetworkAtlasPanel({
   frames,
   theme,
   lang,
-  class: className,
 }: NetworkAtlasPanelProps) {
   const detail = mode === 'detail';
   const hero = mode === 'hero';
@@ -294,11 +292,11 @@ export function NetworkAtlasPanel({
   return (
     <div id={detail ? 'detail-net-cell' : 'summary-bar'} ref={hostRef}
       data-slot={detail ? undefined : 'panel'} data-network-variant={variantAttr}
-      class={className ?? (detail
+      class={detail
         ? 'glass-panel sg-net-atlas sg-net-detail relative flex min-h-[320px] flex-col overflow-hidden rounded-lg'
         : hero
           ? 'sg-net-atlas sg-net-hero relative flex min-w-0 flex-col overflow-hidden'
-          : 'glass-panel sg-net-atlas relative flex min-w-0 flex-col overflow-hidden rounded-lg')}>
+          : 'glass-panel sg-net-atlas relative flex min-w-0 flex-col overflow-hidden rounded-lg'}>
       <canvas id={detail ? 'detail-net-canvas' : 'net-slats-canvas'} ref={canvasRef}
         class="sg-net-canvas sg-net-track-canvas absolute inset-0"
         role={detail ? undefined : 'img'} aria-hidden={detail ? 'true' : undefined}

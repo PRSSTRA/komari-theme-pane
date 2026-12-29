@@ -1,15 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LiveNetworkFrame, ResolvedTheme } from '../src/core/types';
-import {
-  drawNetworkSlats,
-  fadeNetworkSlats,
-  formatNetworkRateTick,
-  hitNetworkSlats,
-  networkColumnAtX,
-  networkTimeAxis,
-  networkValueTickTops,
-  type NetworkSlatsMeta,
-} from '../src/canvas/network-slats';
+import { formatNetworkRateTick } from '../src/canvas/network-slats';
+import { drawNetworkAtlas, layoutNetworkAtlas } from '../src/canvas/network-track';
 import {
   drawDetailSlats,
   detailPlotHeight,
@@ -54,26 +46,6 @@ function recordingContext(calls: string[] = []): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
-function networkMeta(detail = true): NetworkSlatsMeta {
-  const frames: LiveNetworkFrame[] = Array.from({ length: 24 }, (_, index) => ({
-    time: `12:00:${String(index).padStart(2, '0')}`,
-    up: index + 1,
-    down: index + 2,
-    byNode: new Map([['node-1', { up: index + 1, down: index + 2 }]]),
-  }));
-  const meta = drawNetworkSlats(recordingContext(), {
-    width: 320,
-    height: 260,
-    topClearY: 38,
-    frames,
-    theme: 'dark',
-    detail,
-    nodeId: 'node-1',
-  });
-  if (!meta) throw new Error('expected network layout');
-  return meta;
-}
-
 function buckets(count: number): HistoryBuckets {
   return {
     starts: Array.from({ length: count }, (_, index) => index),
@@ -98,17 +70,6 @@ function pingSeries(id: number, values: Array<number | null>, losses: Array<numb
 
 describe('Micro Slats destination-out fades', () => {
   for (const theme of ['dark', 'light'] satisfies ResolvedTheme[]) {
-    it(`fades network slats in strict order for ${theme}`, () => {
-      const calls: string[] = [];
-      const meta = networkMeta();
-      fadeNetworkSlats(recordingContext(calls), meta, theme);
-      expect(calls[0]).toBe('save');
-      expect(calls[1]).toBe('destination-out');
-      expect(calls.slice(2, -1)).toContain('fillEasedVignette');
-      expect(calls.slice(2, -1)).toContain('fillRect');
-      expect(calls.at(-1)).toBe('restore');
-    });
-
     it(`fades detail slats in strict order for ${theme}`, () => {
       const calls: string[] = [];
       fadeDetailSlats(recordingContext(calls), 320, 240, 24, 210, theme, {
@@ -125,8 +86,6 @@ describe('Micro Slats destination-out fades', () => {
 });
 
 describe('network and detail chart geometry', () => {
-  const miss = { direction: null, column: -1 } as const;
-
   it('keeps missing load samples as unlit gaps', () => {
     expect(loadColumnTops([50, null, 0, 100], 2, 11)).toEqual([7, 12, 12, 2]);
   });
@@ -159,49 +118,7 @@ describe('network and detail chart geometry', () => {
     expect(pingCellKind(50, 25, crest + 1, track, crest)).toBe('latency');
   });
 
-  it.each([
-    ['homepage', false],
-    ['detail', true],
-  ] as const)('rejects %s network hits outside its plot and maps valid samples', (_name, detail) => {
-    const meta = networkMeta(detail);
-    const validX = meta.hitOriginX + meta.pitchX * 3.5;
-    expect(networkColumnAtX(meta.hitOriginX - 0.01, meta)).toBe(-1);
-    expect(networkColumnAtX(meta.hitOriginX + meta.plotColumns * meta.pitchX, meta)).toBe(-1);
-    expect(hitNetworkSlats(meta.hitOriginX - 0.01, meta.upBarTopY, meta)).toEqual(miss);
-    expect(hitNetworkSlats(meta.hitOriginX + meta.plotColumns * meta.pitchX, meta.upBarTopY, meta)).toEqual(miss);
-    expect(hitNetworkSlats(validX, meta.originY - 0.01, meta)).toEqual(miss);
-    expect(hitNetworkSlats(validX, meta.upBaseLineY + 0.01, meta)).toEqual({ direction: 'up', column: 3 });
-    expect(hitNetworkSlats(validX, meta.downBaseLineY + 0.01, meta)).toEqual({ direction: 'down', column: 3 });
-    expect(hitNetworkSlats(validX, meta.downBaseLineY + meta.pitchY - meta.slatWidth + 0.01, meta)).toEqual(miss);
-    expect(hitNetworkSlats(validX, meta.upBarTopY, meta)).toEqual({ direction: 'up', column: 3 });
-    expect(hitNetworkSlats(validX, meta.downBarTopY, meta)).toEqual({ direction: 'down', column: 3 });
-  });
-
-  it('uses the current network layout to highlight the column being painted', () => {
-    const options = { width: 320, height: 320, topClearY: 50, theme: 'dark', frames: [], detail: true } as const;
-    const rest: string[] = [], stationary: string[] = [], fixed: string[] = [];
-    drawNetworkSlats(recordingContext(rest), options);
-    drawNetworkSlats(recordingContext(stationary), {
-      ...options, hover: (meta) => hitNetworkSlats(8.5, meta.upBarTopY, meta),
-    });
-    drawNetworkSlats(recordingContext(fixed), { ...options, hover: { direction: 'up', column: 1 } });
-    expect(stationary).toEqual(fixed);
-    expect(stationary).not.toEqual(rest);
-  });
-
-  it.each([false, true])('keeps both live time rows outside the lit bands (detail=%s)', (detail) => {
-    const meta = networkMeta(detail);
-    const up = networkTimeAxis(meta, 'up');
-    const down = networkTimeAxis(meta, 'down');
-    expect([up.startLabel, up.endLabel]).toEqual(['12:00:00', '12:00:23']);
-    expect([down.startLabel, down.endLabel]).toEqual(['12:00:00', '12:00:23']);
-    expect(Math.round(up.baselineY + 7) + 9).toBeLessThan(meta.downHeaderY);
-    expect(Math.round(down.baselineY + 7) + 9).toBeLessThan(meta.height);
-    expect(320 - up.rightInset).toBe(282.75);
-    expect(down.rightInset).toBe(up.rightInset);
-    const [maxTop, midTop] = networkValueTickTops(meta.upBarTopY, meta.upBarMidY, 38);
-    expect(maxTop).toBeCloseTo(43.25);
-    expect(midTop).toBeCloseTo(72.45);
+  it('formats live network axes in binary units', () => {
     expect([20 / 1024, 10 / 1024, 350, 175].map(formatNetworkRateTick))
       .toEqual(['20K', '10K', '350M', '175M']);
   });
@@ -298,10 +215,12 @@ describe('network and detail chart geometry', () => {
     const frame: LiveNetworkFrame = {
       time: '12:00:00', up: 20, down: 30, byNode: new Map([['node-1', { up: 20, down: 30 }]]),
     };
-    drawNetworkSlats(recordingContext(networkStyles), {
-      width: 320, height: 260, topClearY: 38, frames: [frame], windowFrames: 1,
-      theme: 'dark', nodeId: 'node-1',
-    });
+    const atlas = layoutNetworkAtlas({
+      width: 320, height: 260, frames: [frame], windowFrames: 1, nodeId: 'node-1',
+      upRect: { left: 16, top: 42, width: 288, height: 76 },
+      downRect: { left: 16, top: 150, width: 288, height: 76 },
+    })!;
+    drawNetworkAtlas(recordingContext(networkStyles), atlas, 'dark');
     expect(networkStyles).toContain('fillStyle:rgba(255, 255, 255, 0.22)');
 
     const loadStyles: string[] = [];

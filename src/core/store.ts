@@ -1,7 +1,7 @@
 import { batch, computed, effect, signal } from '@preact/signals';
 import { authorizedNodes, createAuthorization } from './authorization';
 import { loadDashboard as loadKomariDashboard, normalizeNodes, readFeaturedNodes, saveThemeSettings, watchTelemetry as startTelemetryWatcher, type TelemetryWatcher } from './komari';
-import { createTelemetryEventState, diffTelemetryEvents, formatEventTime } from './events';
+import { createTelemetryEventState, diffTelemetryEvents, formatEventTime, summarizeTelemetry } from './events';
 import { filterAndSortNodes } from './nodes';
 import { clearPingCapabilities, readPingTaskOrder, refreshPingCapabilities } from './ping-capability';
 import { PREFERENCES_KEY, createDefaultSiteSettings, mergeDisplayPreferences, pickDisplayPreferences, readSiteDisplayDefaults, readSiteMobileWordmarkDefault, readStoredAppearance, readStoredDisplayOverrides, readStoredLanguage, writePreferences, type DisplayPreferenceOverrides, type PreferenceStorage } from './preferences';
@@ -50,7 +50,9 @@ export const filteredNodes = computed(() => filterAndSortNodes(nodes.value, {
   showOfflineFirst: effectiveSettings.value.show_offline_first, lang: lang.value,
 }));
 let rawNodes: readonly RawNode[] = [], sourceNodes: readonly NormalizedNode[] = [];
-let eventState = createTelemetryEventState(), telemetryWatcher: TelemetryWatcher | null = null;
+const eventState = signal(createTelemetryEventState());
+export const telemetrySummary = computed(() => summarizeTelemetry(nodes.value, loggedIn.value, eventState.value.highCpuNodeIds));
+let telemetryWatcher: TelemetryWatcher | null = null;
 let router: InstanceRouter | null = null, runtimeStorage: PreferenceStorage | null = null;
 let releaseRuntime: (() => void) | undefined;
 let telemetryFactory: typeof startTelemetryWatcher = startTelemetryWatcher;
@@ -64,7 +66,7 @@ function publishNodes(): void {
 function stopTelemetry(): void { telemetryWatcher?.stop(); telemetryWatcher = null; }
 function clearPrivateData(closeRoute = selectedNodeId.value !== null || activeModal.value === 'detail'): void {
   stopTelemetry();
-  rawNodes = []; sourceNodes = []; eventState = createTelemetryEventState();
+  rawNodes = []; sourceNodes = []; eventState.value = createTelemetryEventState();
   nodesReady = false; receivedSnapshot = false;
   batch(() => {
     nodes.value = []; events.value = []; liveNetworkFrames.value = []; lastSyncAt.value = 0;
@@ -157,16 +159,16 @@ function appendNetworkFrame(at: number): void {
 }
 function startTelemetry(): void {
   if (privateSite.value || telemetryWatcher) return;
-  telemetryWatcher = telemetryFactory((snapshot: TelemetrySnapshot) => {
+  telemetryWatcher = telemetryFactory((snapshot: TelemetrySnapshot) => batch(() => {
     const previous = receivedSnapshot ? nodes.value : [];
     sourceNodes = normalizeNodes(rawNodes, snapshot, { loggedIn: true });
     publishNodes();
     const at = Date.now();
-    eventState = diffTelemetryEvents(previous, nodes.value, eventState, { loggedIn: loggedIn.value, at });
-    events.value = eventState.items;
+    eventState.value = diffTelemetryEvents(previous, nodes.value, eventState.value, { loggedIn: loggedIn.value, at });
+    events.value = eventState.value.items;
     appendNetworkFrame(at);
     receivedSnapshot = true; lastSyncAt.value = at; loading.value = false;
-  }, (status) => {
+  }), (status) => {
     connection.value = status;
     if (status === 'disconnected' || status === 'stale') loading.value = false;
   }, { intervalMs: effectiveSettings.value.refresh_interval * 1_000, pauseWhenHidden: true });
@@ -184,7 +186,7 @@ export async function bootstrap(options: StoreBootstrapOptions = {}, refreshAuth
     initializeRuntime(options);
     telemetryFactory = options.watchTelemetry ?? startTelemetryWatcher;
   }
-  eventState = createTelemetryEventState(); receivedSnapshot = false;
+  eventState.value = createTelemetryEventState(); receivedSnapshot = false;
   batch(() => {
     events.value = []; liveNetworkFrames.value = [];
     if (refreshAuth) { connection.value = 'connecting'; lastSyncAt.value = 0; }
@@ -263,8 +265,8 @@ export function signOut(): void {
   if (authChanged) clearPingCapabilities();
   loggedIn.value = false; privateSite.value = siteRequiresAuth;
   if (privateSite.value) { clearPrivateData(); return; }
-  eventState = { ...eventState, items: eventState.items.filter((item) => item.type !== 'expiring') };
-  events.value = eventState.items;
+  eventState.value = { ...eventState.value, items: eventState.value.items.filter((item) => item.type !== 'expiring') };
+  events.value = eventState.value.items;
   if (authChanged && nodesReady) refreshPingCapabilities();
   publishNodes(); startTelemetry();
 }
@@ -376,7 +378,7 @@ export function dispose(): void {
 }
 export function resetStoreForTest(): void {
   dispose();
-  currentRawSettings = {}; rawNodes = []; sourceNodes = []; eventState = createTelemetryEventState();
+  currentRawSettings = {}; rawNodes = []; sourceNodes = []; eventState.value = createTelemetryEventState();
   nodesReady = false; siteRequiresAuth = false; receivedSnapshot = false;
   runtimeStorage = null; telemetryFactory = startTelemetryWatcher;
   batch(() => {

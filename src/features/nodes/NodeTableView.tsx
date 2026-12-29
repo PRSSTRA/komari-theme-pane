@@ -9,6 +9,7 @@ import {
   toneColor,
 } from '../../core/format';
 import { formatNodeGroupsLabel, isNodeFeatured } from '../../core/nodes';
+import { quotaUsedTB } from '../../core/quota';
 import type { DisplayPreferences, LangCode, NormalizedNode } from '../../core/types';
 import { PinnedNodeBadge } from './PinnedNodeBadge';
 import { unpinFeaturedNode } from '../../core/featured-nodes';
@@ -142,7 +143,7 @@ export function NodeTableView({
               const down = formatRateParts(online ? node.netIn : 0);
               const totalUp = formatTrafficPartsGB(node.totalUpGB);
               const totalDown = formatTrafficPartsGB(node.totalDownGB);
-              const quota = formatTrafficQuota(node.trafficUsedTB, node.trafficLimitTB, lang);
+              const quota = formatTrafficQuota(quotaUsedTB(node), node.trafficLimitTB, lang);
               const hasBilling = showBilling && hasBillingInfo(node);
               const toneClass = statusToneClass(node);
               const groupLabel = formatNodeGroupsLabel(node, lang);
@@ -241,10 +242,10 @@ export function NodeTableView({
 
                   {settings.show_traffic_bar && (
                     <div role="cell" class="sg-list-cell-right sg-list-cell-quota">
-                      <div class="truncate tabular-num" style={{ color: quota.hasQuota && quota.percent >= 70 ? toneColor(quota.percent) : undefined }}>
+                      <div class="truncate tabular-num" style={{ color: quota.hasQuota && quota.percent !== undefined && quota.percent >= 70 ? toneColor(quota.percent) : undefined }}>
                         {quota.value}
                       </div>
-                      {quota.hasQuota ? (
+                      {quota.hasQuota && quota.percent !== undefined ? (
                         <div
                           role="progressbar"
                           aria-label={`${node.name} ${en ? 'quota' : '月流量'}`}
@@ -261,7 +262,7 @@ export function NodeTableView({
                           />
                         </div>
                       ) : (
-                        <div class="text-[11px] text-(--sg-subtle-fg)">{quota.unlimitedLabel}</div>
+                        <div class="text-[11px] text-(--sg-subtle-fg)">{quota.hasQuota ? '—' : quota.unlimitedLabel}</div>
                       )}
                     </div>
                   )}

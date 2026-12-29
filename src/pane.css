@@ -206,7 +206,7 @@ html[data-theme-switching="true"] *::after {
 #net-top-header .sg-panel-meta {
   translate: 0 0.115em;
 }
-#world-map-panel:lang(en) .sg-panel-meta:not(#map-clock) {
+#world-map-panel:lang(en) .sg-panel-meta {
   translate: 0 0.045em;
 }
 .sg-panel-title-icon {
@@ -721,7 +721,7 @@ dialog.sg-native-dialog::backdrop {
 #view-options-menu,
 #sort-select-menu,
 #probe-status-menu {
-  max-height: min(76dvh, calc(100dvh - 24px));
+  max-height: min(76dvh, calc(100dvh - 24px), var(--sg-menu-space, 100dvh));
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1161,41 +1161,7 @@ html:not(.dark) .sg-flag {
   z-index: 25;
 }
 .sg-net-track-canvas {
-  touch-action: pan-y;
-}
-.sg-net-axis-x {
-  pointer-events: none;
-  position: absolute;
-  inset-inline: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-left: 1rem;
-  font-size: var(--type-micro);
-  line-height: 1.2;
-  color: var(--sg-subtle-fg);
-  text-shadow: var(--sg-tick-shadow);
-}
-.sg-net-axis-y {
-  pointer-events: none;
-  position: absolute;
-  inset-inline: 0;
-  z-index: 10;
-  padding-inline: 1rem;
-  text-align: right;
-  font-size: var(--type-micro);
-  line-height: 1.2;
-  color: var(--sg-tick-fg);
-  text-shadow: var(--sg-tick-shadow);
-}
-.sg-event-row {
-  display: flex;
-  width: 100%;
-  align-items: flex-start;
-  gap: 0.5rem;
-  padding: 0.5rem;
-  text-align: left;
+  touch-action: pan-y pinch-zoom;
 }
 .sg-atlas-network-dock {
   position: relative;
@@ -2263,15 +2229,6 @@ html:not(.dark) .sg-flag {
   color: var(--foreground);
 }
 
-.sg-event-row {
-  transition: background-color 110ms ease;
-}
-@media (hover: hover) {
-  .sg-event-row:hover {
-    background-color: var(--hover-faint);
-  }
-}
-
 .sg-scroll-thin {
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
@@ -2730,7 +2687,16 @@ button:disabled + .sg-tactile-label {
 /* ---- Desktop Persistent Header & Scrollable Body for Detail Modal ---- */
 .sg-detail-sheet-head {
   flex-shrink: 0;
+  max-height: 45dvh;
+  overflow-y: auto;
   padding: 1rem 1rem 0.5rem;
+}
+.sg-detail-remark {
+  max-height: min(4lh, 15dvh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  touch-action: pan-y pinch-zoom;
 }
 .sg-detail-sheet-body {
   display: block;
@@ -3129,6 +3095,9 @@ button:disabled + .sg-tactile-label {
   }
   #sg-stage[data-mobile-app="true"] .sg-sheet-drag-head {
     touch-action: none;
+  }
+  #sg-stage[data-mobile-app="true"] .sg-detail-sheet-head .sg-sheet-drag-head {
+    touch-action: pinch-zoom;
   }
   #sg-stage[data-mobile-app="true"] .sg-mobile-only-sheet-title {
     display: block;
@@ -3738,11 +3707,8 @@ button:disabled + .sg-tactile-label {
 
 .sg-loading-canvas {
   position: absolute;
-  inset: 0;
   z-index: 0;
   display: block;
-  width: 100%;
-  height: 100%;
   pointer-events: none;
 }
 

@@ -19,6 +19,10 @@ export interface ProbeEventsSectionProps {
   readonly loggedIn: boolean;
   readonly privateSite: boolean;
   readonly connection: ConnectionStatus;
+  readonly waiting: boolean;
+  readonly alertCount: number;
+  readonly alertSeverity: 'danger' | 'warn' | null;
+  readonly incomplete: boolean;
   readonly lang: LangCode;
   readonly onFilterChange: (filter: EventFilter) => void;
   readonly onSelectEvent: (nodeId: string, invoker: HTMLElement) => void;
@@ -75,6 +79,10 @@ export function ProbeEventsSection({
   loggedIn,
   privateSite,
   connection,
+  waiting,
+  alertCount,
+  alertSeverity,
+  incomplete,
   lang,
   onFilterChange,
   onSelectEvent,
@@ -82,29 +90,31 @@ export function ProbeEventsSection({
   const eligible = privateSite ? [] : loggedIn ? events : events.filter((item) => item.type !== 'expiring');
   const alerts = getVisibleAlertEvents(events, loggedIn, privateSite);
   const visible = filter === 'alert' ? alerts : eligible;
-  const alertCount = alerts.length;
-  const alertSeverity = alerts.some((item) => item.severity === 'danger') ? 'danger' : 'warn';
   const showConnection = !privateSite && (
     connection === 'disconnected'
     || connection === 'stale'
     || (nodes.length > 0 && connection === 'connecting')
   );
-  const statusText = dashboardConnectionMessage(connection, lang, privateSite, nodes.length > 0);
+  const statusText = waiting ? bilingual(lang, '等待新数据 · 显示上次同步结果', 'Waiting for an update · Showing last synced data')
+    : dashboardConnectionMessage(connection, lang, privateSite, nodes.length > 0);
   const regionByNode = new Map(nodes.map((node) => [node.uuid, node.region]));
 
   let badgeLabel: string;
   let badgeTone: 'danger' | 'warn' | 'success' | 'muted';
-  if (alertCount > 0) {
-    badgeLabel = bilingual(lang, `${alertCount} 项异常`, `${alertCount} ${alertCount === 1 ? 'alert' : 'alerts'}`);
+  if (alertSeverity) {
+    badgeLabel = bilingual(lang, `当前 ${alertCount} 项异常`, `${alertCount} active ${alertCount === 1 ? 'alert' : 'alerts'}`);
     badgeTone = alertSeverity;
   } else if (connection === 'disconnected' || connection === 'stale') {
     badgeLabel = bilingual(lang, '连接中断', 'Disconnected');
     badgeTone = 'danger';
   } else if (connection === 'connecting') {
-    badgeLabel = bilingual(lang, '重连中', 'Reconnecting');
+    badgeLabel = waiting ? bilingual(lang, '等待更新', 'Updating') : bilingual(lang, '重连中', 'Reconnecting');
     badgeTone = 'warn';
   } else if (connection === 'paused') {
     badgeLabel = bilingual(lang, '已暂停', 'Paused');
+    badgeTone = 'muted';
+  } else if (incomplete) {
+    badgeLabel = bilingual(lang, '数据不足', 'Incomplete data');
     badgeTone = 'muted';
   } else {
     badgeLabel = bilingual(lang, '运行平稳', 'All clear');
@@ -179,24 +189,8 @@ export function ProbeEventsSection({
         </div>
       ) : !showConnection && (
         <div class="sg-probe-events-calm">
-          <span
-            class="sg-dot-6"
-            style={{
-              background: connection === 'live'
-                ? 'var(--sg-success)'
-                : connection === 'paused'
-                  ? 'var(--sg-subtle-fg)'
-                  : 'var(--sg-warn)',
-            }}
-            aria-hidden="true"
-          />
-          <span class="truncate">
-            {eligible.length > 0 && filter === 'alert'
-              ? t(lang, 'eventsEmptyAlerts')
-              : connection === 'live'
-                ? t(lang, 'eventsHealthy')
-                : statusText}
-          </span>
+          <span class="sg-dot-6" style={{ background: `var(--sg-${badgeTone === 'muted' ? 'subtle-fg' : badgeTone})` }} aria-hidden="true" />
+          <span class="truncate">{t(lang, filter === 'alert' ? 'eventsEmptyAlerts' : 'eventsEmpty')}</span>
         </div>
       )}
     </section>

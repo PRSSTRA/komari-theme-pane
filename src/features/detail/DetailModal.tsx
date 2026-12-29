@@ -241,7 +241,7 @@ export function DetailModal({
       <div ref={panelRef} id="detail-dialog" inert={!open} data-slot="dialog-content" class="km-page-instance bg-popover flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden overscroll-contain rounded-lg p-0">
         {renderedNode && <>
           <DetailHeader open={open} presentationId={presentationId} node={renderedNode} lang={lang} loggedIn={loggedIn} pinned={displayedPinned.current} onPinnedChange={changePinned} onClose={dismiss} copyLink={copyLink} />
-          <div class="sg-detail-sheet-body sg-scroll-thin">
+          <div class="sg-detail-sheet-body sg-scroll-thin" tabIndex={0} role="region" aria-labelledby="detail-title">
             <DetailKpis node={renderedNode} lang={lang} />
             <DetailHistoryCard key={renderedNode.uuid} active={open} node={renderedNode}
               tab={exitingChart?.tab ?? tab} hours={exitingChart?.hours ?? hours}

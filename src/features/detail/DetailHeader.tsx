@@ -150,7 +150,10 @@ export function DetailHeader({
           </div>
           <div id="detail-subtitle" title={subtitle} class="mt-1 truncate text-[13px] leading-[1.4] text-muted-foreground">{subtitle}</div>
           <p role="status" class="sg-text-pretty empty:hidden text-xs leading-[1.4] text-(--sg-danger)">{open && loggedIn && pinSaveFailure.value === 'detail' ? bilingual(lang, '未能保存置顶节点', 'Pinned nodes could not be saved') : ''}</p>
-          {node.public_remark && <div title={node.public_remark} class="mt-1 sg-text-pretty text-xs leading-[1.45] text-(--sg-subtle-fg)">{node.public_remark}</div>}
+          {node.public_remark && <div key={`${presentationId}:${node.uuid}`} title={node.public_remark} tabIndex={0}
+            class="sg-detail-remark sg-scroll-thin mt-1 sg-text-pretty text-xs leading-[1.45] text-(--sg-subtle-fg) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--focus-line)">
+            {node.public_remark}
+          </div>}
         </div>
         <div class="sg-detail-head-actions flex shrink-0 items-center gap-1">
           <TactileButton buttonRef={buttonRef} tactile="result" nativePulse={() => openRef.current}

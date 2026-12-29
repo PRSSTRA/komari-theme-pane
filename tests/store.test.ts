@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NormalizedNode, RawNode, RawPublicSettings, RawThemeSettings, TelemetryEventItem, TelemetrySnapshot } from '../src/core/types';
-import { createTelemetryEventState, diffTelemetryEvents } from '../src/core/events';
+import { createTelemetryEventState, diffTelemetryEvents, summarizeTelemetry } from '../src/core/events';
+import { normalizeNodes } from '../src/core/komari';
 import { buildInstancePath, copyInstanceLink, createInstanceRouter, parseInstancePath } from '../src/core/route';
 import {
   activeModal,
@@ -166,6 +167,92 @@ describe('telemetry event diff', () => {
     expect(state.items.filter((item) => item.type === 'quota')).toHaveLength(1);
     state = diffTelemetryEvents([high], [high], state, { loggedIn: false });
     expect(state.items.some((item) => item.type === 'expiring')).toBe(false);
+  });
+
+  it('keeps a CPU alert through the hysteresis band after the original alert leaves the event log', () => {
+    const high = makeNode({ cpu: 88 });
+    const initial = diffTelemetryEvents([], [high], createTelemetryEventState(), { loggedIn: false });
+    const current = { ...high, cpu: 78 };
+    const recovered = Array.from({ length: 32 }, (_, i) => makeNode({ uuid: `recovered-${i}` }));
+    const next = diffTelemetryEvents([high, ...recovered.map((node) => ({ ...node, online: false }))],
+      [current, ...recovered], initial, { loggedIn: false });
+    expect(next.items).toHaveLength(32);
+    expect(next.items.every((item) => item.type === 'online')).toBe(true);
+    expect(summarizeTelemetry([current, ...recovered], false, next.highCpuNodeIds)).toMatchObject({ alerts: 1, highLoad: 1 });
+    const settled = { ...current, cpu: 77.99 };
+    const last = diffTelemetryEvents([current], [settled], next, { loggedIn: false });
+    expect(summarizeTelemetry([settled], false, last.highCpuNodeIds)).toMatchObject({ alerts: 0, highLoad: 0 });
+  });
+
+  it('preserves each alert baseline across missing reports and partial counters until a real recovery', () => {
+    const raw = { ...RAW_NODE, traffic_limit: 100, traffic_limit_type: 'sum' };
+    let previous: NormalizedNode[] = [];
+    let state = createTelemetryEventState();
+    const emit = (report?: TelemetrySnapshot['data'][string]) => {
+      const current = normalizeNodes([raw], { online: [raw.uuid], data: report ? { [raw.uuid]: report } : {} });
+      state = diffTelemetryEvents(previous, current, state, { loggedIn: false });
+      previous = current;
+      return summarizeTelemetry(current, false, state.highCpuNodeIds);
+    };
+    expect(emit({ cpu: { usage: 88 }, network: { totalUp: 85, totalDown: 0 } }))
+      .toMatchObject({ alerts: 2, incomplete: false });
+    expect(emit()).toMatchObject({ alerts: 0, incomplete: true });
+    expect(emit({ cpu: { usage: 80 }, network: { totalUp: 0 } }))
+      .toMatchObject({ alerts: 1, highLoad: 1, incomplete: true });
+    expect(emit({ network: { totalUp: 98, totalDown: 0 } }))
+      .toMatchObject({ alerts: 1, danger: true, incomplete: true });
+    expect(emit({ cpu: { usage: 88 }, network: { totalUp: 85, totalDown: 0 } }))
+      .toMatchObject({ alerts: 2, incomplete: false });
+    expect(state.items.map((item) => item.type)).toEqual(['high_cpu', 'quota']);
+    expect(emit({ cpu: { usage: 0 }, network: { totalUp: 0, totalDown: 0 } }))
+      .toMatchObject({ alerts: 0, incomplete: false });
+    expect(state.items.map((item) => item.type)).toEqual(['recovered', 'high_cpu', 'quota']);
+    expect(emit({ cpu: { usage: 88 }, network: { totalUp: 0, totalDown: 85 } }).alerts).toBe(2);
+    expect(state.items.slice(0, 2).map((item) => item.type)).toEqual(['high_cpu', 'quota']);
+  });
+
+  it.each(['up', 'down'] as const)('only requires the selected %s counter for a directional quota', (mode) => {
+    const raw = { ...RAW_NODE, traffic_limit: 100, traffic_limit_type: mode };
+    const current = normalizeNodes([raw], snapshot({ cpu: {}, network: { [mode === 'up' ? 'totalUp' : 'totalDown']: 90 } }));
+    expect(summarizeTelemetry(current, false, new Set())).toMatchObject({ alerts: 1, incomplete: true });
+    const state = diffTelemetryEvents([], current, createTelemetryEventState(), { loggedIn: false });
+    expect(state.items.map((item) => item.type)).toEqual(['quota']);
+  });
+
+  it.each([42, false, {}])('uses the larger counter for a non-string quota mode: %j', (mode) => {
+    const raw = { ...RAW_NODE, traffic_limit: 100, traffic_limit_type: mode as unknown as string };
+    const current = normalizeNodes([raw], snapshot({ network: { totalUp: 70, totalDown: 20 } }));
+    expect(current[0]?.trafficUsedTB).toBe(70 / 1024 ** 4);
+    expect(summarizeTelemetry(current, false, new Set())).toMatchObject({ alerts: 0, incomplete: false });
+  });
+
+  it.each(['sum', 'max'] as const)('tracks known offline %s readings without emitting offline quota alerts', (mode) => {
+    const raw = { ...RAW_NODE, traffic_limit: 100, traffic_limit_type: mode };
+    let state = createTelemetryEventState();
+    let previous: NormalizedNode[] = [];
+    const emit = (online: boolean, totalUp: number, totalDown: number | undefined) => {
+      const current = normalizeNodes([raw], {
+        online: online ? [raw.uuid] : [],
+        data: { [raw.uuid]: { cpu: { usage: 1 }, network: { totalUp, totalDown } } },
+      });
+      state = diffTelemetryEvents(previous, current, state, { loggedIn: false });
+      previous = current;
+      return current[0]!;
+    };
+    emit(true, 70, 0);
+    emit(false, 90, 0);
+    const restored = emit(true, 90, 0);
+    expect(state.items.map((item) => item.type)).toEqual(['online', 'offline']);
+    expect(summarizeTelemetry([restored], false, state.highCpuNodeIds)).toMatchObject({ alerts: 1 });
+    emit(true, 70, 0);
+    expect(emit(true, 90, 0).quotaKnown).toBe(true);
+    expect(emit(false, 0, undefined).quotaKnown).toBe(false);
+    emit(true, 90, 0);
+    expect(state.items.filter((item) => item.type === 'quota')).toHaveLength(1);
+    expect(emit(false, 0, 0).quotaKnown).toBe(true);
+    expect(state.items.filter((item) => item.type === 'quota')).toHaveLength(1);
+    emit(true, 90, 0);
+    expect(state.items.filter((item) => item.type === 'quota')).toHaveLength(2);
   });
 });
 

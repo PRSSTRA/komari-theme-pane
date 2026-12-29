@@ -122,6 +122,10 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
                 </span>
               </div>
             </div>}
+            <div class={`${ROW} mt-3`}>
+              <span id="drawer-map-clock-label" class="text-muted-foreground">{text('导航栏时钟', 'Navbar Clock')}</span>
+              <PreferenceSwitch field="show_map_clock" labelId="drawer-map-clock-label" />
+            </div>
           </div>
 
           {admin && <PinnedNodesList lang={locale} nodes={nodes.value} pinned={settings.featured_nodes} onChange={(next) => {
@@ -138,10 +142,6 @@ export function ThemeDrawer({ open, invoker, mapOverlapMode, onOpenChange, onMap
               <div id="drawer-map-subopts" class={`mt-3 space-y-3 transition-opacity duration-200${settings.show_world_map ? '' : ' pointer-events-none opacity-45'}`}>
                 <Choices labelId="drawer-map-overlap-label" label={text('同区策略', 'Overlap Strategy')} optionAttribute="data-overlap"
                   selected={mapOverlapMode} options={[['cluster', text('聚合', 'Cluster')], ['spread', text('微散开', 'Spread')]]} onSelect={setOverlap} />
-                <div class={ROW}>
-                  <span id="drawer-map-clock-label" class="text-muted-foreground">{text('地图时间显示', 'Map Clock')}</span>
-                  <PreferenceSwitch field="show_map_clock" labelId="drawer-map-clock-label" />
-                </div>
                 <div class={ROW}>
                   <span id="drawer-terminator-label" class="text-muted-foreground">{text('地图昼夜晨昏线', 'Solar Terminator')}</span>
                   <PreferenceSwitch field="show_solar_terminator" labelId="drawer-terminator-label" />

@@ -12,7 +12,7 @@ import { WorldMapTooltip } from './WorldMapTooltip';
 import {
   useWorldMapInteraction, type TooltipSelection,
 } from './world-map-interaction';
-export type WorldMapViewportMode = 'grid' | 'carousel' | 'standalone' | 'atlas';
+export type WorldMapViewportMode = 'grid' | 'standalone' | 'atlas';
 
 
 interface WorldMapPanelProps {
@@ -21,7 +21,6 @@ interface WorldMapPanelProps {
   readonly overlapMode: MapOverlapMode;
   readonly theme: ResolvedTheme;
   readonly lang: LangCode;
-  readonly showClock: boolean;
   readonly showSolarTerminator: boolean;
   readonly mobileAppMode?: boolean;
   readonly viewportMode?: WorldMapViewportMode;
@@ -66,7 +65,7 @@ function trackedClusters(
 
 
 export function WorldMapPanel({
-  nodes, filteredNodeIds, overlapMode, theme, lang, showClock, showSolarTerminator,
+  nodes, filteredNodeIds, overlapMode, theme, lang, showSolarTerminator,
   mobileAppMode = false, viewportMode = 'grid', underNavbar = false,
   hasBottomOverlay = false, onSelectNode,
 }: WorldMapPanelProps) {
@@ -113,9 +112,10 @@ export function WorldMapPanel({
 
 
   useEffect(() => {
+    if (!showSolarTerminator) return;
     const interval = window.setInterval(() => setNowMs(Date.now()), 1_000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [showSolarTerminator]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -279,13 +279,6 @@ export function WorldMapPanel({
     interaction.closeSelection(lostFocus ? invoker ?? undefined : undefined);
   }, [selection, selectedClusters.length]);
 
-  const clock = new Date(nowMs);
-  const off = -clock.getTimezoneOffset();
-  const rem = Math.abs(off) % 60;
-  const offsetLabel = off === 0 ? 'UTC'
-    : `UTC${off < 0 ? '-' : '+'}${Math.floor(Math.abs(off) / 60)}${rem ? `:${String(rem).padStart(2, '0')}` : ''}`;
-  const timeLabel = [clock.getHours(), clock.getMinutes(), clock.getSeconds()]
-    .map((value) => String(value).padStart(2, '0')).join(':');
   const keyboardName = keyboardCluster
     ? keyboardCluster.nodes.length > 1
       ? bilingual(lang, `${keyboardCluster.nodes[0]!.name} 等 ${keyboardCluster.nodes.length} 个节点`,
@@ -303,9 +296,8 @@ export function WorldMapPanel({
 
   const isAtlas = viewportMode === 'atlas';
   const viewportClass = isAtlas ? 'sg-atlas-viewport relative w-full'
-    : viewportMode === 'carousel' ? 'relative min-h-0 flex-1 w-full overflow-hidden rounded-lg'
-      : viewportMode === 'standalone' ? 'relative h-[340px] w-full overflow-hidden rounded-lg sm:h-[400px]'
-        : 'relative w-full overflow-hidden rounded-lg';
+    : viewportMode === 'standalone' ? 'relative h-[340px] w-full overflow-hidden rounded-lg sm:h-[400px]'
+      : 'relative w-full overflow-hidden rounded-lg';
 
   return <div id="world-map-panel" data-slot="panel" data-atlas={isAtlas ? 'true' : undefined}
     class={isAtlas ? 'sg-atlas-map-panel relative flex w-full flex-col'
@@ -318,11 +310,6 @@ export function WorldMapPanel({
           <Icon name="globe" class="sg-panel-title-icon"/>
           <span id="world-map-title" class="sg-panel-text">{t(lang, 'mapTitle')}</span>
         </h2>
-        {showClock && <span id="map-clock"
-          class="sg-panel-meta tabular-num inline-flex items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground">
-          <span id="map-clock-offset" class="sg-panel-text" style={{ color: 'var(--sg-subtle-fg)' }}>{offsetLabel}</span>
-          <span id="map-clock-time" class="sg-panel-text">{timeLabel}</span>
-        </span>}
       </div>
       <div class="sg-panel-meta flex items-center gap-3 whitespace-nowrap text-[11px] text-muted-foreground">
         {([['var(--sg-success)', 'online'], ['var(--sg-warn)', 'highLoad'], ['var(--sg-danger)', 'offline']] as const).map(([bg, key]) => (

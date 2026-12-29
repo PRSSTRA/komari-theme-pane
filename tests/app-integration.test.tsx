@@ -182,7 +182,12 @@ describe('App integration', () => {
     expect(view.container.querySelectorAll('#managed-drawer')).toHaveLength(1);
     expect(drawer.querySelector('#managed-drawer-panel')?.parentElement).toBe(drawer);
     expect(within(drawer).getByRole('switch', { name: '网络与流量' })).not.toBeNull();
-    expect(within(drawer).getByRole('switch', { name: '实时事件' })).not.toBeNull();
+    expect(within(drawer).getByRole('switch', { name: '事件记录' })).not.toBeNull();
+    const clock = within(drawer).getByRole('switch', { name: '导航栏时钟' });
+    fireEvent.click(clock);
+    expect(view.container.querySelector('#navbar-brand #map-clock-time')).toBeNull();
+    fireEvent.click(clock);
+    expect(view.container.querySelector('#navbar-brand #map-clock-time')).not.toBeNull();
     expect(drawer.querySelector('[data-drawer-density]')).not.toBeNull();
     fireEvent.click(within(drawer).getByRole('button', { name: '关闭' }));
     await waitFor(() => expect(document.activeElement).toBe(drawerTrigger));
@@ -676,6 +681,8 @@ describe('App integration', () => {
     expect(screen.getByText('Fleet ready')).not.toBeNull();
 
     act(() => {
+      connection.value = 'live';
+      nodes.value = [{ ...node(), online: false, hasTelemetry: false }];
       events.value = [{
         id: 1,
         nodeUuid: 'node-a',

@@ -128,7 +128,7 @@ function panel(
   viewportMode: WorldMapViewportMode = 'grid',
 ) {
   return <WorldMapPanel nodes={nodes} overlapMode={overlapMode} theme="dark" lang="en"
-    showClock showSolarTerminator viewportMode={viewportMode} onSelectNode={onSelectNode}/>;
+    showSolarTerminator viewportMode={viewportMode} onSelectNode={onSelectNode}/>;
 }
 
 function trustedPointer(
@@ -375,10 +375,6 @@ describe('WorldMapPanel', () => {
     {
       mode: 'grid', aspectRatio: '1024 / 473', maxHeight: '400px',
       classes: ['relative', 'w-full'], absent: ['flex-1', 'h-[340px]'],
-    },
-    {
-      mode: 'carousel', aspectRatio: '', maxHeight: '',
-      classes: ['min-h-0', 'flex-1'], absent: ['h-[340px]'],
     },
     {
       mode: 'standalone', aspectRatio: '', maxHeight: '',
@@ -838,7 +834,6 @@ describe('WorldMapPanel', () => {
           overlapMode="cluster"
           theme="dark"
           lang="en"
-          showClock
           showSolarTerminator={false}
           viewportMode="atlas"
           underNavbar

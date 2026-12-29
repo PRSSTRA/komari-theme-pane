@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { getVisibleAlertEvents } from '../../core/events';
 import { formatRefreshBadge } from '../../core/format';
 import { bilingual } from '../../core/i18n';
 import { REFRESH_PRESET_SECONDS } from '../../core/preferences';
 import {
   activePopover, connection, dismissPopover, effectiveSettings, eventFilter, events, lang,
-  lastSyncAt, loggedIn, nodes, openDetail, privateSite, refreshNow, setRefreshInterval, togglePopover,
+  lastSyncAt, loggedIn, nodes, openDetail, privateSite, refreshNow, setRefreshInterval, telemetrySummary, togglePopover,
 } from '../../core/store';
 import type { ConnectionStatus } from '../../core/types';
 import { Icon } from '../../ui/icons';
@@ -43,17 +42,14 @@ function statusCopy(status: ConnectionStatus, isZh: boolean): string {
 
 function statusColor(
   status: ConnectionStatus,
-  online: number,
-  total: number,
+  incomplete: boolean,
   alertSeverity: 'danger' | 'warn' | null,
 ): string {
   if (status === 'disconnected' || status === 'stale') return 'var(--sg-danger)';
   if (status === 'connecting') return 'var(--sg-warn)';
   if (alertSeverity === 'danger') return 'var(--sg-danger)';
   if (alertSeverity === 'warn') return 'var(--sg-warn)';
-  if (status === 'paused' || total === 0) return 'var(--sg-subtle-fg)';
-  if (online === 0) return 'var(--sg-danger)';
-  return online < total ? 'var(--sg-warn)' : 'var(--sg-success)';
+  return status === 'paused' || incomplete ? 'var(--sg-subtle-fg)' : 'var(--sg-success)';
 }
 
 export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
@@ -67,7 +63,7 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
   const showEventFeed = settings.show_event_feed;
   const isZh = lang.value === 'zh-CN';
   const currentStatus = connection.value === 'disconnected' || connection.value === 'stale'
-    ? connection.value : interval === 0 ? 'paused' : connection.value;
+    ? connection.value : interval === 0 ? 'paused' : connection.value === 'paused' ? 'connecting' : connection.value;
   const open = activePopover.value === 'probe';
   const mobile = useMobilePopoverMode();
   const portalMounted = useExitPresence(open && mobile);
@@ -82,20 +78,9 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
   const isLoggedIn = loggedIn.value === true;
   const currentNodes = nodes.value;
   const total = currentNodes.length;
-  let online = 0, highLoad = 0, offline = 0;
-  if (!isPrivate) {
-    for (const node of currentNodes) {
-      if (node.online === true) {
-        online++;
-        if (node.cpu >= 88) highLoad++;
-      } else if (node.online === false) offline++;
-    }
-  }
-  const visibleAlerts = showEventFeed ? getVisibleAlertEvents(events.value, isLoggedIn, isPrivate) : [];
-  const alertCount = visibleAlerts.length;
-  const alertSeverity: 'danger' | 'warn' | null = alertCount > 0
-    ? (visibleAlerts.some((item) => item.severity === 'danger') ? 'danger' : 'warn')
-    : null;
+  const { online, highLoad, offline, alerts, danger, incomplete } = telemetrySummary.value;
+  const alertCount = currentStatus === 'live' ? alerts : 0;
+  const alertSeverity = alertCount === 0 ? null : danger ? 'danger' : 'warn';
 
   useAnchoredMobilePopover({
     open: open && !isPrivate,
@@ -187,20 +172,23 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
     else openDetail(nodeId);
   };
 
-  const status = statusCopy(currentStatus, isZh);
+  const waiting = currentStatus === 'connecting' && lastSyncAt.value > 0;
+  const status = waiting ? (isZh ? '等待新数据…' : 'Waiting for an update…') : statusCopy(currentStatus, isZh);
   const disconnected = currentStatus === 'disconnected' || currentStatus === 'stale';
   const connecting = currentStatus === 'connecting';
   const paused = currentStatus === 'paused';
-  const color = statusColor(currentStatus, online, total, alertSeverity);
-  const pulse = connecting || alertCount > 0 || (currentStatus === 'live' && online > 0);
+  const color = statusColor(currentStatus, incomplete, alertSeverity);
+  const pulse = connecting || (currentStatus === 'live' && (alertCount > 0 || online > 0));
   const rate = formatRefreshBadge(interval, lang.value);
   const lastSync = lastSyncAt.value
     ? new Date(lastSyncAt.value).toLocaleTimeString('en-GB', { hour12: false })
     : '—';
   const badgeText = alertCount > 99 ? '99+' : String(alertCount);
-  const triggerAriaLabel = isZh
-    ? `探针状态：${status}，${online}/${total} 在线，刷新频率 ${rate}${alertCount > 0 ? `，${alertCount} 项异常` : ''}`
-    : `Probe status: ${status}, ${online}/${total} online, refresh ${rate}${alertCount > 0 ? `, ${alertCount} ${alertCount === 1 ? 'alert' : 'alerts'}` : ''}`;
+  const triggerAriaLabel = waiting
+    ? (isZh ? `探针状态：${status}，上次同步 ${lastSync}，刷新频率 ${rate}` : `Probe status: ${status}, last synced ${lastSync}, refresh ${rate}`)
+    : isZh
+      ? `探针状态：${status}，${online}/${total} 在线，刷新频率 ${rate}${alertCount > 0 ? `，当前 ${alertCount} 项异常` : ''}`
+      : `Probe status: ${status}, ${online}/${total} online, refresh ${rate}${alertCount > 0 ? `, ${alertCount} active ${alertCount === 1 ? 'alert' : 'alerts'}` : ''}`;
 
   const stats = [
     ['online', isZh ? '在线' : 'Online', online, 'var(--sg-success)', ''],
@@ -238,6 +226,7 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
       </div>
 
       <div class="sg-probe-metrics">
+        {waiting && <span class="col-span-full text-muted-foreground">{isZh ? '上次同步数据' : 'Last synced data'}</span>}
         {stats.map(([key, label, count, dot, numColor]) => (
           <div key={key} class="sg-probe-metric">
             <span class="sg-probe-metric-label">
@@ -259,6 +248,10 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
           loggedIn={isLoggedIn}
           privateSite={isPrivate}
           connection={currentStatus}
+          waiting={waiting}
+          alertCount={alertCount}
+          alertSeverity={alertSeverity}
+          incomplete={incomplete}
           lang={lang.value}
           onFilterChange={(value) => { eventFilter.value = value; }}
           onSelectEvent={handleSelectEvent}
@@ -332,7 +325,7 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
         <span id="probe-status-summary">{disconnected ? <>
           <span class="sg-probe-compact">{isZh ? '中断' : 'Offline'}</span>
           <span class="sg-probe-verbose">{isZh ? '连接中断' : 'Disconnected'}</span>
-        </> : connecting ? (isZh ? '连接中…' : 'Connecting…') : paused && total === 0 ? rate : <>
+        </> : waiting ? (isZh ? '等待更新…' : 'Updating…') : connecting ? (isZh ? '连接中…' : 'Connecting…') : paused && total === 0 ? rate : <>
           <span class="tabular-num">{online}/{total}</span>
           <span class="sg-probe-verbose">{isZh ? ' 在线' : ' online'}</span>
         </>}</span>

@@ -325,6 +325,19 @@ describe('DetailModal', () => {
     expect(inner?.classList.contains('bg-popover')).toBe(true);
   });
 
+  it('keeps the complete public remark and both charts independently keyboard reachable', () => {
+    const public_remark = `${'long'.repeat(2000)}\nEnd`;
+    const { container } = render(<DetailModal open node={node({ public_remark })} loggedIn={false} lang="en"
+      onOpenChange={() => {}} fetchHistory={resolvedFetcher} />);
+    const remark = container.querySelector<HTMLElement>('.sg-detail-remark')!;
+    expect(remark.textContent).toBe(public_remark);
+    expect(remark.tabIndex).toBe(0);
+    const body = screen.getByRole('region', { name: 'Tokyo Edge' });
+    expect(body.tabIndex).toBe(0);
+    expect(body.querySelector('#detail-chart-card')).not.toBeNull();
+    expect(body.querySelector('#detail-net-cell')).not.toBeNull();
+  });
+
   it('places the original four KPI tiles before history and pairs Network with System Info', () => {
     const { container } = render(<DetailModal open node={node({ trafficLimitTB: 0, swapTotalGB: 1.5, gpuName: 'A100' })} loggedIn={false} lang="en" onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
     const header = container.querySelector('.sg-detail-sheet-head')!;
@@ -354,8 +367,8 @@ describe('DetailModal', () => {
     const props = { open: true, loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
     const { container, rerender } = render(<DetailModal {...props} node={initial} />);
     const kpis = within(container.querySelector<HTMLElement>('#detail-kpis')!);
-    expect(kpis.getByText('Monthly Quota').nextElementSibling?.textContent).toBe('100%');
-    expect(kpis.getByText('1.50 / 1.25 TB')).not.toBeNull();
+    expect(kpis.getByText('Monthly Quota').nextElementSibling?.textContent).toBe('—');
+    expect(kpis.getByText('— / 1.25 TB')).not.toBeNull();
     expect(kpis.getByText('Offline')).not.toBeNull();
     expect(kpis.getByText('Disk').nextElementSibling?.textContent).toBe('—');
     const system = within(container.querySelector<HTMLElement>('.sg-detail-system')!);
@@ -365,6 +378,15 @@ describe('DetailModal', () => {
     expect(system.queryByText('GPU')).toBeNull();
     expect(system.getByText('Load 1m / 5m / 15m').nextElementSibling?.textContent).toBe('—');
     expect(container.querySelector('#detail-load-legend')?.textContent).toBe('CPU (%) · —RAM (%) · —');
+    rerender(<DetailModal {...props} node={{ ...initial, hasTelemetry: true, quotaKnown: false, trafficUsedTB: 0 }} />);
+    expect(kpis.getByText('Monthly Quota').nextElementSibling?.textContent).toBe('—');
+    expect(kpis.getByText('— / 1.25 TB')).not.toBeNull();
+    rerender(<DetailModal {...props} node={{ ...initial, hasTelemetry: true, trafficUsedTB: 0 }} />);
+    expect(kpis.getByText('Monthly Quota').nextElementSibling?.textContent).toBe('0%');
+    expect(kpis.getByText('0.00 / 1.25 TB')).not.toBeNull();
+    rerender(<DetailModal {...props} node={{ ...initial, hasTelemetry: true }} />);
+    expect(kpis.getByText('Monthly Quota').nextElementSibling?.textContent).toBe('100%');
+    expect(kpis.getByText('1.50 / 1.25 TB')).not.toBeNull();
     rerender(<DetailModal {...props} node={{ ...initial, online: true, ramTotal: 0 }} />);
     expect(container.querySelector('#detail-load-legend')?.textContent).toBe('CPU (%) · 42.5%RAM (%) · —');
   });

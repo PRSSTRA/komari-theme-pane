@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { PropertySymbol, type Document as HappyDocument, type Window as HappyWindow } from 'happy-dom';
+import { WebSocketServer, type WebSocket as Peer } from 'ws';
 import { afterEach, onTestFinished, test, vi } from 'vitest';
-import { watchTelemetry } from '../src/core/komari';
+import { watchTelemetry, type TelemetryWatcher } from '../src/core/komari';
 import { normalizeRefreshInterval } from '../src/core/preference-values';
 import { loadNodeHistory } from '../src/core/history';
 import { liveNetworkWindowSize, sampleLiveNetworkWindow } from '../src/core/live-network';
@@ -84,6 +87,81 @@ test('hiding the page during a stalled WebSocket handshake still allows recovery
   recovered.onopen?.();
   assert.equal(statuses.at(-1), 'live');
   assert.deepEqual(snapshots.map((snapshot) => snapshot.online), [['node']]);
+});
+
+test('resuming waits for valid frames across timeout, reconnect and a second pause', async () => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  const clientWindow = (document as unknown as HappyDocument)[PropertySymbol.defaultView] as HappyWindow;
+  const browser = clientWindow.happyDOM;
+  const original = location.href;
+  const requests = new EventEmitter();
+  server.on('connection', (peer) => peer.on('message', (body) => {
+    if (body.toString() === 'get') requests.emit('poll', peer);
+  }));
+  const nextPoll = async (): Promise<Peer> => (await once(requests, 'poll'))[0];
+  const send = async (peer: Peer, payload: string) => {
+    const client = clientWindow[PropertySymbol.openWebSockets].find((socket) => socket.readyState === WebSocket.OPEN);
+    assert.ok(client);
+    const received = once(client as unknown as EventTarget, 'message');
+    peer.send(payload);
+    const [message] = await received;
+    assert.equal(message.data, payload);
+  };
+  const snapshots: TelemetrySnapshot[] = [];
+  const statuses: ConnectionStatus[] = [];
+  let watcher: TelemetryWatcher | undefined;
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    browser.setURL(`http://127.0.0.1:${address.port}/`);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const initial = nextPoll();
+    watcher = watchTelemetry((frame) => snapshots.push(frame), (status) => statuses.push(status),
+      { intervalMs: 0, pauseWhenHidden: false });
+    const first = await initial;
+    await send(first, JSON.stringify({ status: 'success', data: { online: [], data: {} } }));
+    assert.equal(statuses.at(-1), 'paused');
+    const pending = nextPoll();
+    watcher.setIntervalMs(1_000);
+    assert.equal(statuses.at(-1), 'connecting');
+    vi.advanceTimersByTime(1_000);
+    assert.equal(await pending, first);
+    await send(first, JSON.stringify({ status: 'success', data: { online: [] } }));
+    assert.equal(statuses.at(-1), 'connecting');
+    assert.equal(snapshots.length, 1);
+
+    const closed = once(first, 'close');
+    vi.advanceTimersByTime(10_000);
+    assert.equal(statuses.at(-1), 'stale');
+    await send(first, JSON.stringify({ status: 'success', data: { online: ['late'], data: {} } }));
+    await closed;
+    const retry = nextPoll();
+    vi.advanceTimersByTime(1_000);
+    const second = await retry;
+    assert.notEqual(second, first);
+    assert.equal(statuses.at(-1), 'connecting');
+    assert.equal(snapshots.length, 1);
+    const cancelled = once(second, 'close');
+    watcher.setIntervalMs(0);
+    await send(second, JSON.stringify({ status: 'success', data: { online: ['cancelled'], data: {} } }));
+    await cancelled;
+    assert.equal(statuses.at(-1), 'paused');
+    const resumed = nextPoll();
+    watcher.setIntervalMs(2_000);
+    const third = await resumed;
+    assert.notEqual(third, second);
+    assert.equal(statuses.at(-1), 'connecting');
+    assert.equal(snapshots.length, 1);
+    await send(third, JSON.stringify({ status: 'success', data: { online: ['node'], data: {} } }));
+    assert.equal(statuses.at(-1), 'live');
+    assert.deepEqual(snapshots.map((frame) => frame.online), [[], ['node']]);
+  } finally {
+    watcher?.stop();
+    for (const peer of server.clients) peer.terminate();
+    server.close();
+    browser.setURL(original);
+  }
 });
 
 type MetricPointFixture = Omit<RawMetricPoint, 'value'> & { value: number | null };

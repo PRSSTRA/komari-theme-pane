@@ -13,7 +13,7 @@ import {
   sampleBreathPulse,
 } from '../src/canvas/loading-effects';
 import { fadeDetailSlats } from '../src/canvas/detail-dormant';
-import { fadeNetworkSlats, SLAT_WIDTH } from '../src/canvas/network-slats';
+import { SLAT_WIDTH } from '../src/canvas/network-slats';
 import { drawNetworkAtlas, fadeNetworkAtlas, hitNetworkAtlas, layoutNetworkAtlas } from '../src/canvas/network-track';
 import { fadeWorldMap } from '../src/canvas/world-map-renderer';
 import {
@@ -22,10 +22,6 @@ import {
   createGlobalLoader,
 } from '../src/canvas/loading-controller';
 const fadePaths = [
-  ['network', 5, (context: CanvasRenderingContext2D) => fadeNetworkSlats(context, {
-    width: 160, height: 200, upBarTopY: 45, upBaseLineY: 85,
-    downHeaderY: 108, downBarTopY: 125, downBaseLineY: 175,
-  }, 'dark')],
   ['detail', 4, (context: CanvasRenderingContext2D) => fadeDetailSlats(context, 160, 200, 60, 170, 'dark')],
 ] as const;
 
@@ -426,7 +422,8 @@ describe('loading controllers', () => {
     vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     vi.stubGlobal('requestAnimationFrame', animationFrame);
     vi.stubGlobal('cancelAnimationFrame', cancelAnimationFrame);
-    vi.spyOn(window, 'matchMedia').mockReturnValue(motionQuery);
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+      query === '(forced-colors: active)' ? createMotionQuery() : motionQuery);
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   });
 
@@ -587,7 +584,7 @@ describe('loading controllers', () => {
   });
 
   it('draws a single static reduced-motion frame without starting requestAnimationFrame', () => {
-    vi.spyOn(window, 'matchMedia').mockReturnValue(createMotionQuery(true));
+    motionQuery = createMotionQuery(true);
     const mock = createMockCanvasContext();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mock.ctx);
     const overlay = createOverlay();

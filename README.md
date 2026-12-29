@@ -19,18 +19,18 @@
 
 ![Komari Pane dark and light desktop dashboard alongside mobile responsive view](./preview.png)
 
-**Komari Pane** is built with TypeScript, Preact, Vite, Tailwind CSS v4, and the **Solid Glass** design system for [Komari Monitor](https://github.com/komari-monitor/komari). It brings global node status, real-time network throughput, event alerts, and historical load and Ping charts into a single dark/light adaptive panel across desktop and mobile viewports.
+**Komari Pane** is built with TypeScript, Preact, Vite, Tailwind CSS v4, and the **Solid Glass** design system for [Komari Monitor](https://github.com/komari-monitor/komari). It brings global node status, real-time network throughput, active alerts, event history, and historical load and Ping charts into a single dark/light adaptive panel across desktop and mobile viewports.
 
 ## Highlights
 
 | Highlight | What it delivers |
 |---|---|
-| Live Probe Status & Custom Refresh | Top-left status pill displays online/total node counts and connection state, with `1s / 2s / 5s / 10s / Pause` presets, custom `1–60s` intervals, one-click manual refresh, and automatic background-tab suspension with instant foreground catch-up. |
+| Live Probe Status & Custom Refresh | The navbar status pill displays online/total node counts, connection state and active alerts. Open it for event history, `1s / 2s / 5s / 10s / Pause` presets, custom `1–60s` intervals and manual refresh. Polling pauses in background tabs and resumes on return. |
 | Solid Glass 3-Tier Materiality | Dark, Light, and System modes, Chinese and English UI, a reduced-transparency performance mode, and built-in vector region flags. |
-| Dot-Matrix Global Topology | Interactive world map with a live solar terminator, local-timezone clock, cluster/spread overlap strategies, and click-through to node details. |
+| Dot-Matrix Global Topology | Interactive world map with a live solar terminator, cluster/spread overlap strategies, and click-through to node details. The navbar clock shows local time independently of the map. |
 | Live Telemetry & Shareable Diagnostics | Dynamic-axis aggregate and per-node network throughput charts, direct node URLs (`/instance/<uuid>`) with refresh persistence and one-click link copy, CPU/RAM load history, and multi-track Ping latency with packet-loss markers. |
 | Multi-View Layout & Two-Tier Settings | Card and table views, Compact / Standard / Roomy densities, group/search/online filtering and sorting, site-wide managed defaults in Komari Admin, and visitor-local browser overrides with one-click reset. |
-| Mobile Touch Support | Adaptive mobile layout with a floating bottom navigation bar, swipeable overview carousel, bottom sheets, and a mobile-default hidden hero wordmark (toggleable on both desktop and mobile). |
+| Mobile Touch Support | Adaptive mobile layout with a floating bottom navigation bar, a combined Home view or separate Nodes and Overview tabs, bottom sheets, and a mobile-default hidden hero wordmark (toggleable on both desktop and mobile). |
 
 ## Screenshots
 
@@ -39,7 +39,7 @@
 | ![Table view in light theme](./docs/table-view-en.png) | ![Theme settings drawer](./docs/theme-settings-en.png) |
 | **Node Details: Load & Network** | **Node Details: Multi-Track Ping** |
 | ![Node load and network history](./docs/detail-load-en.png) | ![Node multi-track Ping latency](./docs/detail-ping-en.png) |
-| **Mobile Home & Overview Carousel** | **Mobile Bottom Sheets: Details & Theme Settings** |
+| **Mobile Home** | **Mobile Bottom Sheets: Details & Theme Settings** |
 | ![Mobile home view in dark and light themes](./docs/mobile-home-en.png) | ![Mobile node details and theme settings bottom sheets](./docs/mobile-sheet-en.png) |
 
 ## Quick Install
@@ -58,9 +58,9 @@
 
 ## Quick Start
 
-1. Open your Komari Monitor homepage after activating **Pane** to view live telemetry across the topology map, network panel, live events, and server list.
-2. Click the top-left **Probe Status** pill to inspect online/high-load/offline counts, trigger an immediate refresh, switch between `1s / 2s / 5s / 10s / Pause`, or enter a custom `1–60s` interval.
-3. Click **Theme** in the top-right bar (or in the mobile bottom dock) to adjust local display preferences (hero wordmark, overview merge, view, density, refresh interval, panel visibility, and reduced transparency), or restore site defaults in one click.
+1. Open your Komari Monitor homepage after activating **Pane** to view the topology map, network traffic and server list. Use **Display options** in the node toolbar to switch between cards and table and choose visible fields.
+2. Click the **Probe Status** pill in the navbar to inspect online/high-load/offline counts, active alerts and recent events. Select an event to open node details, trigger an immediate refresh, switch between `1s / 2s / 5s / 10s / Pause`, or enter a custom `1–60s` interval.
+3. Click **Theme** in the top-right bar (or in the mobile bottom dock) to adjust the hero wordmark, navbar clock, density, panel visibility and reduced transparency, or restore site defaults in one click.
 4. For site-wide defaults, configure **Pane Theme Settings** in Komari Admin; signed-in admins can also edit the hero wordmark and pinned servers directly inside the dashboard **Theme** drawer.
 
 ## Configuration
@@ -77,9 +77,9 @@ Site-wide defaults are managed through `komari-theme.json` in Komari Admin. Visi
 | `default_density` | `select` | `standard` | Default layout density (`compact`, `standard`, or `roomy`). |
 | `default_show_map` | `switch` | `true` | Show the global node map by default. |
 | `default_show_network` | `switch` | `true` | Show the network and traffic panel by default. |
-| `default_show_events` | `switch` | `true` | Show the live events panel by default. |
+| `default_show_events` | `switch` | `true` | Show event history in Probe Status by default. |
 | `default_show_terminator` | `switch` | `true` | Show the solar day–night terminator on the map by default. |
-| `default_mobile_overview_inline` | `switch` | `true` | Merge overview and nodes into one Home view on mobile and collapse narrow desktop overview into a carousel by default. |
+| `default_mobile_overview_inline` | `switch` | `true` | Combine overview and nodes in Home on mobile. Turn off for separate Nodes and Overview tabs when the overview is available. |
 | `default_show_wordmark` | `switch` | `true` | Show the homepage hero wordmark on desktop by default. |
 | `default_mobile_show_wordmark` | `switch` | `false` | Show the homepage hero wordmark on mobile by default (hidden when `false`). |
 | `default_refresh_interval` | `number` | `2` | Default live telemetry polling interval in seconds (`1–60`), or `0` to pause by default. |

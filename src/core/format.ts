@@ -11,7 +11,7 @@ export interface FormattedTrafficQuota {
   hasQuota: boolean;
   value: string;
   unlimitedLabel: string;
-  percent: number;
+  percent: number | undefined;
 }
 
 const CITY_EN_MAP: Readonly<Record<string, string>> = {
@@ -90,22 +90,22 @@ export function formatTrafficGB(gigabytes: number): string {
   return formatTrafficPartsGB(gigabytes).text;
 }
 
-export function formatTrafficQuota(usedTB: number, limitTB: number, lang: LangCode): FormattedTrafficQuota {
-  const safeUsedTB = Number.isFinite(usedTB) ? usedTB : 0;
+export function formatTrafficQuota(usedTB: number | undefined, limitTB: number, lang: LangCode): FormattedTrafficQuota {
+  const safeUsedTB = Number.isFinite(usedTB) ? usedTB : undefined;
   const hasQuota = Number.isFinite(limitTB) && limitTB > 0;
   if (!hasQuota) {
     return {
       hasQuota: false,
-      value: formatTrafficGB(safeUsedTB * 1024),
+      value: safeUsedTB === undefined ? '—' : formatTrafficGB(safeUsedTB * 1024),
       unlimitedLabel: bilingual(lang, '不限', 'Unlimited'),
       percent: 0,
     };
   }
   return {
     hasQuota: true,
-    value: `${safeUsedTB.toFixed(2)}/${limitTB}T`,
+    value: `${safeUsedTB?.toFixed(2) ?? '—'}/${limitTB}T`,
     unlimitedLabel: '',
-    percent: (safeUsedTB / limitTB) * 100,
+    percent: safeUsedTB === undefined ? undefined : (safeUsedTB / limitTB) * 100,
   };
 }
 

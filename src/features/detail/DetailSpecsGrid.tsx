@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { formatCapacity, formatPriceLabel, formatTrafficGB, formatUptime } from '../../core/format';
 import { bilingual } from '../../core/i18n';
 import { formatNodeGroupsLabel } from '../../core/nodes';
+import { quotaUsedTB } from '../../core/quota';
 import type { LangCode, NormalizedNode } from '../../core/types';
 import { Icon } from '../../ui/icons';
 import { DetailWellCard, Tag } from '../../ui/primitives';
@@ -40,7 +41,8 @@ export function DetailKpis({ node, lang }: ReadoutProps) {
   const disk = node.hasTelemetry && node.diskTotal > 0
     ? `${formatCapacity(node.diskUsed)} / ${formatCapacity(node.diskTotal)} GB` : '—';
   const hasQuota = node.trafficLimitTB > 0;
-  const quotaPercent = hasQuota ? Math.min(100, node.trafficUsedTB / node.trafficLimitTB * 100) : 0;
+  const used = quotaUsedTB(node);
+  const quotaPercent = hasQuota && used !== undefined ? Math.min(100, used / node.trafficLimitTB * 100) : 0;
   const quotaTone = quotaPercent >= 95 ? 'text-(--sg-danger)'
     : quotaPercent >= 85 ? 'text-(--sg-warn)' : 'text-(--sg-subtle-fg)';
   return (
@@ -48,8 +50,8 @@ export function DetailKpis({ node, lang }: ReadoutProps) {
       <Kpi label={bilingual(lang, '在线时长', 'Uptime')} value={uptime} muted={!node.online} tabular={node.online === true} />
       <Kpi labelClass="flex items-center gap-2" label={<>
         <span>{hasQuota ? bilingual(lang, '月流量配额', 'Monthly Quota') : bilingual(lang, '累计流量', 'Total Traffic')}</span>
-        {hasQuota && <span class={`tabular-num text-[11px] ${quotaTone}`}>{Math.round(quotaPercent)}%</span>}
-      </>} value={hasQuota ? `${node.trafficUsedTB.toFixed(2)} / ${node.trafficLimitTB} TB` : formatTrafficGB(node.totalUpGB + node.totalDownGB)} />
+        {hasQuota && <span class={`tabular-num text-[11px] ${quotaTone}`}>{used === undefined ? '—' : `${Math.round(quotaPercent)}%`}</span>}
+      </>} value={hasQuota ? `${used?.toFixed(2) ?? '—'} / ${node.trafficLimitTB} TB` : formatTrafficGB(node.totalUpGB + node.totalDownGB)} />
       <Kpi label={bilingual(lang, '磁盘', 'Disk')} value={disk} />
       <Kpi label={bilingual(lang, 'TCP / UDP / 进程', 'TCP / UDP / Proc')} value={`${node.tcp} / ${node.udp} / ${node.proc}`} />
     </div>

@@ -47,7 +47,7 @@
         "type": "select",
         "options": "cards,table",
         "default": "cards",
-        "help": { "zh-CN": "访客未选择视图时，使用卡片（cards）或列表（table）。", "en": "Show cards or a table when visitors have not chosen a view." }
+        "help": { "zh-CN": "访客未在节点工具栏的「显示项」中选择视图时，使用卡片（cards）或列表（table）。", "en": "Show cards or a table when visitors have not selected a view in the node toolbar’s Display options." }
       },
       {
         "key": "default_density",
@@ -73,10 +73,10 @@
       },
       {
         "key": "default_show_events",
-        "name": { "zh-CN": "默认显示实时事件", "en": "Show Live Events by Default" },
+        "name": { "zh-CN": "默认显示事件记录", "en": "Show Event History by Default" },
         "type": "switch",
         "default": true,
-        "help": { "zh-CN": "默认显示首页的实时事件面板。", "en": "Show the homepage live events panel by default." }
+        "help": { "zh-CN": "默认在探针状态菜单中显示事件记录。", "en": "Show event history in the Probe Status menu by default." }
       },
       {
         "key": "default_show_terminator",
@@ -87,12 +87,12 @@
       },
       {
         "key": "default_mobile_overview_inline",
-        "name": { "zh-CN": "默认合并概览", "en": "Merge Overview by Default" },
+        "name": { "zh-CN": "移动端默认合并概览", "en": "Merge Overview on Mobile by Default" },
         "type": "switch",
         "default": true,
         "help": {
-          "zh-CN": "访客未单独设置时，移动端默认合并概览与节点并将底部栏合并为主页，桌面端窄屏单列时同样将概览合并为横向轮播。",
-          "en": "When visitors have not overridden it, mobile defaults to merging overview and nodes into one Home view, and narrow single-column desktop windows also collapse overview cards into a carousel."
+          "zh-CN": "移动端默认在主页合并概览与节点。关闭后，若有概览内容，底部导航分为「节点」和「概览」。",
+          "en": "Combine overview and nodes in Home on mobile. Turn off for separate Nodes and Overview tabs when the overview is available."
         }
       },
       {
@@ -122,8 +122,8 @@
         "type": "number",
         "default": 2,
         "help": {
-          "zh-CN": "实时探针数据的默认拉取间隔（1–60 秒），设为 0 表示默认暂停。访客可在页面顶部状态胶囊中自行覆盖。",
-          "en": "Default live telemetry polling interval in seconds (1–60), or 0 to pause by default. Visitors can override this locally from the top status pill."
+          "zh-CN": "实时探针数据的默认拉取间隔（1–60 秒），设为 0 表示默认暂停。访客可在导航栏的探针状态菜单中自行覆盖。",
+          "en": "Default live telemetry polling interval in seconds (1–60), or 0 to pause by default. Visitors can override this locally in the navbar’s Probe Status menu."
         }
       }
     ]

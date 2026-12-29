@@ -4,6 +4,7 @@ import {
   flip,
   offset,
   shift,
+  size,
   type Placement,
 } from '@floating-ui/dom';
 
@@ -20,10 +21,21 @@ export async function positionMenu(
 ): Promise<void> {
   if (!anchor || !menu) return;
 
+  if (!fixed) menu.style.removeProperty('--sg-menu-space');
   const result = await computePosition(anchor, menu, {
     placement,
     strategy: fixed ? 'fixed' : 'absolute',
-    middleware: [offset(8), flip({ padding: 12 }), shift({ padding: 12 })],
+    middleware: [
+      offset(8),
+      flip({ padding: 12 }),
+      shift({ padding: 12 }),
+      !fixed && size({
+        padding: 12,
+        apply({ availableHeight }) {
+          if (!signal?.aborted) menu.style.setProperty('--sg-menu-space', `${Math.max(0, Math.floor(availableHeight))}px`);
+        },
+      }),
+    ],
   });
   if (signal?.aborted) return;
   menu.style.left = `${Math.round(result.x)}px`;

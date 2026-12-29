@@ -60,6 +60,8 @@ export interface NormalizedNode {
   public_remark: string;
   online: boolean | null;
   hasTelemetry: boolean;
+  cpuKnown?: boolean;
+  quotaKnown?: boolean;
   updatedAt: string | null;
   weight: number;
   tags: string[];

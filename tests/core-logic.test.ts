@@ -165,8 +165,8 @@ describe('preferences', () => {
 describe('internationalization and formatting', () => {
   it('exposes every legacy dictionary key in both languages', () => {
     expect(Object.keys(I18N['zh-CN'])).toEqual(Object.keys(I18N.en));
-    expect(t('zh-CN', 'eventsHealthy')).toBe('全部节点运行平稳 · 实时监听中');
-    expect(t('en', 'eventsHealthy')).toBe('All nodes healthy · Listening');
+    expect(t('zh-CN', 'eventsEmptyAlerts')).toBe('暂无异常记录');
+    expect(t('en', 'eventsEmptyAlerts')).toBe('No alert events recorded');
     expect(t('en', 'sortTraffic')).toBe('Total Traffic');
     expect(bilingual('zh-CN', '中文', 'English')).toBe('中文');
     expect(bilingual('en', '中文', 'English')).toBe('English');

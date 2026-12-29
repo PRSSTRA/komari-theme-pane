@@ -1,9 +1,11 @@
 import type { NormalizedNode, TelemetryEventItem, TelemetryEventType } from './types';
+import { quotaUsedTB } from './quota';
 
 export interface TelemetryEventState {
   readonly items: readonly TelemetryEventItem[];
   readonly nextId: number;
   readonly highCpuNodeIds: ReadonlySet<string>;
+  readonly overQuotaNodeIds: ReadonlySet<string>;
 }
 
 export interface TelemetryEventOptions {
@@ -20,8 +22,41 @@ const INITIAL_EVENT_ORDER: Partial<Record<TelemetryEventType, number>> = {
   expiring: 3,
 };
 
+function quotaPercent(node: NormalizedNode): number | undefined {
+  if (node.trafficLimitTB <= 0) return 0;
+  const used = quotaUsedTB(node);
+  return used === undefined ? undefined : used / node.trafficLimitTB * 100;
+}
+
+function isExpiring(node: NormalizedNode, loggedIn: boolean): boolean {
+  return loggedIn && node.expireDays !== null && node.expireDays <= 7;
+}
+
+export function summarizeTelemetry(
+  nodes: readonly NormalizedNode[], loggedIn: boolean, highCpuNodeIds: ReadonlySet<string>,
+) {
+  let online = 0, offline = 0, highLoad = 0, alerts = 0, danger = false;
+  let incomplete = nodes.length === 0;
+  for (const node of nodes) {
+    if (node.online === null) { incomplete = true; continue; }
+    if (!node.online) { offline++; alerts++; danger = true; continue; }
+    online++;
+    const cpuKnown = node.hasTelemetry && node.cpuKnown !== false;
+    const pct = quotaPercent(node);
+    if (!cpuKnown || pct === undefined) incomplete = true;
+    if (cpuKnown && (node.cpu >= 88 || (node.cpu >= 78 && highCpuNodeIds.has(node.uuid)))) {
+      highLoad++;
+      alerts++;
+    }
+    if (pct !== undefined && pct >= 85) alerts++;
+    if (pct !== undefined && pct >= 98) danger = true;
+    if (isExpiring(node, loggedIn)) alerts++;
+  }
+  return { online, offline, highLoad, alerts, danger, incomplete };
+}
+
 export function createTelemetryEventState(): TelemetryEventState {
-  return { items: [], nextId: 1, highCpuNodeIds: new Set() };
+  return { items: [], nextId: 1, highCpuNodeIds: new Set(), overQuotaNodeIds: new Set() };
 }
 
 export function getVisibleAlertEvents(
@@ -47,6 +82,7 @@ export function diffTelemetryEvents(
 ): TelemetryEventState {
   const oldById = new Map(previous.map((node) => [node.uuid, node]));
   const highCpuNodeIds = new Set(state.highCpuNodeIds);
+  const overQuotaNodeIds = new Set(state.overQuotaNodeIds);
   const additions: TelemetryEventItem[] = [];
   const at = options.at ?? Date.now();
   const timeStr = (options.formatTime ?? formatEventTime)(at);
@@ -71,32 +107,36 @@ export function diffTelemetryEvents(
 
   for (const node of current) {
     const old = oldById.get(node.uuid);
+    if (node.online === null) continue;
+    const pct = quotaPercent(node);
+    const crossedQuota = pct !== undefined && pct >= 85 && !overQuotaNodeIds.has(node.uuid);
+    if (pct !== undefined) {
+      if (pct >= 85) overQuotaNodeIds.add(node.uuid);
+      else overQuotaNodeIds.delete(node.uuid);
+    }
     if (!node.online) {
       highCpuNodeIds.delete(node.uuid);
       if (!old || old.online) add(node, 'offline', 'danger');
       continue;
     }
     const wasHigh = highCpuNodeIds.has(node.uuid);
-    if (node.cpu >= 88 && !wasHigh) {
+    const cpuKnown = node.hasTelemetry && node.cpuKnown !== false;
+    if (cpuKnown && node.cpu >= 88 && !wasHigh) {
       highCpuNodeIds.add(node.uuid);
       add(node, 'high_cpu', 'warn', { cpu: node.cpu, load: node.load });
-    } else if (wasHigh && node.cpu < 78) {
+    } else if (cpuKnown && wasHigh && node.cpu < 78) {
       highCpuNodeIds.delete(node.uuid);
       add(node, 'recovered', 'success', { cpu: node.cpu });
     }
-    const pct = node.trafficUsedTB / node.trafficLimitTB * 100;
-    const oldAtQuota = Boolean(old && old.trafficLimitTB > 0
-      && old.trafficUsedTB / old.trafficLimitTB >= 0.85);
-    if (node.trafficLimitTB > 0 && pct >= 85 && !oldAtQuota) {
+    if (crossedQuota) {
       add(node, 'quota', pct >= 98 ? 'danger' : 'warn', {
         pct,
         used: node.trafficUsedTB,
         limit: node.trafficLimitTB,
       });
     }
-    if (options.loggedIn && node.expireDays !== null
-      && node.expireDays <= 7 && node.expireDays !== old?.expireDays) {
-      add(node, 'expiring', 'warn', { days: node.expireDays, price: node.price });
+    if (isExpiring(node, options.loggedIn) && node.expireDays !== old?.expireDays) {
+      add(node, 'expiring', 'warn', { days: node.expireDays!, price: node.price });
     }
     if (old && !old.online) add(node, 'online', 'success');
     if (old?.online && node.uptimeSec > 0 && node.uptimeSec < old.uptimeSec) {
@@ -115,5 +155,5 @@ export function diffTelemetryEvents(
   const items = [...additions, ...existing]
     .filter((item) => options.loggedIn || item.type !== 'expiring')
     .slice(0, options.maxItems ?? 32);
-  return { items, nextId, highCpuNodeIds };
+  return { items, nextId, highCpuNodeIds, overQuotaNodeIds };
 }

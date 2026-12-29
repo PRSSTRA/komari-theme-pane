@@ -206,7 +206,7 @@ async function checkTypeScript() {
     'src/features/detail/DetailModal.tsx': ['detail-modal', 'detail-dialog', 'div', 'dialog-content', 'km-page-instance'],
     'src/features/drawer/ThemeDrawer.tsx': ['managed-drawer', 'managed-drawer-panel', 'aside', 'drawer-content'],
   };
-  const fadeNames = new Set(['fadeNetworkSlats', 'fadeDetailSlats', 'fadeNetworkAtlas']);
+  const fadeNames = new Set(['fadeDetailSlats', 'fadeNetworkAtlas']);
   const fadeResults = new Map();
   const inertTags = new Set(['template', 'noscript', 'script', 'style', 'title', 'textarea']);
 

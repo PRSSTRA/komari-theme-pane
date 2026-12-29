@@ -245,7 +245,6 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       data-mobile-app={String(mobileAppMode.value)}
       data-mobile-tab={mobileTab}
       data-mobile-overview={overviewMode}
-      data-overview-carousel="false"
       data-hero-wordmark={String(settings.show_hero_wordmark)}
       data-atlas-hero={String(atlasHero)}
       class="km-layout flex flex-col"

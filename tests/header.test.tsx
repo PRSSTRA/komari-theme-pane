@@ -257,14 +257,14 @@ describe('probe refresh controls', () => {
     connection.value = 'live';
     nodes.value = [sampleNode('n1'), sampleNode('n2', { online: false })];
     events.value = [];
-    const onSelectNode = vi.fn();
-    const view = render(<ProbeStatusPopover onSelectNode={onSelectNode} />);
+    const view = render(<ProbeStatusPopover />);
     const trigger = view.container.querySelector<HTMLButtonElement>('#probe-status-trigger')!;
 
-    expect(view.container.querySelector('#probe-alert-badge')).toBeNull();
+    expect(view.container.querySelector('#probe-alert-badge')?.textContent).toBe('1');
     fireEvent.click(trigger);
     expect(view.container.querySelector('#probe-events-section')).not.toBeNull();
-    expect(view.container.querySelector('#probe-events-status-badge')?.textContent).toBe('运行平稳');
+    expect(view.container.querySelector('#probe-events-status-badge')?.textContent).toBe('当前 1 项异常');
+    expect(view.container.textContent).toContain('暂无事件记录');
     expect(view.container.querySelector('#event-feed-list')).toBeNull();
 
     act(() => {
@@ -286,16 +286,19 @@ describe('probe refresh controls', () => {
     expect(eventFilter.value).toBe('alert');
     expect(view.container.querySelectorAll('[data-event-node]')).toHaveLength(1);
 
-    act(() => { loggedIn.value = true; });
+    act(() => {
+      loggedIn.value = true;
+      nodes.value = [sampleNode('n1', { expireDays: 3 }), sampleNode('n2', { online: false })];
+    });
     expect(view.container.querySelector('#probe-alert-badge')?.textContent).toBe('2');
     expect(view.container.textContent).toContain('距到期仅剩 3 天');
 
     fireEvent.click(view.container.querySelector<HTMLButtonElement>('[data-event-node="n2"]')!);
     expect(activePopover.value).toBeNull();
-    expect(onSelectNode).toHaveBeenCalledWith('n2', trigger);
+    expect(activeModal.value).toBe('detail');
 
     act(() => { displayOverrides.value = { show_event_feed: false }; });
-    expect(view.container.querySelector('#probe-alert-badge')).toBeNull();
+    expect(view.container.querySelector('#probe-alert-badge')?.textContent).toBe('2');
     expect(view.container.querySelector('#probe-events-section')).toBeNull();
 
     act(() => {
@@ -303,6 +306,51 @@ describe('probe refresh controls', () => {
       privateSite.value = true;
     });
     expect(view.container.querySelector('#probe-status-root')?.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('keeps alert history after recovery and reports only current conditions even after history eviction', () => {
+    connection.value = 'live';
+    nodes.value = [sampleNode('n1')];
+    events.value = [{
+      id: 1, nodeUuid: 'n1', nodeName: 'n1', type: 'offline', severity: 'danger', isAlert: true, timeStr: '12:00:00',
+    }];
+    const { container } = render(<ProbeStatusPopover />);
+    fireEvent.click(screen.getByRole('button', { name: /探针状态/ }));
+    const badge = () => container.querySelector('#probe-alert-badge');
+    const status = () => container.querySelector('#probe-events-status-badge')?.textContent;
+    expect(badge()).toBeNull();
+    expect(status()).toBe('运行平稳');
+    fireEvent.click(container.querySelector('[data-evfilter="alert"]')!);
+    expect(container.textContent).toContain('节点离线');
+    act(() => {
+      nodes.value = [sampleNode('n1', { cpu: 88, trafficLimitTB: 1, trafficUsedTB: 0.98, expireDays: 7 })];
+      events.value = Array.from({ length: 32 }, (_, id) => ({
+        id: id + 2, nodeUuid: 'n1', nodeName: 'n1', type: 'online', severity: 'success', isAlert: false, timeStr: '12:01:00',
+      }));
+    });
+    expect(badge()?.textContent).toBe('2');
+    expect(badge()?.getAttribute('data-severity')).toBe('danger');
+    expect(container.textContent).toContain('暂无异常记录');
+    act(() => { loggedIn.value = true; });
+    expect(badge()?.textContent).toBe('3');
+    act(() => { displayOverrides.value = { refresh_interval: 0 }; });
+    expect(badge()).toBeNull();
+    expect(status()).toBe('已暂停');
+    act(() => {
+      lastSyncAt.value = Date.now();
+      connection.value = 'connecting';
+      displayOverrides.value = {};
+    });
+    expect(badge()).toBeNull();
+    expect(status()).toBe('等待更新');
+    expect(screen.getByRole('button', { name: /探针状态：等待新数据.*上次同步/ })).not.toBeNull();
+    expect(container.textContent).toContain('上次同步数据');
+    act(() => { connection.value = 'live'; });
+    expect(badge()?.textContent).toBe('3');
+    act(() => { displayOverrides.value = {}; nodes.value = [sampleNode('n1', { online: null, hasTelemetry: false })]; });
+    expect(status()).toBe('数据不足');
+    act(() => { nodes.value = []; });
+    expect(status()).toBe('数据不足');
   });
 
   it('positions the portaled menu from layout dimensions before opening and retains its exit geometry', async () => {

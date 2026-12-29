@@ -17,6 +17,10 @@ const SLAT_PITCH_Y = 7.3;
 const SLAT_RADIUS = Math.max(0.6, 0.25 * SLAT_SIZE * 0.5);
 const SLAT_DITHER_AMP = 0.0035;
 const SLAT_DITHER_RAMP = 0.012;
+const MAX_SLAT_RADIUS_X = 185;
+const MAX_SLAT_RADIUS_Y = 145;
+export const LOADING_HALF_WIDTH = MAX_SLAT_RADIUS_X + SLAT_SIZE;
+export const LOADING_HALF_HEIGHT = MAX_SLAT_RADIUS_Y + SLAT_SIZE;
 
 export interface LoadingBreathFrame {
   readonly width: number;
@@ -240,8 +244,8 @@ function drawBackgroundSlats(
 ): void {
   const reveal = Math.pow(pulse, 1.35);
   if (reveal <= 0.003) return;
-  const radiusX = clamp(frame.width * 0.22, 125, 185);
-  const radiusY = clamp(frame.height * 0.22, 105, 145);
+  const radiusX = clamp(frame.width * 0.22, 125, MAX_SLAT_RADIUS_X);
+  const radiusY = clamp(frame.height * 0.22, 105, MAX_SLAT_RADIUS_Y);
   const maxCol = Math.ceil(radiusX / SLAT_PITCH_X);
   const maxRow = Math.ceil(radiusY / SLAT_PITCH_Y);
   const grid = SLAT_GRID[frame.isDark ? 'dark' : 'light'];
@@ -282,7 +286,8 @@ export function drawLoadingBreathFrame(
   const dpr = Number.isFinite(frame.dpr) && frame.dpr! > 0 ? Math.min(frame.dpr!, 2) : 1;
   const palette = PALETTE[frame.isDark ? 'dark' : 'light'];
 
-  ctx.clearRect(0, 0, frame.width, frame.height);
+  ctx.clearRect(frame.dotX - LOADING_HALF_WIDTH, frame.dotY - LOADING_HALF_HEIGHT,
+    LOADING_HALF_WIDTH * 2, LOADING_HALF_HEIGHT * 2);
   drawBackgroundSlats(ctx, frame, palette, pulse);
 
   const innerAlpha = lerp(palette.innerMinAlpha, palette.innerMaxAlpha, pulse);

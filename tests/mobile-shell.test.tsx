@@ -209,6 +209,25 @@ describe('MobileDock', () => {
 });
 
 describe('sheet swipe dismissal', () => {
+  it('leaves scrolling and pinch gestures on public remarks to the browser while retaining header dismissal', () => {
+    const { panel, controller } = sheetHarness();
+    const title = document.createElement('div');
+    panel.prepend(title);
+    title.className = 'sg-sheet-drag-head';
+    const remark = title.appendChild(document.createElement('div'));
+    remark.className = 'sg-detail-remark';
+    dispatchTouch(remark, 'touchstart', [touch(1, 0, 0, remark)]);
+    expect(dispatchTouch(remark, 'touchmove', [touch(1, 0, 80, remark)]).defaultPrevented).toBe(false);
+    const pinch = [touch(1, 0, 80, remark), touch(2, 40, 80, remark)];
+    dispatchTouch(remark, 'touchstart', pinch);
+    expect(dispatchTouch(remark, 'touchmove', pinch).defaultPrevented).toBe(false);
+    expect(controller.state()).toBe('idle');
+    dispatchTouch(title, 'touchstart', [touch(3, 0, 0, title)]);
+    expect(dispatchTouch(title, 'touchmove', [touch(3, 0, 80, title)]).defaultPrevented).toBe(true);
+    expect(controller.state()).toBe('drag');
+    controller.dispose();
+  });
+
   it.each(['button', 'Escape'])('leaves sheet exit to CSS after dragging back to zero and closing by %s', (trigger) => {
     vi.useFakeTimers();
     const stage = document.createElement('div');

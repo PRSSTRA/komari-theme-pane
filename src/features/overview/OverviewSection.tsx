@@ -1,4 +1,3 @@
-import { useEffect } from 'preact/hooks';
 import {
   effectiveSettings,
   filteredNodes,
@@ -29,17 +28,6 @@ export function OverviewSection({
   const showSummary = settings.show_summary_bar;
   const openNode = onOpenDetail ?? ((nodeId: string) => { openDetail(nodeId); });
 
-  useEffect(() => {
-    const stage = document.getElementById('sg-stage');
-    if (!stage) return;
-    const previous = stage.getAttribute('data-overview-carousel');
-    stage.setAttribute('data-overview-carousel', 'false');
-    return () => {
-      if (previous === null) stage.removeAttribute('data-overview-carousel');
-      else stage.setAttribute('data-overview-carousel', previous);
-    };
-  }, []);
-
   if (showMap) {
     return (
       <section
@@ -57,7 +45,6 @@ export function OverviewSection({
             viewportMode="atlas"
             underNavbar
             hasBottomOverlay={showSummary}
-            showClock={settings.show_map_clock}
             showSolarTerminator={settings.show_solar_terminator}
             mobileAppMode={mobileAppMode.value}
             onSelectNode={openNode}

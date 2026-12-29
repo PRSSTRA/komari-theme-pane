@@ -1,10 +1,11 @@
 import manifest from '../../komari-theme.json' with { type: 'json' };
 import countryLabelPoints from '../data/country-label-points';
 import { devPreviewBridge } from '../dev/preview-session';
+import { normalizeTraffic } from './quota';
 import type { ConnectionStatus, LoginResultStatus, NormalizedNode, RawNode, RawPingTask,
   RawPublicSettings, RawTelemetryReport, RawThemeSettings, TelemetrySnapshot } from './types';
 import { MAX_REFRESH_SECONDS, MIN_REFRESH_SECONDS } from './preference-values';
-const MiB = 1024 ** 2, GiB = 1024 ** 3, TiB = 1024 ** 4, DAY_MS = 86_400_000;
+const MiB = 1024 ** 2, GiB = 1024 ** 3, DAY_MS = 86_400_000;
 const REQUEST_TIMEOUT_MS = 10_000, POLL_INTERVAL_MS = 2_000, MAX_RETRY_MS = 15_000;
 type JsonObject = Record<string, unknown>;
 type Timer = ReturnType<typeof setTimeout>;
@@ -160,15 +161,6 @@ function countryCode(value: unknown): string {
   }
   return '';
 }
-function quotaBytes(up: number, down: number, type: unknown): number {
-  switch (text(type).toLowerCase()) {
-    case 'up': return up;
-    case 'down': return down;
-    case 'sum': return up + down;
-    case 'min': return Math.min(up, down);
-    default: return Math.max(up, down);
-  }
-}
 export function normalizeNodes(
   rawNodes: readonly RawNode[],
   snapshot?: TelemetrySnapshot | null,
@@ -182,9 +174,6 @@ export function normalizeNodes(
     const point = countryLabelPoints[region];
     const flag = region
       ? String.fromCodePoint(region.charCodeAt(0) + 0x1f1a5, region.charCodeAt(1) + 0x1f1a5) : '';
-    const up = number(report?.network?.totalUp);
-    const down = number(report?.network?.totalDown);
-    const trafficLimit = Math.max(0, number(node.traffic_limit));
     const expiredAt = loggedIn ? timestamp(node.expired_at) : null;
     const billingCycleDays = loggedIn ? Math.max(0, number(node.billing_cycle)) : 0;
     const currency = text(node.currency).trim();
@@ -202,6 +191,7 @@ export function normalizeNodes(
       cores: number(node.cpu_cores || report?.cpu?.cores), physicalCores: number(node.cpu_physical_cores),
       gpuName: text(node.gpu_name), public_remark: text(node.public_remark),
       online: online?.has(node.uuid) ?? null, hasTelemetry: Boolean(report),
+      cpuKnown: Number.isFinite(report?.cpu?.usage),
       updatedAt: timestamp(report?.updated_at), weight: number(node.weight),
       tags: text(node.tags).split(';').map((tag) => tag.trim()).filter(Boolean),
       price, billingAmount: price, billingCycleDays,
@@ -213,8 +203,7 @@ export function normalizeNodes(
       diskUsed: number(report?.disk?.used) / GiB, diskTotal: number(report?.disk?.total ?? node.disk_total) / GiB,
       swapUsedGB, swapTotalGB,
       netIn: number(report?.network?.down) / MiB, netOut: number(report?.network?.up) / MiB,
-      trafficUsedTB: (trafficLimit > 0 ? quotaBytes(up, down, node.traffic_limit_type) : up + down) / TiB,
-      trafficLimitTB: trafficLimit / TiB, totalUpGB: up / GiB, totalDownGB: down / GiB,
+      ...normalizeTraffic(node, report?.network),
       load: number(report?.load?.load1), load5: number(report?.load?.load5),
       load15: number(report?.load?.load15), temp: number(report?.temp),
       proc: number(report?.process), tcp: number(report?.connections?.tcp), udp: number(report?.connections?.udp),
@@ -314,7 +303,7 @@ export function watchTelemetry(
     };
     socket.onerror = socket.onclose = () => reconnect('disconnected');
     socket.onmessage = ({ data }: MessageEvent<unknown>) => {
-      if (typeof data !== 'string') return;
+      if (!inFlight || typeof data !== 'string') return;
       let message: unknown;
       try { message = JSON.parse(data) as unknown; } catch { return; }
       if (!isObject(message) || message.status !== 'success' || !isObject(message.data)) return;
@@ -327,9 +316,10 @@ export function watchTelemetry(
       hasInitialSnapshot = true;
       lastSnapshotAt = Date.now();
       retryMs = 1_000;
+      onSnapshot(snapshot);
+      if (stopped) return;
       publishStatus(currentIntervalMs === 0 ? 'paused' : 'live');
       schedulePoll(currentIntervalMs);
-      if (!stopped) onSnapshot(snapshot);
     };
     publishStatus('connecting');
   }
@@ -351,15 +341,20 @@ export function watchTelemetry(
     currentIntervalMs = normalized;
     if (stopped) return;
     if (currentIntervalMs === 0) {
-      if (hasInitialSnapshot && !forceOneShot) {
+      if (hasInitialSnapshot) {
+        forceOneShot = false;
         clearTimeout(nextRequestTimer);
+        if (inFlight || socket?.readyState === WebSocket.CONNECTING) {
+          clearTimeout(deadlineTimer);
+          closeSocket();
+        }
         publishStatus('paused');
       }
       return;
     }
+    if (status === 'paused') publishStatus('connecting');
     if (isHidden()) return;
     if (socket?.readyState === WebSocket.OPEN) {
-      if (status === 'paused') publishStatus('live');
       if (!inFlight) {
         const elapsed = lastSnapshotAt ? Date.now() - lastSnapshotAt : currentIntervalMs;
         const delay = Math.max(0, currentIntervalMs - elapsed);
