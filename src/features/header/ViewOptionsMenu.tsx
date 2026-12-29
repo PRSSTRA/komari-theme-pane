@@ -25,12 +25,11 @@ interface ToggleOption {
   en: string;
   icon: IconName;
   admin?: boolean;
-  tableZh?: string;
   tableEn?: string;
 }
 
 const fieldOptions: readonly ToggleOption[] = [
-  { key: 'show_total_traffic', zh: '节点累计流量', en: 'Cumulative Traffic', tableZh: '累计流量列', icon: 'traffic' },
+  { key: 'show_total_traffic', zh: '节点累计流量', en: 'Cumulative Traffic', icon: 'traffic' },
   { key: 'show_pricing', zh: '费用与到期时间', en: 'Billing & Expiry', tableEn: 'Billing Info', icon: 'credit-card', admin: true },
   { key: 'show_traffic_bar', zh: '月流量配额进度条', en: 'Monthly Quota Bar', tableEn: 'Monthly Quota', icon: 'toggle' },
   { key: 'show_tags', zh: '节点标签', en: 'Node Tags', icon: 'tag' },
@@ -149,14 +148,12 @@ export function ViewOptionsMenu({ menuRef, open, mobile }: ViewOptionsMenuProps)
       </div>
 
       <div class="sg-vo-section">
-        <div class="sg-vo-section-label">
-          {isCard ? (isZh ? '卡片显示字段' : 'Card Fields') : (isZh ? '列表显示字段' : 'Table Columns')}
-        </div>
+        <div class="sg-vo-section-label">{isZh ? '显示字段' : 'Display Fields'}</div>
         <div class="space-y-1">
           {fieldOptions.filter((option) => !option.admin || loggedIn.value === true).map((option) => {
             const disabled = option.key === 'show_tags' && !hasTags;
             const checked = !disabled && settings[option.key];
-            const title = isZh ? (!isCard && option.tableZh || option.zh) : (!isCard && option.tableEn || option.en);
+            const title = isZh ? option.zh : (!isCard && option.tableEn || option.en);
             return (
               <div class="sg-vo-row flex items-center justify-between gap-3 rounded-sm px-2 py-2 transition-colors hover:bg-[var(--hover-faint)]" key={option.key}>
                 <div class="flex min-w-0 items-center gap-2">

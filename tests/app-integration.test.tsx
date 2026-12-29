@@ -661,7 +661,7 @@ describe('App integration', () => {
     const trafficColumn = () => screen.queryByRole('columnheader', { name: '累计流量' });
     expect(trafficColumn()).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '显示项设置' }));
-    fireEvent.click(screen.getByRole('switch', { name: '累计流量列' }));
+    fireEvent.click(screen.getByRole('switch', { name: '节点累计流量' }));
     await waitFor(() => expect(trafficColumn()).toBeNull());
     expect(total()).toBe(before);
   });

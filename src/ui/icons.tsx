@@ -76,7 +76,6 @@ const ICON_PATHS = {
   activity: { body: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>' },
   'arrow-up': { body: '<path d="M12 20V4m-7 7 7-7 7 7"/>', strokeWidth: 2.1 },
   'arrow-down': { body: '<path d="M12 4v16m-7-7 7 7 7-7"/>', strokeWidth: 2.1 },
-  pulse: { body: '<path d="M2 12h5l3-9 4 18 3-9h5"/>' },
   temperature: { body: '<path d="M14.5 13.6V5a3 3 0 0 0-6 0v8.6a5 5 0 1 0 6 0ZM11.5 10v7"/>' },
   payment: { body: '<path d="M3 8h18M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Zm2 11h4"/>' },
   calendar: { body: '<path d="M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM7 3v4m10-4v4M3 10h18m-12 5h2"/>' },

@@ -160,7 +160,7 @@ function LoadTile({ node, en }: { node: NormalizedNode; en: boolean }) {
   return (
     <dl class="sg-stat-tile">
       <div>
-        <StatLabel icon="pulse" text={en ? 'Load' : '负载'} />
+        <StatLabel icon="chart" text={en ? 'Load' : '负载'} />
         <dd data-m-load class="mono-num">{node.load.toFixed(2)}</dd>
       </div>
       {node.temp > 0 && (
