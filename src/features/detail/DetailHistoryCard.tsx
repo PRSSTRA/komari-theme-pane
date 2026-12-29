@@ -52,15 +52,15 @@ function columnsFor(width: number): number {
   const pitch = width / columns;
   return Math.max(16, columns - Math.min(7, Math.max(6, Math.ceil(50 / pitch))));
 }
-function relativeTimeLabels(history: LoadHistory | PingHistory): string[] {
+function relativeTimeLabels(history: LoadHistory | PingHistory, lang: LangCode): string[] {
   const duration = history.endTime - history.startTime;
   return Array.from({ length: 6 }, (_, index) => {
-    if (index === 5) return 'Now';
+    if (index === 5) return bilingual(lang, '现在', 'Now');
     const minutes = Math.round(duration * (5 - index) / (5 * 60_000));
     return minutes < 60 ? `-${minutes}m` : `-${Math.round(minutes / 60)}h`;
   });
 }
-function buildAxis(meta: DetailSlatsMeta, history: LoadHistory | PingHistory, plotTop: number, width: number, focus: number): HistoryAxis {
+function buildAxis(meta: DetailSlatsMeta, history: LoadHistory | PingHistory, plotTop: number, width: number, focus: number, lang: LangCode): HistoryAxis {
   const y: AxisTick[] = [];
   if (meta.mode === 'load') {
     meta.trackBounds.forEach((track, index) => {
@@ -90,7 +90,7 @@ function buildAxis(meta: DetailSlatsMeta, history: LoadHistory | PingHistory, pl
       );
     });
   }
-  const labels = relativeTimeLabels(history);
+  const labels = relativeTimeLabels(history, lang);
   const guideEnd = meta.originX + meta.plotColumns * meta.pitchX + 1.5;
   const right = Math.max(54, Math.min(width - 14, guideEnd));
   const x = labels.map((label, index) => ({ label, left: 14 + index / (labels.length - 1) * (right - 14) }));
@@ -215,7 +215,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
       }
       metaRef.current = model.interactive ? meta : null;
       const nextAxis = meta && layer.history
-        ? buildAxis(meta, layer.history, plotTop, width, layer.focus) : null;
+        ? buildAxis(meta, layer.history, plotTop, width, layer.focus, model.lang) : null;
       setAxis((current) => current?.signature === nextAxis?.signature ? current : nextAxis);
     };
     const schedule = (): void => { if (!frame) frame = requestAnimationFrame(draw); };
@@ -237,7 +237,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
         column, plotColumns: meta.plotColumns,
         historyStart: model.layer.history?.startTime ?? 0, historyEnd: model.layer.history?.endTime ?? 0,
       };
-      const readout = sample.load ? buildLoadReadout(sample.load, position) : buildPingReadout({
+      const readout = sample.load ? buildLoadReadout(sample.load, position, model.lang) : buildPingReadout({
         ...position,
         series: sample.ping ?? [],
         trackBounds: meta.trackBounds,
@@ -297,7 +297,7 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
   if (!loading && !motionFrame?.fadeOut) keepWhisper.current = false;
 
   return (
-    <div ref={hostRef} id="detail-chart-card" class="km-load-chart glass-panel relative mt-4 overflow-hidden rounded-lg">
+    <div ref={hostRef} id="detail-chart-card" class="km-load-chart glass-panel relative mt-3 overflow-hidden rounded-lg">
       <canvas ref={canvasRef} id="detail-slats-canvas" class="absolute top-0 left-0 block cursor-crosshair" aria-hidden="true" />
       <div class="relative z-10 px-4 pt-3 pb-1">
         <DetailHistoryToolbar hasPing={hasPing} tab={tab} hours={hours} lang={lang} onTabChange={selectTab} onHoursChange={selectHours} />
@@ -315,16 +315,16 @@ export function DetailHistoryCard(props: DetailHistoryCardProps) {
           </span> : motionFrame?.statusText ?? (motionFrame?.fadeOut ? '' : statusText)}
         </span>
         <div id="detail-yticks" data-axis="value" class="absolute inset-0">{axis?.y.map((tick, index) => (
-          <span key={index} class={`absolute right-3.5 text-right mono-num leading-none ${tick.inset ? 'text-[9px]' : '-translate-y-1/2 text-[9.5px]'} ${tick.swatch ? 'inline-flex items-center justify-end gap-1 text-(--sg-tick-fg)' : 'text-(--sg-subtle-fg)'}`} style={{ top: tick.top, opacity: (tick.opacity ?? 1) * motion.reveal, textShadow: 'var(--sg-tick-shadow)' }}>
+          <span key={index} class={`absolute right-3.5 text-right mono-num text-[10px] leading-[1.2] ${tick.inset ? '' : '-translate-y-1/2'} ${tick.swatch ? 'inline-flex items-center justify-end gap-1 text-(--sg-tick-fg)' : 'text-(--sg-subtle-fg)'}`} style={{ top: tick.top, opacity: (tick.opacity ?? 1) * motion.reveal, textShadow: 'var(--sg-tick-shadow)' }}>
             {tick.swatch && <span aria-hidden="true" class="h-[8px] w-[2px] shrink-0 rounded-full opacity-85" style={{ background: tick.swatch }} />}
             {tick.swatch ? <span>{tick.label}</span> : tick.label}
           </span>
         ))}</div>
-        <div id="detail-xticks" data-axis="time" class="absolute inset-0">{axis?.x.map((tick, index) => <span key={index} class="absolute mono-num text-[9.5px] leading-none text-(--sg-subtle-fg)" style={{ left: tick.left, top: axis.xTop, opacity: motion.reveal, transform: `translateX(${index === 0 ? '0%' : index === axis.x.length - 1 ? '-100%' : '-50%'})`, textShadow: 'var(--sg-tick-shadow)' }}>{tick.label}</span>)}</div>
+        <div id="detail-xticks" data-axis="time" class="absolute inset-0">{axis?.x.map((tick, index) => <span key={index} class={`absolute ${index === axis.x.length - 1 && lang === 'zh-CN' ? 'tabular-num' : 'mono-num'} text-[10px] leading-[1.2] text-(--sg-subtle-fg)`} style={{ left: tick.left, top: axis.xTop, opacity: motion.reveal, transform: `translateX(${index === 0 ? '0%' : index === axis.x.length - 1 ? '-100%' : '-50%'})`, textShadow: 'var(--sg-tick-shadow)' }}>{tick.label}</span>)}</div>
         <DetailPingExpand count={drawing.series?.length ?? 0} expanded={drawing.expansion > 0} lang={lang} onClick={toggleExpanded}
           chevron={motionFrame?.chevron ? motion.expansion : undefined}
           reveal={motionFrame?.fadingLegend ? motion.reveal : undefined} inert={motionFrame?.fadeOut} />
-        <div ref={tipRef} id="detail-slats-tip" class={`bg-popover pointer-events-none absolute z-20 max-w-[calc(100%-16px)] flex-wrap items-center gap-y-1 rounded-sm px-2 py-1 mono-num text-[10px] ${tip ? 'inline-flex' : 'hidden'}`} style={{ top: tip?.top }}>{tip && <>
+        <div ref={tipRef} id="detail-slats-tip" class={`bg-popover pointer-events-none absolute z-20 max-w-[calc(100%-16px)] flex-wrap items-center gap-y-1 rounded-sm px-2 py-1 tabular-num text-[11px] leading-[1.35] ${tip ? 'inline-flex' : 'hidden'}`} style={{ top: tip?.top }}>{tip && <>
           <span style={{ color: 'var(--sg-subtle-fg)' }}>{tip.readout.time}</span><span class="mx-2 opacity-40">|</span>
           {tip.readout.items.map(({ label, value, loss, range, swatch, timedOut }, index) => <Fragment key={index}>
             {index > 0 && <span class="mx-1 opacity-40">·</span>}

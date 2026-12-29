@@ -54,7 +54,7 @@ interface AtlasAxisState {
 const EMPTY_HOVER: NetworkSlatsHover = { direction: null, column: -1 };
 
 function buildTrackView(track: NetworkAtlasTrackMeta): TrackAxisView {
-  const maxStartLeft = Math.max(0, Math.round(track.rect.width - track.rightInset - 96));
+  const maxStartLeft = Math.max(0, Math.round(track.rect.width - track.rightInset - 116));
   return {
     max: track.max,
     ticks: track.tickTops,
@@ -295,7 +295,7 @@ export function NetworkAtlasPanel({
     <div id={detail ? 'detail-net-cell' : 'summary-bar'} ref={hostRef}
       data-slot={detail ? undefined : 'panel'} data-network-variant={variantAttr}
       class={className ?? (detail
-        ? 'glass-panel sg-net-atlas sg-net-detail relative flex min-h-[320px] flex-col overflow-hidden rounded-lg [html[data-density=roomy]_&]:min-h-[344px]'
+        ? 'glass-panel sg-net-atlas sg-net-detail relative flex min-h-[320px] flex-col overflow-hidden rounded-lg'
         : hero
           ? 'sg-net-atlas sg-net-hero relative flex min-w-0 flex-col overflow-hidden'
           : 'glass-panel sg-net-atlas relative flex min-w-0 flex-col overflow-hidden rounded-lg')}>
@@ -313,10 +313,10 @@ export function NetworkAtlasPanel({
               {t(lang, 'networkTitle')}
             </span>
           </h2>
-          <span class="sg-panel-meta sg-panel-text mono-num inline-flex items-baseline gap-2 whitespace-nowrap text-[11px]"
+          <span class="sg-panel-meta sg-panel-text inline-flex items-baseline gap-2 whitespace-nowrap text-[11px]"
             style={{ color: 'var(--sg-subtle-fg)' }}>
             <span id={detail ? undefined : 'net-total-label'}>{t(lang, 'totalTraffic')}</span>{' '}
-            <strong id={`${prefix}-total-val`} class="font-semibold text-foreground">{totalText}</strong>
+            <strong id={`${prefix}-total-val`} class="tabular-num font-semibold text-foreground">{totalText}</strong>
           </span>
         </div>
       </div>
@@ -329,12 +329,12 @@ export function NetworkAtlasPanel({
               <div class="sg-net-track-head">
                 <div class="sg-net-track-primary">
                   <span id={`${prefix}-${track.direction}-label`} class="sg-net-track-dir">{`${track.arrow} ${track.label}`}</span>
-                  <span class="sg-net-track-reading mono-num">
+                  <span class="sg-net-track-reading tabular-num">
                     <span id={`${prefix}-${track.direction}-rate`} class="sg-net-track-rate font-semibold text-foreground">{track.parts.value}</span>{' '}
                     <span id={`${prefix}-${track.direction}-unit`} class="sg-net-track-unit">{track.parts.unit}</span>
                   </span>
                 </div>
-                <span id={`${prefix}-${track.direction}-total`} class="sg-net-track-total mono-num">
+                <span id={`${prefix}-${track.direction}-total`} class="sg-net-track-total tabular-num">
                   {hasNodes ? `${track.arrow} ${formatTrafficGB(track.totalGB)}` : '—'}
                 </span>
               </div>
@@ -351,7 +351,7 @@ export function NetworkAtlasPanel({
                 </>}
                 {trackTip && (
                   <div id="net-unified-tip" ref={tipRef} role="tooltip"
-                    class="sg-net-tip sg-net-track-tip bg-popover mono-num rounded-sm" style={{ top: trackTip.top }}>
+                    class="sg-net-tip sg-net-track-tip bg-popover tabular-num rounded-sm" style={{ top: trackTip.top }}>
                     {trackTip.text}
                   </div>
                 )}
@@ -373,7 +373,7 @@ export function NetworkAtlasPanel({
       </div>
       {detail && (
         <div ref={tipRef} id="dnet-tip"
-          class={`sg-net-tip bg-popover mono-num z-20 rounded-sm ${visibleTip ? '' : 'hidden'}`}
+          class={`sg-net-tip bg-popover tabular-num z-20 rounded-sm ${visibleTip ? '' : 'hidden'}`}
           style={{ top: visibleTip?.top }}>
           {visibleTip?.text}
         </div>

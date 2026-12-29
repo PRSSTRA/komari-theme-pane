@@ -208,12 +208,12 @@ function NetworkCardPanel({
 
   const rateRow = (dir: NetworkDirection, value: string, unit: string) => (
     <div class="flex items-baseline justify-between gap-2">
-      <span id={`net-${dir}-label`} class="whitespace-nowrap text-[10.5px] text-muted-foreground">
+      <span id={`net-${dir}-label`} class="whitespace-nowrap text-[11px] text-muted-foreground">
         {dir === 'up' ? `↑ ${bilingual(lang, '上行', 'Upload')}` : `↓ ${bilingual(lang, '下行', 'Download')}`}
       </span>
-      <span class="mono-num whitespace-nowrap text-[11.5px] font-semibold">
+      <span class="tabular-num whitespace-nowrap text-xs font-semibold">
         <span id={`net-${dir}-rate`}>{value}</span>{' '}
-        <span id={`net-${dir}-unit`} class="text-[9.5px] font-normal" style={{ color: 'var(--sg-subtle-fg)' }}>
+        <span id={`net-${dir}-unit`} class="text-[10px] font-normal" style={{ color: 'var(--sg-subtle-fg)' }}>
           {unit}
         </span>
       </span>
@@ -243,11 +243,11 @@ function NetworkCardPanel({
               <span id="net-title-label" class="sg-panel-text">{t(lang, 'networkTitle')}</span>
             </h2>
             <span
-              class="sg-panel-meta sg-panel-text block mono-num whitespace-nowrap text-[10px] sm:text-[10.5px]"
+              class="sg-panel-meta sg-panel-text block whitespace-nowrap text-[11px]"
               style={{ color: 'var(--sg-subtle-fg)' }}
             >
               <span id="net-total-label">{t(lang, 'totalTraffic')}</span>{' '}
-              <strong id="net-total-val" class="font-medium text-foreground">{totalText}</strong>
+              <strong id="net-total-val" class="tabular-num font-medium text-foreground">{totalText}</strong>
             </span>
           </div>
           {rateRow('up', upParts.value, upParts.unit)}
@@ -290,7 +290,7 @@ function NetworkCardPanel({
             id="net-unified-tip"
             ref={tipRef}
             role="tooltip"
-            class="sg-net-tip bg-popover mono-num z-20 rounded-sm"
+            class="sg-net-tip bg-popover tabular-num z-20 rounded-sm"
             style={{ top: tooltip.top }}
           >
             {tooltip.text}

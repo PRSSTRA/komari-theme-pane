@@ -42,12 +42,12 @@ interface LegendProps {
   readonly onFocus: (index: number) => void;
 }
 
-function LoadLegend({ node }: Pick<LegendProps, 'node'>) {
+function LoadLegend({ node, lang }: Pick<LegendProps, 'node' | 'lang'>) {
   const hasRam = node.online && node.ramTotal > 0;
   return (
-    <div id="detail-load-legend" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
-      <span class="flex items-center gap-2"><span class={`${DOT} bg-(--sg-series-cpu)`} />CPU (%) · <strong class="mono-num text-foreground">{node.online ? `${node.cpu.toFixed(1)}%` : '—'}</strong></span>
-      <span class="flex items-center gap-2"><span class={`${DOT} bg-(--sg-series-ram)`} />RAM (%) · <strong class="mono-num text-foreground">{hasRam ? `${(node.ramUsed / node.ramTotal * 100).toFixed(1)}%` : '—'}</strong>{hasRam && <>{' '}<span class="mono-num text-[10.5px] text-(--sg-subtle-fg)">({formatCapacity(node.ramUsed)} / {formatCapacity(node.ramTotal)} GB)</span></>}</span>
+    <div id="detail-load-legend" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] leading-[1.35] text-muted-foreground">
+      <span class="flex items-center gap-2"><span class={`${DOT} bg-(--sg-series-cpu)`} />CPU (%) · <strong class="tabular-num text-foreground">{node.online ? `${node.cpu.toFixed(1)}%` : '—'}</strong></span>
+      <span class="flex items-center gap-2"><span class={`${DOT} bg-(--sg-series-ram)`} />{bilingual(lang, '内存 (%)', 'RAM (%)')} · <strong class="tabular-num text-foreground">{hasRam ? `${(node.ramUsed / node.ramTotal * 100).toFixed(1)}%` : '—'}</strong>{hasRam && <>{' '}<span class="tabular-num text-[11px] text-(--sg-subtle-fg)">({formatCapacity(node.ramUsed)} / {formatCapacity(node.ramTotal)} GB)</span></>}</span>
     </div>
   );
 }
@@ -67,7 +67,7 @@ function PingLegend({ series, focus, lang, onFocus }: Omit<LegendProps, 'node' |
         const latency = latest?.value == null ? '—' : `${Math.round(latest.value)}ms`;
         const content = <>
           <span class={DOT} style={{ background: PING_SWATCHES[index % PING_SWATCHES.length] }} />
-          <span class="min-w-0 break-words leading-[1.35]">{name} · <strong class="mono-num whitespace-nowrap text-foreground">{latency}</strong> · <span class={`mono-num whitespace-nowrap ${lossTone}`}>{loss}</span></span>
+          <span class="min-w-0 break-words leading-[1.35]">{name} · <strong class="tabular-num whitespace-nowrap text-foreground">{latency}</strong> · <span class={`tabular-num whitespace-nowrap ${lossTone}`}>{loss}</span></span>
         </>;
         return canIsolate
           ? <button key={id} type="button" class="sg-legend-chip" data-ping-focus={index} data-focused={String(focus === index)} data-muted={String(focus >= 0 && focus !== index)} data-tooltip={tip} title={tip} onClick={() => onFocus(focus === index ? -1 : index)}>{content}</button>
@@ -79,7 +79,7 @@ function PingLegend({ series, focus, lang, onFocus }: Omit<LegendProps, 'node' |
 }
 
 export function DetailHistoryLegend({ node, tab, series, focus, lang, onFocus }: LegendProps) {
-  return tab === 'load' ? <LoadLegend node={node} /> : <PingLegend series={series} focus={focus} lang={lang} onFocus={onFocus} />;
+  return tab === 'load' ? <LoadLegend node={node} lang={lang} /> : <PingLegend series={series} focus={focus} lang={lang} onFocus={onFocus} />;
 }
 
 export function DetailPingExpand({ count, expanded, lang, onClick, chevron, reveal, inert }: {

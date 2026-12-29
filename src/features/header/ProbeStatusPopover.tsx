@@ -214,18 +214,18 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
       data-open={mobile ? undefined : String(open)}
       role="dialog" aria-labelledby="probe-menu-title"
       aria-hidden={open ? undefined : 'true'} inert={open ? undefined : true}
-      class="bg-popover sg-popover-anim sg-probe-popover absolute right-0 top-10 z-40 w-[304px] max-w-[calc(100vw-24px)] rounded-lg text-xs sm:w-[348px]"
+      class="bg-popover sg-popover-anim sg-probe-popover sg-scroll-thin absolute right-0 top-10 z-40 w-[336px] max-w-[calc(100vw-24px)] rounded-lg text-xs sm:w-[348px]"
     >
       <div class="sg-probe-head">
         <div class="min-w-0 flex-1">
-          <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-2 text-[13px] font-semibold tracking-tight text-foreground">
+          <h2 id="probe-menu-title" class="flex min-w-0 items-center gap-2 text-[13px] font-semibold tracking-[-0.005em] text-foreground">
             <span id="probe-menu-dot" class="sg-probe-dot sg-dot-6"
               style={{ background: color }} data-pulse={String(pulse)} aria-hidden="true" />
             <span id="probe-menu-title-text" class="truncate">{status}</span>
           </h2>
-          <p class="sg-probe-sync mono-num">
+          <p class="sg-probe-sync">
             <span>{isZh ? '上次同步' : 'Updated'}</span>{' '}
-            <span id="probe-last-sync">{lastSync}</span>
+            <span id="probe-last-sync" class="tabular-num">{lastSync}</span>
           </p>
         </div>
         <TactileButton id="probe-refresh-now" data-slot="button" data-variant="ghost" tactile="tap"
@@ -244,7 +244,7 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
               <span class="sg-dot-6" style={{ background: dot }} aria-hidden="true" />
               <span>{label}</span>
             </span>
-            <span id={`probe-count-${key}`} class="sg-probe-metric-value mono-num"
+            <span id={`probe-count-${key}`} class="sg-probe-metric-value tabular-num"
               data-muted={count === 0 ? 'true' : undefined}
               style={numColor ? { color: numColor } : undefined}>{count}</span>
           </div>
@@ -268,8 +268,10 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
       <div class="sg-probe-section">
         <div class="flex items-center justify-between gap-2">
           <span id="probe-interval-label" class="text-[11px] font-medium text-muted-foreground">{isZh ? '刷新频率' : 'Refresh Interval'}</span>
-          <span id="probe-interval-current" class="sg-probe-rate-badge mono-num">
-            {customActive ? `${isZh ? '自定义' : 'Custom'} ${interval}s` : rate}
+          <span id="probe-interval-current" class="sg-probe-rate-badge">
+            {customActive
+              ? <>{isZh ? '自定义' : 'Custom'} <span class="tabular-num">{interval}s</span></>
+              : <span class={interval > 0 ? 'tabular-num' : undefined}>{rate}</span>}
           </span>
         </div>
         <SegmentedTabs
@@ -292,7 +294,7 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
                   autoComplete="off" autoCorrect="off" autoCapitalize="none" spellcheck={false}
                   value={customSeconds} aria-invalid={error ? 'true' : undefined}
                   aria-describedby="probe-custom-error" placeholder="1–60"
-                  class="mono-num h-full w-full min-w-0 bg-transparent text-xs outline-none"
+                  class="tabular-num h-full w-full min-w-0 bg-transparent text-xs outline-none"
                   onInput={(event) => { setCustomSeconds(event.currentTarget.value); setError(''); clearFeedback(); }}
                 />
               </span>
@@ -309,7 +311,7 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
               </span>
             </TactileButton>
           </div>
-          <p id="probe-custom-error" role="status" aria-live="polite" class="empty:hidden text-[11px] text-(--sg-danger)">{error}</p>
+          <p id="probe-custom-error" role="status" aria-live="polite" class="sg-text-pretty empty:hidden text-[11px] leading-[1.4] text-(--sg-danger)">{error}</p>
           <p id="probe-custom-success" role="status" aria-live="polite" class="sr-only">{feedback}</p>
         </form>
       </div>
@@ -331,12 +333,12 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
           <span class="sg-probe-compact">{isZh ? '中断' : 'Offline'}</span>
           <span class="sg-probe-verbose">{isZh ? '连接中断' : 'Disconnected'}</span>
         </> : connecting ? (isZh ? '连接中…' : 'Connecting…') : paused && total === 0 ? rate : <>
-          <span class="mono-num">{online}/{total}</span>
+          <span class="tabular-num">{online}/{total}</span>
           <span class="sg-probe-verbose">{isZh ? ' 在线' : ' online'}</span>
         </>}</span>
-        <span id="probe-status-rate" class="mono-num sg-probe-verbose" hidden={connecting || disconnected || (paused && total === 0)}>{rate}</span>
+        <span id="probe-status-rate" class={`${interval > 0 ? 'tabular-num ' : ''}sg-probe-verbose`} hidden={connecting || disconnected || (paused && total === 0)}>{rate}</span>
         {alertCount > 0 && (
-          <span id="probe-alert-badge" class="sg-probe-alert-badge mono-num" data-severity={alertSeverity} aria-hidden="true">
+          <span id="probe-alert-badge" class="sg-probe-alert-badge tabular-num" data-severity={alertSeverity} aria-hidden="true">
             {badgeText}
           </span>
         )}

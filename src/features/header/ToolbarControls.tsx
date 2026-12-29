@@ -72,14 +72,30 @@ export function ToolbarControls() {
     if (!viewOpen && !sortOpen) return;
     const viewButton = viewRoot.current?.querySelector<HTMLButtonElement>('#btn-view-options') ?? null;
     const sortButton = sortRoot.current?.querySelector<HTMLButtonElement>('#sort-select-trigger') ?? null;
-    if (!mobile && viewOpen) void positionMenu(viewButton, viewMenu.current, 'bottom-end');
-    if (!mobile && sortOpen) void positionMenu(sortButton, sortMenu.current, 'bottom-end');
+    const controller = new AbortController();
+    const reposition = () => {
+      if (viewOpen) void positionMenu(viewButton, viewMenu.current, 'bottom-end', { signal: controller.signal });
+      if (sortOpen) void positionMenu(sortButton, sortMenu.current, 'bottom-end', { signal: controller.signal });
+    };
+    if (!mobile) {
+      reposition();
+      window.addEventListener('resize', reposition, { passive: true });
+      window.addEventListener('scroll', reposition, { passive: true });
+    }
     if (sortOpen && !mobile) {
       sortMenu.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
     }
-    return bindPopoverDismiss(viewOpen ? 'view-options' : 'sort', viewOpen ? viewButton : sortButton, (target) =>
+    const releaseDismiss = bindPopoverDismiss(viewOpen ? 'view-options' : 'sort', viewOpen ? viewButton : sortButton, (target) =>
       Boolean(viewRoot.current?.contains(target) || sortRoot.current?.contains(target)
         || viewMenu.current?.contains(target) || sortMenu.current?.contains(target)));
+    return () => {
+      controller.abort();
+      if (!mobile) {
+        window.removeEventListener('resize', reposition);
+        window.removeEventListener('scroll', reposition);
+      }
+      releaseDismiss();
+    };
   }, [mobile, sortOpen, viewOpen]);
 
   const closeSort = () => {

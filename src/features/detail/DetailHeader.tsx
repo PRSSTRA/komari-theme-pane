@@ -132,7 +132,7 @@ export function DetailHeader({
           <div class="flex flex-wrap items-center gap-2">
             <span class="inline-flex min-w-0 max-w-full items-center gap-2">
               <FlagBadge region={node.region} size="lg" />
-              <h1 id="detail-title" tabIndex={mobileAppMode.value ? -1 : undefined} autofocus={mobileAppMode.value} class="min-w-0 truncate text-[17px] font-semibold tracking-[-0.02em] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--focus-line)">{node.name}</h1>
+              <h1 id="detail-title" title={node.name} tabIndex={mobileAppMode.value ? -1 : undefined} autofocus={mobileAppMode.value} class="min-w-0 truncate text-[18px] font-semibold leading-[1.2] tracking-[-0.022em] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--focus-line)">{node.name}</h1>
             </span>
             <span class="inline-flex shrink-0 items-center gap-2">
               <NodeBadge class="sg-detail-presence" tone={node.online === null ? 'text-muted-foreground' : node.online ? 'text-(--sg-success)' : 'text-(--sg-danger)'}>
@@ -148,9 +148,9 @@ export function DetailHeader({
               </NodeBadge> : pinned && <NodeBadge><Icon name="pin" class="h-2.5 w-2.5 shrink-0" stroke-width={2} /><span>{t(lang, 'pinned')}</span></NodeBadge>}
             </span>
           </div>
-          <div id="detail-subtitle" class="mt-1 truncate text-xs text-muted-foreground">{subtitle}</div>
-          <p role="status" class="empty:hidden text-xs text-(--sg-danger)">{open && loggedIn && pinSaveFailure.value === 'detail' ? bilingual(lang, '未能保存置顶节点', 'Pinned nodes could not be saved') : ''}</p>
-          {node.public_remark && <div class="mt-1 truncate text-[11px] text-(--sg-subtle-fg)">{node.public_remark}</div>}
+          <div id="detail-subtitle" title={subtitle} class="mt-1 truncate text-[13px] leading-[1.4] text-muted-foreground">{subtitle}</div>
+          <p role="status" class="sg-text-pretty empty:hidden text-xs leading-[1.4] text-(--sg-danger)">{open && loggedIn && pinSaveFailure.value === 'detail' ? bilingual(lang, '未能保存置顶节点', 'Pinned nodes could not be saved') : ''}</p>
+          {node.public_remark && <div title={node.public_remark} class="mt-1 sg-text-pretty text-xs leading-[1.45] text-(--sg-subtle-fg)">{node.public_remark}</div>}
         </div>
         <div class="sg-detail-head-actions flex shrink-0 items-center gap-1">
           <TactileButton buttonRef={buttonRef} tactile="result" nativePulse={() => openRef.current}

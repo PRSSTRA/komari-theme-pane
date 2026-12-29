@@ -405,7 +405,7 @@ describe('Plan B display options, densities, and node states', () => {
     const loadTile = tiles[0]!;
     expect([...loadTile.querySelectorAll('dt')].map(el => el.textContent)).toEqual(['Load', 'Temp']);
     expect(loadTile.querySelector('[data-m-load]')?.textContent).toBe('0.80');
-    expect(loadTile.querySelector('[data-m-temp]')?.textContent).toBe('48°C');
+    expect(loadTile.querySelector('[data-m-temp]')?.textContent).toBe('48.0°C');
 
     const billingTile = tiles[1]!;
     expect([...billingTile.querySelectorAll('dt')].map(el => el.textContent)).toEqual(['Amount', 'Left']);
@@ -460,9 +460,12 @@ describe('Plan B display options, densities, and node states', () => {
     expect(warmTile.textContent).toContain('负载');
     expect(warmTile.textContent).toContain('温度');
     expect(warmTile.querySelector('[data-m-load]')?.textContent).toBe('0.80');
-    expect(warmTile.querySelector<HTMLElement>('[data-m-temp]')?.textContent).toBe('78°C');
+    expect(warmTile.querySelector<HTMLElement>('[data-m-temp]')?.textContent).toBe('78.0°C');
     expect(warmTile.querySelector<HTMLElement>('[data-m-temp]')?.style.color).toBe('var(--sg-warn)');
     expect(warmTile.textContent).not.toContain('·');
+    expect([...warmCard.querySelectorAll('.sg-metric-label')].map((el) => el.textContent)).toEqual(['CPU', '内存', '磁盘']);
+    expect([...warmCard.querySelectorAll('.sg-traffic-live .sg-stat-label')].map((el) => el.textContent)).toEqual(['上行', '下行']);
+    expect(warmCard.querySelector('.sg-card-name')?.getAttribute('title')).toBe('Tokyo Edge');
     const zhQuota = warmCard.querySelector('.sg-stat-tile.sg-card-traffic .sg-card-quota')!;
     expect(zhQuota.textContent).toContain('月流量');
     expect(zhQuota.textContent).toContain('限 1.0 TB');
@@ -566,6 +569,8 @@ describe('Plan B display options, densities, and node states', () => {
     );
     expect(compact.container.querySelector('[data-density="compact"]')).not.toBeNull();
     expect(compact.container.querySelectorAll('.sg-card-tag')).toHaveLength(2);
+    expect(compact.container.querySelector('.sg-card-tag-more')?.textContent).toBe('+3');
+    expect(compact.container.querySelector('.sg-card-tag-more')?.getAttribute('title')).toBe('c · d · e');
     expect(compact.container.querySelector('.sg-metric-cap')).toBeNull();
     compact.unmount();
 
@@ -580,6 +585,7 @@ describe('Plan B display options, densities, and node states', () => {
       />,
     );
     expect(comfortable.container.querySelectorAll('.sg-card-tag')).toHaveLength(3);
+    expect(comfortable.container.querySelector('.sg-card-tag-more')?.textContent).toBe('+2');
     expect(comfortable.container.querySelector('.sg-metric-cap')).toBeNull();
     comfortable.unmount();
 
@@ -595,6 +601,7 @@ describe('Plan B display options, densities, and node states', () => {
     );
     expect(roomy.container.querySelector('[data-density="roomy"]')).not.toBeNull();
     expect(roomy.container.querySelectorAll('.sg-card-tag')).toHaveLength(4);
+    expect(roomy.container.querySelector('.sg-card-tag-more')?.textContent).toBe('+1');
     const caps = [...roomy.container.querySelectorAll('.sg-metric-cap')].map((el) => el.textContent);
     expect(caps).toEqual(['3.4/8G', '68/160G']);
   });

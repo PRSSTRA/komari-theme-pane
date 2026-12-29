@@ -43,7 +43,7 @@ interface ListMeterCellProps {
 function ListMeterCell({ ariaLabel, metric, value, percent, online }: ListMeterCellProps) {
   const width = online ? clampPercent(percent) : 0;
   return (
-    <div role="cell" class="sg-list-cell-meter mono-num">
+    <div role="cell" class="sg-list-cell-meter tabular-num">
       <div class="sg-list-meter-bar">
         <div
           role="progressbar"
@@ -83,15 +83,15 @@ export function NodeTableView({
   const maxTags = compact ? 2 : roomy ? 4 : 3;
   const showBilling = loggedIn === true && settings.show_pricing;
   const columns = [
-    'minmax(min(210px, 45cqi), 1.55fr)',
-    'minmax(98px, 108px)',
-    'repeat(2, minmax(92px, 102px))',
-    'minmax(118px, 0.85fr)',
+    'minmax(min(230px, 40cqi), 2.15fr)',
+    'minmax(96px, 106px)',
+    'repeat(2, minmax(90px, 100px))',
+    'minmax(114px, 0.78fr)',
   ];
-  if (settings.show_total_traffic) columns.push('minmax(108px, 0.8fr)');
-  if (settings.show_traffic_bar) columns.push('minmax(104px, 0.82fr)');
-  if (settings.show_load_temp) columns.push('minmax(82px, 0.65fr)');
-  columns.push(showBilling ? 'minmax(112px, 0.8fr)' : 'minmax(76px, 0.56fr)');
+  if (settings.show_total_traffic) columns.push('minmax(102px, 0.72fr)');
+  if (settings.show_traffic_bar) columns.push('minmax(98px, 0.74fr)');
+  if (settings.show_load_temp) columns.push('minmax(78px, 0.56fr)');
+  columns.push(showBilling ? 'minmax(106px, 0.72fr)' : 'minmax(74px, 0.52fr)');
   const en = lang === 'en';
 
   return (
@@ -177,7 +177,7 @@ export function NodeTableView({
                         <PinnedNodeBadge node={node} lang={lang} loggedIn={loggedIn} onUnpin={onUnpin} />
                       )}
                     </div>
-                    <div class="sg-list-sub">{groupLabel}{tagsSuffix}</div>
+                    <div class="sg-list-sub" title={`${groupLabel}${tagsSuffix}`}>{groupLabel}{tagsSuffix}</div>
                   </div>
 
                   <ListMeterCell
@@ -188,21 +188,21 @@ export function NodeTableView({
                     online={online}
                   />
                   <ListMeterCell
-                    ariaLabel={`${node.name} RAM`}
+                    ariaLabel={`${node.name} ${en ? 'RAM' : '内存'}`}
                     metric="ram"
                     value={online && node.ramTotal > 0 ? `${ramPercent.toFixed(0)}%` : '—'}
                     percent={ramPercent}
                     online={online}
                   />
                   <ListMeterCell
-                    ariaLabel={`${node.name} Disk`}
+                    ariaLabel={`${node.name} ${en ? 'Disk' : '磁盘'}`}
                     metric="disk"
                     value={online && node.hasTelemetry && node.diskTotal > 0 ? `${diskPercent.toFixed(0)}%` : '—'}
                     percent={node.hasTelemetry ? diskPercent : 0}
                     online={online}
                   />
 
-                  <div role="cell" class="sg-list-cell-right sg-list-cell-rate mono-num">
+                  <div role="cell" class="sg-list-cell-right sg-list-cell-rate tabular-num">
                     {online ? (
                       <>
                         <div class="sg-rate-line">
@@ -217,7 +217,7 @@ export function NodeTableView({
                         </div>
                       </>
                     ) : (
-                      <div class="sg-rate-line text-(--sg-subtle-fg)">
+                      <div class="sg-rate-line-empty text-(--sg-subtle-fg)">
                         <span data-m-up>—</span>
                         <span data-m-down class="sr-only">—</span>
                       </div>
@@ -225,7 +225,7 @@ export function NodeTableView({
                   </div>
 
                   {settings.show_total_traffic && (
-                    <div role="cell" class="sg-list-cell-right sg-list-cell-total mono-num">
+                    <div role="cell" class="sg-list-cell-right sg-list-cell-total tabular-num">
                       <div class="sg-traffic-line">
                         <span class="sg-dir-arrow" aria-hidden="true">↑</span>
                         <span data-m-totup>{totalUp.value}</span>
@@ -240,8 +240,8 @@ export function NodeTableView({
                   )}
 
                   {settings.show_traffic_bar && (
-                    <div role="cell" class="sg-list-cell-right sg-list-cell-quota mono-num">
-                      <div class="truncate" style={{ color: quota.hasQuota && quota.percent >= 70 ? toneColor(quota.percent) : undefined }}>
+                    <div role="cell" class="sg-list-cell-right sg-list-cell-quota">
+                      <div class="truncate tabular-num" style={{ color: quota.hasQuota && quota.percent >= 70 ? toneColor(quota.percent) : undefined }}>
                         {quota.value}
                       </div>
                       {quota.hasQuota ? (
@@ -261,13 +261,13 @@ export function NodeTableView({
                           />
                         </div>
                       ) : (
-                        <div class="text-[10.5px] text-(--sg-subtle-fg)">{quota.unlimitedLabel}</div>
+                        <div class="text-[11px] text-(--sg-subtle-fg)">{quota.unlimitedLabel}</div>
                       )}
                     </div>
                   )}
 
                   {settings.show_load_temp && (
-                    <div role="cell" class="sg-list-cell-right sg-list-cell-load mono-num">
+                    <div role="cell" class="sg-list-cell-right sg-list-cell-load tabular-num">
                       <div data-m-load class={online ? '' : 'text-(--sg-subtle-fg)'}>
                         {online ? node.load.toFixed(2) : '—'}
                       </div>
@@ -277,8 +277,8 @@ export function NodeTableView({
                     </div>
                   )}
 
-                  <div role="cell" class="sg-list-cell-right sg-list-cell-uptime mono-num">
-                    <div data-m-uptime class={toneClass}>
+                  <div role="cell" class="sg-list-cell-right sg-list-cell-uptime">
+                    <div data-m-uptime class={`${online ? 'tabular-num ' : ''}${toneClass}`}>
                       {online ? formatUptime(node.uptimeSec) : (en ? 'Offline' : '离线')}
                     </div>
                     {hasBilling && (

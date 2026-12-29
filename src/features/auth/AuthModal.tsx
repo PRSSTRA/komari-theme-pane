@@ -158,7 +158,7 @@ export function AuthModal({
       >
         <div class="sg-sheet-handle-bar" aria-hidden="true"><span class="sg-sheet-handle" /></div>
         <div class="sg-sheet-drag-head flex items-center justify-between gap-3">
-          <h1 id="auth-title" class="text-sm font-semibold tracking-tight">
+          <h1 id="auth-title" class="sg-text-balance text-sm font-semibold leading-[1.3] tracking-[-0.012em]">
             {bilingual(lang, '登录 Komari', 'Sign in to Komari')}
           </h1>
           <button id="btn-auth-close" type="button" class="sg-touch-close rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-8 w-8 shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)" aria-label={bilingual(lang, '关闭', 'Close')} onClick={() => onOpenChangeRef.current(false)}>
@@ -168,17 +168,17 @@ export function AuthModal({
         <div ref={fieldsRef} id="auth-fields" class="mt-4 space-y-4">
           <AuthField id="auth-user" name="username" type="text" label={bilingual(lang, '用户名', 'Username')} value={state.values.username} error={fieldErrorText(lang, state.fieldErrors.username)} describedBy={descriptionId(state, 'username')} disabled={!secure} autoComplete="username" enterKeyHint="next" onInput={(value) => edit('username', value)} />
           <AuthField id="auth-pass" name="password" type="password" label={bilingual(lang, '密码', 'Password')} value={state.values.password} error={fieldErrorText(lang, state.fieldErrors.password)} describedBy={descriptionId(state, 'password')} disabled={!secure} autoComplete="current-password" enterKeyHint={state.showTwoFactor ? 'next' : 'done'} onInput={(value) => edit('password', value)} />
-          <div id="auth-otp-field" hidden={!state.showTwoFactor} class="space-y-2">
-            <label for="auth-otp" class="block text-[11px] font-medium text-muted-foreground">{bilingual(lang, '两步验证码', 'Two-factor code')}</label>
+          <div id="auth-otp-field" hidden={!state.showTwoFactor} class="space-y-1.5">
+            <label for="auth-otp" class="block text-xs font-medium leading-[1.35] text-muted-foreground">{bilingual(lang, '两步验证码', 'Two-factor code')}</label>
             <div data-slot="input-group" class={FIELD_SHELL_CLASS}>
               <span class="sg-input-scale-slot">
-                <input id="auth-otp" name="twoFactorCode" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} data-slot="input" aria-required="true" disabled={!secure || !state.showTwoFactor} aria-invalid={Boolean(state.fieldErrors.twoFactorCode)} aria-describedby={descriptionId(state, 'twoFactorCode')} value={state.values.twoFactorCode} class={INPUT_CLASS} onInput={(event) => edit('twoFactorCode', event.currentTarget.value)} />
+                <input id="auth-otp" name="twoFactorCode" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} data-slot="input" aria-required="true" disabled={!secure || !state.showTwoFactor} aria-invalid={Boolean(state.fieldErrors.twoFactorCode)} aria-describedby={descriptionId(state, 'twoFactorCode')} value={state.values.twoFactorCode} class={`${INPUT_CLASS} mono-num tracking-[0.14em]`} onInput={(event) => edit('twoFactorCode', event.currentTarget.value)} />
               </span>
             </div>
-            <p id="auth-otp-error" class="empty:hidden text-xs text-(--sg-danger)">{fieldErrorText(lang, state.fieldErrors.twoFactorCode)}</p>
+            <p id="auth-otp-error" class="sg-text-pretty empty:hidden text-xs leading-[1.4] text-(--sg-danger)">{fieldErrorText(lang, state.fieldErrors.twoFactorCode)}</p>
           </div>
-          <p id="auth-error" role="alert" class="empty:sr-only text-xs text-(--sg-danger)">{formError}</p>
-          <p id="auth-status" role="status" class="empty:sr-only text-xs text-muted-foreground">
+          <p id="auth-error" role="alert" class="sg-text-pretty empty:sr-only text-xs leading-[1.4] text-(--sg-danger)">{formError}</p>
+          <p id="auth-status" role="status" class="sg-text-pretty empty:sr-only text-xs leading-[1.4] text-muted-foreground">
             {state.submissionId !== null ? bilingual(lang, '正在登录…', 'Signing in…') : ''}
           </p>
         </div>
@@ -210,14 +210,14 @@ interface AuthFieldProps {
 
 function AuthField(props: AuthFieldProps) {
   const errorId = `${props.id}-error`;
-  return <div class="space-y-2">
-    <label for={props.id} class="block text-[11px] font-medium text-muted-foreground">{props.label}</label>
+  return <div class="space-y-1.5">
+    <label for={props.id} class="block text-xs font-medium leading-[1.35] text-muted-foreground">{props.label}</label>
     <div data-slot="input-group" class={FIELD_SHELL_CLASS}>
       <span class="sg-input-scale-slot">
         <input id={props.id} name={props.name} type={props.type} data-slot="input" aria-required="true" disabled={props.disabled} autoComplete={props.autoComplete} enterKeyHint={props.enterKeyHint} autoCorrect="off" autoCapitalize="none" spellcheck={false} aria-invalid={Boolean(props.describedBy)} aria-describedby={props.describedBy} value={props.value} class={INPUT_CLASS} onInput={(event) => props.onInput(event.currentTarget.value)} />
       </span>
     </div>
-    <p id={errorId} class="empty:hidden text-xs text-(--sg-danger)">{props.error}</p>
+    <p id={errorId} class="sg-text-pretty empty:hidden text-xs leading-[1.4] text-(--sg-danger)">{props.error}</p>
   </div>;
 }
 

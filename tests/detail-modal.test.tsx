@@ -1525,4 +1525,32 @@ describe('DetailModal', () => {
     view.rerender(<DetailModal {...props} open />);
     expect(screen.getByRole('button', { name: 'Copy link' }).hasAttribute('data-copied')).toBe(false);
   });
+
+  it('localizes zh-CN KPIs, load legend, history X-axis, and spec overflow tooltips without applying monospace to Chinese prose', async () => {
+    const { container } = render(
+      <DetailModal
+        open
+        node={node({ os: 'Debian GNU/Linux 12 (bookworm)', kernel: '6.1.0-28-amd64', gpuName: 'NVIDIA L40S' })}
+        loggedIn={false}
+        lang="zh-CN"
+        onOpenChange={vi.fn()}
+        fetchHistory={resolvedFetcher}
+      />,
+    );
+    await screen.findByText(/内存 \(%\)/);
+    flushAllRafs();
+    const kpis = container.querySelector('#detail-kpis')!;
+    expect(Array.from(kpis.children, (tile) => tile.firstElementChild?.textContent)).toEqual([
+      '在线时长', '月流量配额40%', '磁盘', 'TCP / UDP / 进程',
+    ]);
+    expect(container.querySelector('#detail-xticks > span:last-child')?.textContent).toBe('现在');
+    expect(container.querySelector('#detail-xticks > span:last-child')?.classList.contains('mono-num')).toBe(false);
+    expect(container.querySelector('#detail-title')?.getAttribute('title')).toBe('Tokyo Edge');
+    const system = container.querySelector<HTMLElement>('.sg-detail-system')!;
+    expect(within(system).getByText('Debian GNU/Linux 12 (bookworm)').getAttribute('title')).toBe('Debian GNU/Linux 12 (bookworm)');
+    expect(within(system).getByText('6.1.0-28-amd64').getAttribute('title')).toBe('6.1.0-28-amd64');
+    expect(within(system).getByText('6.1.0-28-amd64').classList.contains('mono-num')).toBe(true);
+    expect(within(system).getByText('NVIDIA L40S').getAttribute('title')).toBe('NVIDIA L40S');
+    expect(within(system).getByText('4 逻辑 / 4 物理').classList.contains('mono-num')).toBe(false);
+  });
 });

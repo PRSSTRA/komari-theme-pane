@@ -33,7 +33,7 @@ export function formatTelemetryEvent(item: TelemetryEventItem, lang: LangCode): 
     case 'offline': return en ? 'Node offline · No heartbeat' : '节点离线 · 心跳中断';
     case 'high_cpu': return en
       ? `High CPU ${fixed(item.cpu, 1)}% · Load ${fixed(item.load, 2)}`
-      : `CPU ${fixed(item.cpu, 1)}% 高载 · Load ${fixed(item.load, 2)}`;
+      : `CPU ${fixed(item.cpu, 1)}% 高载 · 负载 ${fixed(item.load, 2)}`;
     case 'recovered': return en
       ? `CPU settled at ${fixed(item.cpu, 1)}% · Back to normal`
       : `CPU 回落至 ${fixed(item.cpu, 1)}% · 已恢复正常`;
@@ -115,12 +115,12 @@ export function ProbeEventsSection({
     <section id="probe-events-section" aria-labelledby="event-feed-title" class="sg-probe-events">
       <div class="sg-probe-events-head">
         <div class="flex min-w-0 items-center gap-2">
-          <h3 id="event-feed-title" class="truncate text-[11.5px] font-semibold tracking-tight text-foreground">
+          <h3 id="event-feed-title" class="truncate text-xs font-semibold tracking-[-0.005em] text-foreground">
             {t(lang, 'eventsTitle')}
           </h3>
           <span
             id="probe-events-status-badge"
-            class="sg-probe-events-badge mono-num"
+            class="sg-probe-events-badge tabular-num"
             data-tone={badgeTone}
           >
             {badgeLabel}
@@ -161,15 +161,15 @@ export function ProbeEventsSection({
               <span class="sg-dot-6 mt-1" style={{ background: severityColor(item.severity) }} aria-hidden="true" />
               <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="flex min-w-0 items-center gap-2 text-[11.5px] font-semibold text-foreground">
+                  <span class="flex min-w-0 items-center gap-2 text-xs font-semibold leading-[1.35] text-foreground">
                     <FlagBadge region={item.region || regionByNode.get(item.nodeUuid)} size="sm" />
                     <span class="truncate">{item.nodeName}</span>
                   </span>
-                  <span class="mono-num shrink-0 text-[10px]" style={{ color: 'var(--sg-subtle-fg)' }}>
+                  <span class="tabular-num shrink-0 text-[11px] leading-[1.35]" style={{ color: 'var(--sg-subtle-fg)' }}>
                     {item.timeStr}
                   </span>
                 </div>
-                <div class="mt-1 truncate text-[10.5px] mono-num text-muted-foreground">
+                <div class="mt-1 sg-probe-event-detail tabular-num text-muted-foreground">
                   {formatTelemetryEvent(item, lang)}
                 </div>
               </div>

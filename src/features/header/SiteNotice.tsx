@@ -58,12 +58,12 @@ export function prepareSiteNotice(source: string, owner: Document = document): N
 
 export function SiteNotice({ notice }: { notice: NoticeContent | null }) {
   return (
-    <div id="notice-bar" data-slot="panel" class={`sg-notice-bar glass-panel relative z-10 ${notice ? 'flex' : 'hidden'} items-center justify-between gap-3 rounded-lg px-4 py-3 text-xs`}>
-      <div class="flex min-w-0 items-center gap-2">
-        <Icon name="megaphone" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+    <div id="notice-bar" data-slot="panel" class={`sg-notice-bar glass-panel relative z-10 ${notice ? 'flex' : 'hidden'} items-start justify-between gap-3 rounded-lg px-4 py-3 text-[13px]`}>
+      <div class="flex min-w-0 items-start gap-2">
+        <Icon name="megaphone" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         {notice?.html
-          ? <span id="notice-text" class="wrap-anywhere text-muted-foreground" dangerouslySetInnerHTML={{ __html: notice.html }} />
-          : <span id="notice-text" class="truncate text-muted-foreground">{notice?.text}</span>}
+          ? <span id="notice-text" class="sg-notice-text text-muted-foreground" dangerouslySetInnerHTML={{ __html: notice.html }} />
+          : <span id="notice-text" class="sg-notice-text text-muted-foreground">{notice?.text}</span>}
       </div>
     </div>
   );

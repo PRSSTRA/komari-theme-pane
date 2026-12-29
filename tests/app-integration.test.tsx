@@ -736,6 +736,19 @@ describe('App integration', () => {
     expect(screen.getByRole('button', { name: /Reload/ })).toBeTruthy();
   });
 
+  it('hides #hero-stage when overview panels and site notice are all disabled', () => {
+    displayOverrides.value = { show_world_map: false, show_summary_bar: false };
+    siteSettings.value = { ...siteSettings.value, site_notice: '' };
+    const { container } = render(<App bootstrapApp={async () => true} />);
+    const heroStage = container.querySelector<HTMLElement>('#hero-stage')!;
+    expect(heroStage.hidden).toBe(true);
+    expect(heroStage.querySelector('#overview-hero')).not.toBeNull();
+    expect(heroStage.querySelector('#notice-bar')).not.toBeNull();
+
+    act(() => { siteSettings.value = { ...siteSettings.value, site_notice: 'Maintenance window' }; });
+    expect(heroStage.hidden).toBe(false);
+  });
+
   it('renders the component error fallback', () => {
     const failure = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     function Broken(): never { throw new Error('broken component'); }

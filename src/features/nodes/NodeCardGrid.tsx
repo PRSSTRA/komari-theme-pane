@@ -52,7 +52,7 @@ function MetricColumn({ label, metric, value, percent, online, detail }: MetricC
       <span class="sg-metric-label">{label}</span>
       <span
         data-m-val={metric}
-        class="sg-metric-val mono-num"
+        class="sg-metric-val tabular-num"
         style={{ color: metricValueColor(online, width) }}
       >
         {value}
@@ -73,7 +73,7 @@ function MetricColumn({ label, metric, value, percent, online, detail }: MetricC
           style={{ width: `${width}%`, background: toneColor(width) }}
         />
       </div>
-      {detail && <span class="sg-metric-cap mono-num">{detail}</span>}
+      {detail && <span class="sg-metric-cap tabular-num">{detail}</span>}
     </div>
   );
 }
@@ -92,15 +92,15 @@ function TrafficLane({ node, showTotal, en, upload }: Pick<CardTrafficProps, 'no
     <div class="sg-traffic-live">
       <span class="sg-stat-label">
         <Icon name={upload ? 'arrow-up' : 'arrow-down'} />
-        {upload ? (en ? 'Upload' : '上传速率') : (en ? 'Download' : '下载速率')}
+        {upload ? (en ? 'Upload' : '上行') : (en ? 'Download' : '下行')}
       </span>
-      <strong class="sg-traffic-live-val mono-num" data-m-up={upload || undefined} data-m-down={!upload || undefined}>
+      <strong class="sg-traffic-live-val tabular-num" data-m-up={upload || undefined} data-m-down={!upload || undefined}>
         {rate ? <>{rate.value}<small> {rate.unit}</small></> : '—'}
       </strong>
       {showTotal && (
         <span class="sg-traffic-total">
           {en ? 'Total' : '累计'}
-          <span class="mono-num" data-m-totup={upload || undefined} data-m-totdown={!upload || undefined}>
+          <span class="tabular-num" data-m-totup={upload || undefined} data-m-totdown={!upload || undefined}>
             {formatTrafficGB(upload ? node.totalUpGB : node.totalDownGB)}
           </span>
         </span>
@@ -123,14 +123,15 @@ function CardTraffic({ node, showTotal, showQuota, quotaPercent, en }: CardTraff
           <div class="sg-card-quota-head">
             <span class="sg-card-quota-left">
               <span class="sg-card-quota-label">{en ? 'Monthly Quota' : '月流量'}</span>
-              <span class="sg-card-quota-pct mono-num" style={{ color: quotaPercent >= 70 ? toneColor(quotaPercent) : undefined }}>
+              <span class="sg-card-quota-pct tabular-num" style={{ color: quotaPercent >= 70 ? toneColor(quotaPercent) : undefined }}>
                 {quotaPercent.toFixed(0)}%
               </span>
             </span>
-            <span class="sg-card-quota-right mono-num">
-              <span class="sg-card-quota-used">{node.trafficUsedTB.toFixed(2)} TB</span>
+            <span class="sg-card-quota-right">
+              <span class="sg-card-quota-used tabular-num">{node.trafficUsedTB.toFixed(2)} TB</span>
               <span class="sg-card-quota-limit">
-                {en ? `of ${node.trafficLimitTB.toFixed(1)} TB` : `限 ${node.trafficLimitTB.toFixed(1)} TB`}
+                {en ? 'of ' : '限 '}
+                <span class="tabular-num">{node.trafficLimitTB.toFixed(1)} TB</span>
               </span>
             </span>
           </div>
@@ -161,12 +162,12 @@ function LoadTile({ node, en }: { node: NormalizedNode; en: boolean }) {
     <dl class="sg-stat-tile">
       <div>
         <StatLabel icon="chart" text={en ? 'Load' : '负载'} />
-        <dd data-m-load class="mono-num">{node.load.toFixed(2)}</dd>
+        <dd data-m-load class="tabular-num">{node.load.toFixed(2)}</dd>
       </div>
       {node.temp > 0 && (
         <div>
           <StatLabel icon="temperature" text={en ? 'Temp' : '温度'} />
-          <dd data-m-temp class="mono-num" style={{ color: tempValueColor(node.temp) }}>{node.temp.toFixed(0)}°C</dd>
+          <dd data-m-temp class="tabular-num" style={{ color: tempValueColor(node.temp) }}>{node.temp.toFixed(1)}°C</dd>
         </div>
       )}
     </dl>
@@ -180,16 +181,16 @@ function BillingTile({ node, lang }: { node: NormalizedNode; lang: LangCode }) {
       {primary && (
         <div>
           <StatLabel icon="payment" text={lang === 'en' ? 'Amount' : '金额'} />
-          <dd data-billing-price class="mono-num">{formatPriceLabel(primary, lang)}</dd>
+          <dd data-billing-price class="tabular-num">{formatPriceLabel(primary, lang)}</dd>
           {node.billingAmount && node.billingAmount !== primary && (
-            <dd data-billing-amount class="mono-num">{formatPriceLabel(node.billingAmount, lang)}</dd>
+            <dd data-billing-amount class="tabular-num">{formatPriceLabel(node.billingAmount, lang)}</dd>
           )}
         </div>
       )}
       {node.expireDays !== null && (
         <div>
           <StatLabel icon="calendar" text={lang === 'en' ? 'Left' : '剩余'} />
-          <dd data-expire-days class={`sg-expire-pill rounded-sm mono-num ${expireToneClass(node.expireDays)}`}>
+          <dd data-expire-days class={`sg-expire-pill rounded-sm tabular-num ${expireToneClass(node.expireDays)}`}>
             {node.expireDays}d
           </dd>
         </div>
@@ -213,6 +214,11 @@ function CardExt({ node, showTags, showLoad, showBilling, maxTags, lang }: CardE
       {showTags && (
         <div class="sg-card-tags">
           {node.tags.slice(0, maxTags).map((tag) => <Tag key={tag} class="sg-card-tag">{tag}</Tag>)}
+          {node.tags.length > maxTags && (
+            <span class="sg-card-tag-more tabular-num" title={node.tags.slice(maxTags).join(' · ')}>
+              +{node.tags.length - maxTags}
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -266,7 +272,7 @@ export function NodeCardGrid({
               <div class="sg-card-id">
                 <div class="sg-card-name-row">
                   <FlagBadge region={node.region} size="md" unsetLabel={en ? 'Region unset' : '未设置地区'} />
-                  <h3 class="sg-card-name">{node.name}</h3>
+                  <h3 class="sg-card-name" title={node.name}>{node.name}</h3>
                   {isNodeFeatured(node, featuredNodes) && (
                     <PinnedNodeBadge node={node} lang={lang} loggedIn={loggedIn} onUnpin={onUnpin} />
                   )}
@@ -279,7 +285,7 @@ export function NodeCardGrid({
                       class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]"
                       style={{ background: nodeStatusColor(node) }}
                     />
-                    <span data-m-uptime class={`sg-card-meta-text mono-num ${toneClass}`}>{uptimeText}</span>
+                    <span data-m-uptime class={`sg-card-meta-text ${online ? 'tabular-num ' : ''}${toneClass}`}>{uptimeText}</span>
                   </span>
                 </div>
               </div>
@@ -293,7 +299,7 @@ export function NodeCardGrid({
                   online={online}
                 />
                 <MetricColumn
-                  label="RAM"
+                  label={en ? 'RAM' : '内存'}
                   metric="ram"
                   value={online && node.ramTotal > 0 ? `${ramPercent.toFixed(0)}%` : '—'}
                   percent={ramPercent}
@@ -303,7 +309,7 @@ export function NodeCardGrid({
                     : undefined}
                 />
                 <MetricColumn
-                  label="Disk"
+                  label={en ? 'Disk' : '磁盘'}
                   metric="disk"
                   value={online && node.hasTelemetry && node.diskTotal > 0 ? `${diskPercent.toFixed(0)}%` : '—'}
                   percent={node.hasTelemetry ? diskPercent : 0}

@@ -53,14 +53,14 @@ function finishReadout(items: Reading[], options: HistoryColumn): HistoryReadout
   return { time: clock(start + (column + 0.5) * (end - start) / plotColumns), items };
 }
 
-export function buildLoadReadout(sample: LoadHistorySample, options: HistoryColumn): HistoryReadout {
+export function buildLoadReadout(sample: LoadHistorySample, options: HistoryColumn, lang: LangCode = 'en'): HistoryReadout {
   const index = sample.buckets.columns?.[options.column] ?? options.column;
   const range = bucketRange(sample.buckets, index);
   const cpu = sample.cpu[index], ram = sample.ram[index];
   return finishReadout([
     { label: 'CPU', value: cpu == null ? '—' : `${cpu.toFixed(1)}%`,
       swatch: 'var(--sg-series-cpu)', range: cpu == null ? undefined : range },
-    { label: 'RAM', value: ram == null ? '—' : `${ram.toFixed(1)}%`,
+    { label: bilingual(lang, '内存', 'RAM'), value: ram == null ? '—' : `${ram.toFixed(1)}%`,
       swatch: 'var(--sg-series-ram)', range: ram == null ? undefined : range },
   ], options);
 }

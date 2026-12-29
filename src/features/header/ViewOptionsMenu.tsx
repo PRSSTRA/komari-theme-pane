@@ -33,7 +33,7 @@ const fieldOptions: readonly ToggleOption[] = [
   { key: 'show_pricing', zh: '费用与到期时间', en: 'Billing & Expiry', tableEn: 'Billing Info', icon: 'credit-card', admin: true },
   { key: 'show_traffic_bar', zh: '月流量配额进度条', en: 'Monthly Quota Bar', tableEn: 'Monthly Quota', icon: 'toggle' },
   { key: 'show_tags', zh: '节点标签', en: 'Node Tags', icon: 'tag' },
-  { key: 'show_load_temp', zh: 'Load 负载与温度', en: 'Load & Temp', icon: 'thermometer' },
+  { key: 'show_load_temp', zh: '负载与温度', en: 'Load & Temp', icon: 'thermometer' },
 ];
 
 function setBooleanPreference(key: BooleanPreference, value: boolean) {
@@ -65,10 +65,10 @@ export function ViewOptionsMenu({ menuRef, open, mobile }: ViewOptionsMenuProps)
       aria-label={isZh ? '显示项设置' : 'Display options'}
       aria-hidden={open ? undefined : 'true'}
       inert={open ? undefined : true}
-      class="bg-popover sg-popover-anim sg-vo-popover absolute right-0 top-10 z-40 w-[276px] max-w-[calc(100vw-24px)] rounded-lg text-xs"
+      class="bg-popover sg-popover-anim sg-vo-popover sg-scroll-thin absolute right-0 top-10 z-40 w-[276px] max-w-[calc(100vw-24px)] rounded-lg text-xs"
     >
       <div class="sg-vo-head">
-        <span class="text-[12.5px] font-semibold tracking-tight text-foreground">
+        <span class="text-[13px] font-semibold tracking-[-0.005em] text-foreground">
           {isZh ? '显示项' : 'Display'}
         </span>
       </div>
@@ -163,7 +163,7 @@ export function ViewOptionsMenu({ menuRef, open, mobile }: ViewOptionsMenuProps)
                   <div class="min-w-0">
                     <div id={`vo-label-${option.key}`} class="truncate text-xs text-foreground">{title}</div>
                     {option.key === 'show_tags' && (
-                      <div id="vo-tags-unavailable" class="text-[10px] text-muted-foreground" hidden={hasTags}>
+                      <div id="vo-tags-unavailable" class="text-[11px] leading-[1.35] text-muted-foreground" hidden={hasTags}>
                         {isZh ? '暂无带标签的服务器' : 'No servers have tags'}
                       </div>
                     )}

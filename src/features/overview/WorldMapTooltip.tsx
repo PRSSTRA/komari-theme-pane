@@ -87,7 +87,7 @@ export function WorldMapTooltip({ nodes, lang, interactive, touchMode, onSelect 
         </span>}
         <span>{city}</span>
       </div>
-      <span class="mono-num text-[10px] text-muted-foreground">
+      <span class="tabular-num text-[11px] text-muted-foreground">
         {sorted.filter((node) => node.online).length}/{sorted.length} {t(lang, 'online')}
       </span>
     </div>}
@@ -100,7 +100,7 @@ export function WorldMapTooltip({ nodes, lang, interactive, touchMode, onSelect 
             {!sameRegion && <FlagBadge region={node.region} size="sm"/>}
             <span class="truncate font-medium">{node.name}</span>
           </span>
-          <span class="mono-num shrink-0 text-[10px] text-muted-foreground">
+          <span class={`${node.online ? 'tabular-num ' : ''}shrink-0 text-[11px] text-muted-foreground`}>
             {node.online ? `${node.cpu.toFixed(0)}%` : t(lang, 'offline')}
           </span>
         </> : <>
@@ -112,7 +112,7 @@ export function WorldMapTooltip({ nodes, lang, interactive, touchMode, onSelect 
             <span data-map-status class="h-[6px] w-[6px] shrink-0 rounded-[1.5px]"
               style={{ background: nodeStatusColor(node) }}/>
           </span>
-          <span class="mt-2 flex items-center justify-between mono-num text-[10.5px] text-muted-foreground">
+          <span class="mt-2 flex items-center justify-between tabular-num text-[11px] text-muted-foreground">
             <span>CPU {node.online ? `${node.cpu.toFixed(1)}%` : '—'}</span>
             <span>↑ {node.online ? formatRate(node.netOut) : '0 B/s'}</span>
           </span>

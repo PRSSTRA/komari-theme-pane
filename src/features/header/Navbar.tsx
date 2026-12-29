@@ -104,7 +104,7 @@ function NavbarBrand() {
     <div id="navbar-brand" class="sg-brand-group" hidden={!showWordmark && !showClock}>
       {showWordmark && <h1 id="hero-wordmark" class="sg-brand-wordmark">{title}</h1>}
       {showClock && (
-        <span id="map-clock" class="sg-brand-clock mono-num">
+        <span id="map-clock" class="sg-brand-clock tabular-num">
           <span id="map-clock-offset">{offsetLabel}</span>{' '}
           <span id="map-clock-time">{timeLabel}</span>
         </span>

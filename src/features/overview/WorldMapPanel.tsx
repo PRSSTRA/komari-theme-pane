@@ -175,10 +175,10 @@ export function WorldMapPanel({
       const isAtlas = viewportMode === 'atlas';
       const atlasInset = isAtlas
         ? rect.width <= 639
-          ? { top: underNavbar ? 48 : 12, bottom: 8, x: 2, pitch: rect.width <= 460 ? 4.5 : 5 }
+          ? { top: underNavbar ? (mobileAppMode ? 62 : 52) : 12, bottom: 8, x: 2, pitch: rect.width <= 460 ? 4.5 : 5 }
           : rect.width <= 1023
-            ? { top: underNavbar ? 52 : 18, bottom: hasBottomOverlay ? 36 : 20, x: 12 }
-            : { top: underNavbar ? 52 : 24, bottom: hasBottomOverlay ? 50 : 28, x: 40 }
+            ? { top: underNavbar ? 52 : 16, bottom: hasBottomOverlay ? 28 : 16, x: 12 }
+            : { top: underNavbar ? 52 : 20, bottom: hasBottomOverlay ? 32 : 20, x: 36 }
         : undefined;
       hitsRef.current = renderWorldMap(context, {
         width: rect.width,
@@ -200,7 +200,7 @@ export function WorldMapPanel({
       rafRef.current = 0;
     };
   }, [clusters, hasBottomOverlay, keyboardCluster?.key, keyboardFocused, minuteBucket,
-    overlapMode, resizeVersion, selectedKeys, showSolarTerminator, theme, underNavbar, viewportMode]);
+    mobileAppMode, overlapMode, resizeVersion, selectedKeys, showSolarTerminator, theme, underNavbar, viewportMode]);
 
 
   useLayoutEffect(() => {
@@ -319,7 +319,7 @@ export function WorldMapPanel({
           <span id="world-map-title" class="sg-panel-text">{t(lang, 'mapTitle')}</span>
         </h2>
         {showClock && <span id="map-clock"
-          class="sg-panel-meta mono-num inline-flex items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground">
+          class="sg-panel-meta tabular-num inline-flex items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground">
           <span id="map-clock-offset" class="sg-panel-text" style={{ color: 'var(--sg-subtle-fg)' }}>{offsetLabel}</span>
           <span id="map-clock-time" class="sg-panel-text">{timeLabel}</span>
         </span>}

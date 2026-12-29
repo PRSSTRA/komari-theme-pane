@@ -190,7 +190,7 @@ export function GroupTabs({ nodes, selected, lang, onSelect }: GroupTabsProps) {
               }}
             >
               <span>{formatGroupLabel(key, lang)}</span>
-              <span class="sg-group-count mono-num shrink-0">{count}</span>
+              <span class="sg-group-count tabular-num shrink-0">{count}</span>
             </button>
           </>
         );

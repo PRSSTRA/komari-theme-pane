@@ -2,7 +2,7 @@ import type { ComponentChildren, JSX } from 'preact';
 import { TactileButton, type TactileButtonProps } from './tactile';
 
 const TAG_BASE_CLASS =
-  'glass-chosen inline-flex h-[22px] items-center rounded-sm [--radius:var(--radius-control)] px-2 text-[10.5px] whitespace-nowrap';
+  'glass-chosen inline-flex min-h-[22px] items-center rounded-sm [--radius:var(--radius-control)] px-2 py-0.5 text-[11px] leading-[1.2] whitespace-nowrap';
 const NODE_BADGE_CLASS = `km-node-badge ${TAG_BASE_CLASS} shrink-0 gap-1`;
 const TAB_TRIGGER_CLASS =
   'inline-flex h-full cursor-pointer items-center justify-center gap-2 rounded-sm border border-transparent whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[active=true]:text-foreground focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-line)';
@@ -102,7 +102,7 @@ export function SegmentedTabs<Value extends string>({
 }: SegmentedTabsProps<Value>) {
   const hasSelection = selected !== undefined;
   const textClass = titleTabs
-    ? 'text-[13px] font-semibold tracking-[-0.01em]'
+    ? 'text-[14px] font-semibold tracking-[-0.012em]'
     : 'text-xs font-medium';
   const itemClass = classes(
     TAB_TRIGGER_CLASS,

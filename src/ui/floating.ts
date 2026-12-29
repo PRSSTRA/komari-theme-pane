@@ -20,32 +20,22 @@ export async function positionMenu(
 ): Promise<void> {
   if (!anchor || !menu) return;
 
-  if (fixed) {
-    const result = await computePosition(anchor, menu, {
-      placement,
-      strategy: 'fixed',
-      middleware: [offset(8), flip({ padding: 12 }), shift({ padding: 12 })],
-    });
-    if (signal?.aborted) return;
-    menu.style.left = `${Math.round(result.x)}px`;
-    menu.style.top = `${Math.round(result.y)}px`;
-    menu.style.right = 'auto';
-    menu.style.bottom = 'auto';
-    menu.dataset.side = result.placement.startsWith('top') ? 'top' : 'bottom';
-    menu.dataset.align = result.placement.endsWith('start')
-      ? 'start'
-      : result.placement.endsWith('end')
-        ? 'end'
-        : 'center';
-    return;
-  }
-
-  const { x } = await computePosition(anchor, menu, {
+  const result = await computePosition(anchor, menu, {
     placement,
-    middleware: [shift({ padding: 12 })],
+    strategy: fixed ? 'fixed' : 'absolute',
+    middleware: [offset(8), flip({ padding: 12 }), shift({ padding: 12 })],
   });
-  menu.style.left = `${x}px`;
+  if (signal?.aborted) return;
+  menu.style.left = `${Math.round(result.x)}px`;
+  menu.style.top = `${Math.round(result.y)}px`;
   menu.style.right = 'auto';
+  menu.style.bottom = 'auto';
+  menu.dataset.side = result.placement.startsWith('top') ? 'top' : 'bottom';
+  menu.dataset.align = result.placement.endsWith('start')
+    ? 'start'
+    : result.placement.endsWith('end')
+      ? 'end'
+      : 'center';
 }
 
 function eventElement(target: EventTarget | null): Element | null {

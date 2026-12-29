@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   activeModal,
@@ -514,6 +514,30 @@ describe('mutually exclusive header popovers', () => {
     expect(group.querySelector('button')).toBeNull();
     fireEvent.input(input, { target: { value: '' } });
     expect(search.value).toBe('');
+  });
+
+  it('flips desktop toolbar menus upward when opened near the bottom of the viewport', async () => {
+    const stage = document.createElement('div');
+    stage.id = 'sg-stage';
+    stage.dataset.mobileApp = 'false';
+    document.body.appendChild(stage);
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1440 });
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 900 });
+    const view = render(<ToolbarControls />, { container: stage });
+    const trigger = view.container.querySelector<HTMLButtonElement>('#btn-view-options')!;
+    const menu = view.container.querySelector<HTMLElement>('#view-options-menu')!;
+    vi.spyOn(menu, 'offsetWidth', 'get').mockReturnValue(276);
+    vi.spyOn(menu, 'offsetHeight', 'get').mockReturnValue(454);
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(rect(1120, 712, 86, 36));
+    vi.spyOn(menu, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 276, 454));
+
+    fireEvent.click(trigger);
+    await waitFor(() => expect(menu.dataset.side).toBe('top'));
+    expect(menu.style.top).toBe('250px');
+
+    view.unmount();
+    Reflect.deleteProperty(document.documentElement, 'clientWidth');
+    Reflect.deleteProperty(document.documentElement, 'clientHeight');
   });
 });
 

@@ -232,7 +232,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
     </aside>
   </dialog>;
   const closedDetail = <dialog id="detail-modal" closedby="any" aria-labelledby="detail-title" class="sg-native-dialog overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain">
-    <div id="detail-dialog" data-slot="dialog-content" class="km-page-instance bg-popover sg-scroll-thin max-h-[88dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-lg p-4 sm:p-6" />
+    <div id="detail-dialog" data-slot="dialog-content" class="km-page-instance bg-popover flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden overscroll-contain rounded-lg p-0" />
   </dialog>;
 
   return (
@@ -251,8 +251,8 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
       class="km-layout flex flex-col"
     >
       <Navbar onOpenManaged={openDrawer} onOpenAuth={openAuth} onSelectNode={openNode} />
-      <main class="km-main flex w-full flex-1 flex-col gap-6 px-4 pb-8 pt-2 sm:gap-8 sm:px-6">
-        <div id="hero-stage" class="relative isolate w-full">
+      <main class="km-main flex w-full flex-1 flex-col gap-4 px-4 pb-8 pt-2 sm:gap-6 sm:px-6">
+        <div id="hero-stage" hidden={!hasOverview && !notice} class="relative isolate w-full">
           <OverviewSection overlapMode={overlapMode} onOpenDetail={openNode} />
           <SiteNotice notice={notice} />
         </div>
@@ -281,6 +281,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
         overviewMode={overviewMode}
         hasHero={hasOverview}
         loggedIn={loggedIn.value}
+        ariaLabel={bilingual(lang.value, '移动导航', 'Mobile navigation')}
         labels={lang.value === 'en' ? { home: 'Home', nodes: 'Nodes', overview: 'Overview', managed: 'Theme', auth: 'Sign in', admin: 'Admin' } : undefined}
         onTabChange={selectMobileTab}
         onOpenManaged={openDrawer}
@@ -326,7 +327,7 @@ export function App({ bootstrapApp = bootstrap, onRuntimeReady }: AppProps) {
         lang={lang.value}
         onOpenChange={(open) => { if (!open) closeModal('auth'); }}
       />
-      <div id="sg-tooltip" popover="manual" role="tooltip" data-slot="tooltip-content" data-side="top" data-open="false" class="pointer-events-none fixed m-0 max-w-xs rounded-sm border-0 px-2 py-1 text-[11px] font-medium leading-snug" />
+      <div id="sg-tooltip" popover="manual" role="tooltip" data-slot="tooltip-content" data-side="top" data-open="false" class="sg-text-pretty pointer-events-none fixed m-0 max-w-xs rounded-sm border-0 px-2 py-1 text-[11px] font-medium leading-[1.35]" />
       <p id="global-loader-status" class="sr-only" role="status" />
       <div id="global-loader" hidden aria-hidden="true" />
     </div>
