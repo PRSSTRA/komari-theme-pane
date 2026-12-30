@@ -90,13 +90,12 @@ export function ProbeEventsSection({
   const eligible = privateSite ? [] : loggedIn ? events : events.filter((item) => item.type !== 'expiring');
   const alerts = getVisibleAlertEvents(events, loggedIn, privateSite);
   const visible = filter === 'alert' ? alerts : eligible;
-  const showConnection = !privateSite && (
+  const showConnection = !privateSite && !waiting && (
     connection === 'disconnected'
     || connection === 'stale'
     || (nodes.length > 0 && connection === 'connecting')
   );
-  const statusText = waiting ? bilingual(lang, '等待新数据 · 显示上次同步结果', 'Waiting for an update · Showing last synced data')
-    : dashboardConnectionMessage(connection, lang, privateSite, nodes.length > 0);
+  const statusText = dashboardConnectionMessage(connection, lang, privateSite, nodes.length > 0);
   const regionByNode = new Map(nodes.map((node) => [node.uuid, node.region]));
 
   let badgeLabel: string;

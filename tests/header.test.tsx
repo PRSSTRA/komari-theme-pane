@@ -345,6 +345,7 @@ describe('probe refresh controls', () => {
     expect(status()).toBe('等待更新');
     expect(screen.getByRole('button', { name: /探针状态：等待新数据.*上次同步/ })).not.toBeNull();
     expect(container.textContent).toContain('上次同步数据');
+    expect(container.querySelector('#event-connection-status')).toBeNull();
     act(() => { connection.value = 'live'; });
     expect(badge()?.textContent).toBe('3');
     act(() => { displayOverrides.value = {}; nodes.value = [sampleNode('n1', { online: null, hasTelemetry: false })]; });
