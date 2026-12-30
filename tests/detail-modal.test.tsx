@@ -804,6 +804,7 @@ describe('DetailModal', () => {
     const { container } = render(<DetailModal open node={node()} loggedIn={false} lang="en" frames={frames} hasPing onOpenChange={vi.fn()} fetchHistory={resolvedFetcher} />);
     const chart = container.querySelector<HTMLElement>('#detail-chart-card')!;
     const network = container.querySelector<HTMLElement>('#detail-net-cell')!;
+    expect(network.querySelectorAll('.sg-net-track-axis-x')).toHaveLength(2);
     const plot = container.querySelector<HTMLElement>('#detail-plot-area')!;
     Object.defineProperties(chart, { offsetWidth: { value: 358 }, offsetHeight: { value: 338 } });
     Object.defineProperties(network, { offsetWidth: { value: 358 }, offsetHeight: { value: 320 } });

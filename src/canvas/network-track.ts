@@ -146,7 +146,7 @@ export function fallbackNetworkTrackRects(
   const padX = 16;
   const trackWidth = Math.max(60, width - padX * 2);
   const topOffset = 68;
-  const gap = 46;
+  const gap = 24;
   const trackHeight = Math.max(44, Math.floor((height - topOffset - gap - 22) * 0.5));
   return {
     upRect: { left: padX, top: topOffset, width: trackWidth, height: trackHeight },
@@ -162,13 +162,15 @@ export function measureNetworkTrackRects(
   height: number,
 ): { upRect: NetworkTrackRect; downRect: NetworkTrackRect } {
   const hostRect = host.getBoundingClientRect();
+  const scaleX = host.offsetWidth > 0 && hostRect.width > 0 ? host.offsetWidth / hostRect.width : 1;
+  const scaleY = host.offsetHeight > 0 && hostRect.height > 0 ? host.offsetHeight / hostRect.height : 1;
   const read = (el: HTMLElement): NetworkTrackRect | null => {
     const elRect = el.getBoundingClientRect();
     const measuredW = el.offsetWidth || elRect.width;
     const measuredH = el.offsetHeight || elRect.height;
     if (measuredW < 60 || measuredH < 40) return null;
-    const left = elRect.width > 0 && hostRect.width > 0 ? elRect.left - hostRect.left : el.offsetLeft;
-    const top = elRect.height > 0 && hostRect.height > 0 ? elRect.top - hostRect.top : el.offsetTop;
+    const left = elRect.width > 0 && hostRect.width > 0 ? (elRect.left - hostRect.left) * scaleX : el.offsetLeft;
+    const top = elRect.height > 0 && hostRect.height > 0 ? (elRect.top - hostRect.top) * scaleY : el.offsetTop;
     return { left, top, width: measuredW, height: measuredH };
   };
   const upRect = read(upStage);
@@ -204,6 +206,23 @@ export function layoutNetworkAtlas({
   const down = layoutTrackRegion('down', downRect, grid, frames, windowSize, nodeId);
   if (!up || !down) return null;
   const layout = downRect.left >= upRect.left + upRect.width - 2 ? 'split' : 'stacked';
+  if (layout === 'stacked' && up.barRows !== down.barRows) {
+    const barRows = Math.min(up.barRows, down.barRows);
+    const normalize = (track: NetworkAtlasTrackMeta): NetworkAtlasTrackMeta => {
+      const topRow = track.baseRow - barRows + 1;
+      const barTopY = grid.originY + topRow * grid.pitchY;
+      const barMidY = grid.originY + (track.baseRow - Math.round(barRows * 0.5) + 1) * grid.pitchY;
+      return {
+        ...track,
+        topRow,
+        barRows,
+        barTopY,
+        barMidY,
+        tickTops: networkValueTickTops(barTopY - track.rect.top, barMidY - track.rect.top, 0),
+      };
+    };
+    return { width, height, columns, rows, originX, originY, pitchX, pitchY, layout, edgeFade, up: normalize(up), down: normalize(down) };
+  }
   return { width, height, columns, rows, originX, originY, pitchX, pitchY, layout, edgeFade, up, down };
 }
 

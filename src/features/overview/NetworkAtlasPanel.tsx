@@ -354,17 +354,17 @@ export function NetworkAtlasPanel({
                   </div>
                 )}
               </div>
-              {track.axis && (
-                <div id={`${prefix}-${track.direction}-x-row`} data-axis={detail ? `${track.axisPrefix}-time` : undefined}
-                  class="sg-net-track-axis-x mono-num">
+              <div id={`${prefix}-${track.direction}-x-row`} data-axis={detail ? `${track.axisPrefix}-time` : undefined}
+                class="sg-net-track-axis-x mono-num">
+                {track.axis && <>
                   <span id={`${prefix}-${track.direction}-xstart`} class="sg-net-track-xstart" style={{ left: `${track.axis.startLeft}px` }}>
                     {track.axis.startLabel}
                   </span>
                   <span id={`${prefix}-${track.direction}-xend`} class="sg-net-track-xend" style={{ right: `${track.axis.rightInset}px` }}>
                     {track.axis.endLabel}
                   </span>
-                </div>
-              )}
+                </>}
+              </div>
             </div>
           );
         })}

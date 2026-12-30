@@ -19,8 +19,8 @@ import {
   sampleLabelIntro,
 } from '../src/canvas/loading-effects';
 import { fadeDetailSlats } from '../src/canvas/detail-dormant';
+import { drawNetworkAtlas, fadeNetworkAtlas, hitNetworkAtlas, layoutNetworkAtlas, measureNetworkTrackRects } from '../src/canvas/network-track';
 import { SLAT_WIDTH } from '../src/canvas/network-slats';
-import { drawNetworkAtlas, fadeNetworkAtlas, hitNetworkAtlas, layoutNetworkAtlas } from '../src/canvas/network-track';
 import { fadeWorldMap } from '../src/canvas/world-map-renderer';
 import {
   GLOBAL_MIN_DWELL_MS,
@@ -458,6 +458,56 @@ describe('destination-out vignettes', () => {
     drawNetworkAtlas(ctx, meta!, 'dark', { direction: 'up', column: meta!.up.plotColumns - 1 });
     expect(ctx.clearRect).toHaveBeenCalledWith(0, 0, 920, 200);
     expect(ctx.stroke).toHaveBeenCalledTimes(6);
+  });
+
+  it('uses one vertical scale for stacked network tracks', () => {
+    const frames = Array.from({ length: 12 }, (_, index) => ({
+      time: `12:00:${String(index).padStart(2, '0')}`,
+      up: index + 1,
+      down: (index + 1) * 2,
+      byNode: new Map(),
+    }));
+    const meta = layoutNetworkAtlas({
+      width: 350,
+      height: 310,
+      upRect: { left: 15, top: 76, width: 320, height: 90 },
+      downRect: { left: 15, top: 204, width: 320, height: 80 },
+      frames,
+      windowFrames: 12,
+    })!;
+    expect(meta.layout).toBe('stacked');
+    expect(meta.up.barRows).toBe(8);
+    expect(meta.down.barRows).toBe(8);
+    expect(meta.up.tickTops[1] - meta.up.tickTops[0]).toBeCloseTo(meta.down.tickTops[1] - meta.down.tickTops[0], 6);
+  });
+
+  it('maps transformed track rectangles back to host layout coordinates', () => {
+    const host = document.createElement('div');
+    const upStage = document.createElement('div');
+    const downStage = document.createElement('div');
+    Object.defineProperties(host, {
+      offsetWidth: { value: 400 },
+      offsetHeight: { value: 400 },
+    });
+    Object.defineProperties(upStage, {
+      offsetWidth: { value: 180 },
+      offsetHeight: { value: 90 },
+      offsetLeft: { value: 20 },
+      offsetTop: { value: 40 },
+    });
+    Object.defineProperties(downStage, {
+      offsetWidth: { value: 180 },
+      offsetHeight: { value: 90 },
+      offsetLeft: { value: 20 },
+      offsetTop: { value: 160 },
+    });
+    vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 380, 380));
+    vi.spyOn(upStage, 'getBoundingClientRect').mockReturnValue(new DOMRect(19, 38, 171, 85.5));
+    vi.spyOn(downStage, 'getBoundingClientRect').mockReturnValue(new DOMRect(19, 152, 171, 85.5));
+    expect(measureNetworkTrackRects(upStage, downStage, host, 400, 400)).toEqual({
+      upRect: { left: 20, top: 40, width: 180, height: 90 },
+      downRect: { left: 20, top: 160, width: 180, height: 90 },
+    });
   });
 });
 
