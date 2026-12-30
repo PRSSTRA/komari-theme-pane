@@ -45,27 +45,25 @@ function ListMeterCell({ ariaLabel, metric, value, percent, online }: ListMeterC
   const width = online ? clampPercent(percent) : 0;
   return (
     <div role="cell" class="sg-list-cell-meter tabular-num">
-      <div class="sg-list-meter-bar">
-        <div
-          role="progressbar"
-          aria-label={ariaLabel}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(width)}
-          data-slot="progress-track"
-          class="sg-micro-track"
-        >
-          <div
-            data-m-bar={metric}
-            data-slot="progress-indicator"
-            class="sg-micro-fill"
-            style={{ width: `${width}%`, background: toneColor(width) }}
-          />
-        </div>
-      </div>
       <span data-m-val={metric} class="sg-metric-val" style={{ color: metricValueColor(online, width) }}>
         {value}
       </span>
+      <div
+        role="progressbar"
+        aria-label={ariaLabel}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(width)}
+        data-slot="progress-track"
+        class="sg-micro-track sg-list-meter-bar"
+      >
+        <div
+          data-m-bar={metric}
+          data-slot="progress-indicator"
+          class="sg-micro-fill"
+          style={{ width: `${width}%`, background: toneColor(width) }}
+        />
+      </div>
     </div>
   );
 }

@@ -2067,6 +2067,10 @@ html:not(.dark) .sg-flag {
 .sg-wide-list-shell[data-density="roomy"] .sg-wide-list .sg-table-body {
   gap: 12px;
 }
+.sg-wide-list .km-ui-table-row,
+.sg-list-id-surface {
+  background: linear-gradient(var(--card), var(--card)) var(--background);
+}
 .sg-wide-list .km-ui-table-row {
   padding-block: var(--list-row-pad);
   border-radius: var(--radius);
@@ -2095,23 +2099,10 @@ html:not(.dark) .sg-flag {
   z-index: -1;
   inset-block: calc(-1 * var(--list-row-pad));
   inset-inline: calc(-1 * var(--list-inset)) -12px;
-  background-color: var(--pane-solid-card);
   border-start-start-radius: var(--radius);
   border-end-start-radius: var(--radius);
   clip-path: inset(-2px 4px -2px -4px);
   pointer-events: none;
-}
-@container nodes (max-width: 960px) {
-  .sg-list-cell-id::after {
-    content: "";
-    position: absolute;
-    z-index: 0;
-    inset-block: calc(-1 * var(--list-row-pad) + 6px);
-    inset-inline-end: -8px;
-    width: 1px;
-    background-color: color-mix(in oklch, var(--border) 65%, transparent);
-    pointer-events: none;
-  }
 }
 @container nodes (max-width: 480px) {
   .sg-wide-list-shell[data-density] {
@@ -2167,22 +2158,15 @@ html:not(.dark) .sg-flag {
 .sg-list-cell-meter {
   min-width: 0;
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
 }
 .sg-list-meter-bar {
   width: 42px;
-  flex-shrink: 0;
 }
 .sg-wide-list-shell[data-density="roomy"] .sg-list-meter-bar {
   width: 50px;
-}
-.sg-list-cell-meter .sg-metric-val {
-  min-width: 40px;
-  font-size: var(--type-body-sm);
-  line-height: 1.25;
-  text-align: right;
 }
 .sg-list-cell-right {
   min-width: 0;
