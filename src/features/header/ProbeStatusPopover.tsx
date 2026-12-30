@@ -226,7 +226,6 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
       </div>
 
       <div class="sg-probe-metrics">
-        {waiting && <span class="col-span-full text-muted-foreground">{isZh ? '上次同步数据' : 'Last synced data'}</span>}
         {stats.map(([key, label, count, dot, numColor]) => (
           <div key={key} class="sg-probe-metric">
             <span class="sg-probe-metric-label">
