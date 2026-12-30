@@ -298,9 +298,9 @@ describe('probe refresh controls', () => {
     expect(activeModal.value).toBe('detail');
 
     act(() => { displayOverrides.value = { show_event_feed: false }; });
-    expect(view.container.querySelector('#probe-alert-badge')?.textContent).toBe('2');
+    expect(view.container.querySelector('#probe-alert-badge')).toBeNull();
+    expect(view.container.querySelector('#probe-status-trigger')?.getAttribute('data-alert-severity')).toBeNull();
     expect(view.container.querySelector('#probe-events-section')).toBeNull();
-
     act(() => {
       displayOverrides.value = { show_event_feed: true };
       privateSite.value = true;
@@ -345,6 +345,7 @@ describe('probe refresh controls', () => {
     expect(status()).toBe('等待更新');
     expect(screen.getByRole('button', { name: /探针状态：等待新数据.*上次同步/ })).not.toBeNull();
     expect(container.textContent).toContain('上次同步数据');
+    expect(container.querySelector('#event-connection-status')).toBeNull();
     act(() => { connection.value = 'live'; });
     expect(badge()?.textContent).toBe('3');
     act(() => { displayOverrides.value = {}; nodes.value = [sampleNode('n1', { online: null, hasTelemetry: false })]; });

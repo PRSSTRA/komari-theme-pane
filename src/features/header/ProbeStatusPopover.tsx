@@ -79,7 +79,7 @@ export function ProbeStatusPopover({ onSelectNode }: ProbeStatusPopoverProps) {
   const currentNodes = nodes.value;
   const total = currentNodes.length;
   const { online, highLoad, offline, alerts, danger, incomplete } = telemetrySummary.value;
-  const alertCount = currentStatus === 'live' ? alerts : 0;
+  const alertCount = showEventFeed && currentStatus === 'live' ? alerts : 0;
   const alertSeverity = alertCount === 0 ? null : danger ? 'danger' : 'warn';
 
   useAnchoredMobilePopover({
