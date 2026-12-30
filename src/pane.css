@@ -308,7 +308,7 @@ html[data-theme-switching="true"] *::after {
   box-shadow: none;
 }
 .sg-spec-row {
-  border-radius: 0;
+  border-radius: var(--radius-control);
   transition: background-color 110ms ease;
 }
 @media (hover: hover) {

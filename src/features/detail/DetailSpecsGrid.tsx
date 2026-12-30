@@ -19,7 +19,7 @@ interface ReadoutValue {
 
 function SpecRow({ label, value, alignTop = false }: ReadoutValue & { readonly alignTop?: boolean }) {
   return (
-    <div class={`sg-spec-row flex ${alignTop ? 'items-start' : 'items-baseline'} justify-between gap-3 px-4 py-1.5 text-xs`}>
+    <div class={`sg-spec-row mx-2 flex ${alignTop ? 'items-start' : 'items-baseline'} justify-between gap-3 px-3 py-1.5 text-xs`}>
       <span class={`shrink-0 text-muted-foreground ${alignTop ? 'pt-0.5' : ''}`}>{label}</span>
       <span class="min-w-0 text-right font-medium text-foreground">{value}</span>
     </div>
@@ -82,7 +82,7 @@ export function DetailSystemCard({ node, lang, temperatureRow }: ReadoutProps & 
           <span class="whitespace-nowrap">{temperatureLabel} <span class="tabular-num text-foreground">{temperature}</span></span>
         </span>
       ) : node.arch && <span class="mono-num text-[11px] text-(--sg-subtle-fg)">{node.arch}</span>}
-      bodyClass="py-1.5"
+      bodyClass="flex flex-1 flex-col justify-center gap-1 py-1.5"
     >
       {node.cpu_name && <SpecRow label={bilingual(lang, '处理器', 'Processor')} value={<span class="block truncate" title={node.cpu_name}>{node.cpu_name}</span>} />}
       <SpecRow label={bilingual(lang, '核心', 'Cores')} value={<span class="tabular-num">{cores}</span>} />
