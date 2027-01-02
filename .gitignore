@@ -6,4 +6,5 @@
 !/.env.example
 /AGENTS.md
 /.agents/skills/solid-glass-komari/
+/graphify-out/
 .DS_Store
