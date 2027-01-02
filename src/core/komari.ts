@@ -13,6 +13,8 @@ const isObject = (value: unknown): value is JsonObject =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
 const number = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? value : 0;
+const count = (value: number | undefined) =>
+  value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 const timestamp = (value: unknown): string | null =>
   typeof value === 'string' && !value.startsWith('0001-') && Number.isFinite(Date.parse(value)) ? value : null;
 async function fetchKomari<T>(path: string, init: RequestInit | undefined, consume: (response: Response) => Promise<T>): Promise<T> {
@@ -192,6 +194,7 @@ export function normalizeNodes(
       gpuName: text(node.gpu_name), public_remark: text(node.public_remark),
       online: online?.has(node.uuid) ?? null, hasTelemetry: Boolean(report),
       cpuKnown: Number.isFinite(report?.cpu?.usage),
+      loadKnown: Number.isFinite(report?.load?.load1),
       updatedAt: timestamp(report?.updated_at), weight: number(node.weight),
       tags: text(node.tags).split(';').map((tag) => tag.trim()).filter(Boolean),
       price, billingAmount: price, billingCycleDays,
@@ -206,7 +209,7 @@ export function normalizeNodes(
       ...normalizeTraffic(node, report?.network),
       load: number(report?.load?.load1), load5: number(report?.load?.load5),
       load15: number(report?.load?.load15), temp: number(report?.temp),
-      proc: number(report?.process), tcp: number(report?.connections?.tcp), udp: number(report?.connections?.udp),
+      proc: count(report?.process), tcp: count(report?.connections?.tcp), udp: count(report?.connections?.udp),
     };
   });
 }

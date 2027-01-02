@@ -31,6 +31,7 @@ export interface DisplayPreferences {
   show_pricing: boolean;
   show_traffic_bar: boolean;
   show_load_temp: boolean;
+  show_process_connections: boolean;
   reduce_transparency: boolean;
   show_hero_wordmark: boolean;
   mobile_overview_inline: boolean;
@@ -64,6 +65,7 @@ export interface NormalizedNode {
   online: boolean | null;
   hasTelemetry: boolean;
   cpuKnown?: boolean;
+  loadKnown?: boolean;
   quotaKnown?: boolean;
   updatedAt: string | null;
   weight: number;
@@ -92,9 +94,9 @@ export interface NormalizedNode {
   load5: number;
   load15: number;
   temp: number;
-  proc: number;
-  tcp: number;
-  udp: number;
+  proc?: number;
+  tcp?: number;
+  udp?: number;
 }
 
 export type LoginResultStatus =

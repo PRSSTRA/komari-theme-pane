@@ -53,7 +53,7 @@ export function DetailKpis({ node, lang }: ReadoutProps) {
         {hasQuota && <span class={`tabular-num text-[11px] ${quotaTone}`}>{used === undefined ? '—' : `${Math.round(quotaPercent)}%`}</span>}
       </>} value={hasQuota ? `${used?.toFixed(2) ?? '—'} / ${node.trafficLimitTB} TB` : formatTrafficGB(node.totalUpGB + node.totalDownGB)} />
       <Kpi label={bilingual(lang, '磁盘', 'Disk')} value={disk} />
-      <Kpi label={bilingual(lang, 'TCP / UDP / 进程', 'TCP / UDP / Proc')} value={`${node.tcp} / ${node.udp} / ${node.proc}`} />
+      <Kpi label={bilingual(lang, 'TCP / UDP / 进程', 'TCP / UDP / Proc')} value={`${node.tcp ?? '—'} / ${node.udp ?? '—'} / ${node.proc ?? '—'}`} />
     </div>
   );
 }

@@ -17,7 +17,8 @@ type BooleanPreference =
   | 'show_tags'
   | 'show_pricing'
   | 'show_traffic_bar'
-  | 'show_load_temp';
+  | 'show_load_temp'
+  | 'show_process_connections';
 
 interface ToggleOption {
   key: BooleanPreference;
@@ -25,6 +26,7 @@ interface ToggleOption {
   en: string;
   icon: IconName;
   admin?: boolean;
+  cardOnly?: boolean;
   tableEn?: string;
 }
 
@@ -34,6 +36,7 @@ const fieldOptions: readonly ToggleOption[] = [
   { key: 'show_traffic_bar', zh: '月流量配额进度条', en: 'Monthly Quota Bar', tableEn: 'Monthly Quota', icon: 'toggle' },
   { key: 'show_tags', zh: '节点标签', en: 'Node Tags', icon: 'tag' },
   { key: 'show_load_temp', zh: '负载与温度', en: 'Load & Temp', icon: 'thermometer' },
+  { key: 'show_process_connections', zh: '进程与连接数', en: 'Processes & Connections', icon: 'process', cardOnly: true },
 ];
 
 function setBooleanPreference(key: BooleanPreference, value: boolean) {
@@ -150,7 +153,8 @@ export function ViewOptionsMenu({ menuRef, open, mobile }: ViewOptionsMenuProps)
       <div class="sg-vo-section">
         <div class="sg-vo-section-label">{isZh ? '显示字段' : 'Display Fields'}</div>
         <div class="space-y-1">
-          {fieldOptions.filter((option) => !option.admin || loggedIn.value === true).map((option) => {
+          {fieldOptions.map((option) => {
+            if ((option.cardOnly && !isCard) || (option.admin && loggedIn.value !== true)) return null;
             const disabled = option.key === 'show_tags' && !hasTags;
             const checked = !disabled && settings[option.key];
             const title = isZh ? option.zh : (!isCard && option.tableEn || option.en);

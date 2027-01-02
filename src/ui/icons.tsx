@@ -77,6 +77,15 @@ const ICON_PATHS = {
   'arrow-up': { body: '<path d="M12 20V4m-7 7 7-7 7 7"/>', strokeWidth: 2.1 },
   'arrow-down': { body: '<path d="M12 4v16m-7-7 7 7 7-7"/>', strokeWidth: 2.1 },
   temperature: { body: '<path d="M14.5 13.6V5a3 3 0 0 0-6 0v8.6a5 5 0 1 0 6 0ZM11.5 10v7"/>' },
+  process: {
+    body: '<rect x="9" y="2.5" width="6" height="5.5" rx="1.25"/><path d="M12 8v4M5.5 16v-2.5A1.5 1.5 0 0 1 7 12h10a1.5 1.5 0 0 1 1.5 1.5V16"/><rect x="2.5" y="16" width="6" height="5.5" rx="1.25"/><rect x="15.5" y="16" width="6" height="5.5" rx="1.25"/>',
+  },
+  tcp: {
+    body: '<circle cx="5" cy="7" r="2.25"/><circle cx="19" cy="17" r="2.25"/><path d="M7.25 7H21m-4-4 4 4-4 4M16.75 17H3m4-4-4 4 4 4"/>',
+  },
+  udp: {
+    body: '<rect x="12" y="6.5" width="9.5" height="11" rx="2"/><path d="M4.5 7.5H8M2 12h6m-3.5 4.5H8"/>',
+  },
   payment: { body: '<path d="M3 8h18M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Zm2 11h4"/>' },
   calendar: { body: '<path d="M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM7 3v4m10-4v4M3 10h18m-12 5h2"/>' },
   traffic: {

@@ -363,7 +363,7 @@ describe('DetailModal', () => {
   });
 
   it('formats the quota tile and keeps missing/offline telemetry and system fields conditional', () => {
-    const initial = node({ online: false, hasTelemetry: false, trafficLimitTB: 1.25, trafficUsedTB: 1.5, physicalCores: 0, arch: '', tags: [], gpuName: 'None' });
+    const initial = node({ online: false, hasTelemetry: false, trafficLimitTB: 1.25, trafficUsedTB: 1.5, physicalCores: 0, arch: '', tags: [], gpuName: 'None', tcp: undefined, udp: undefined, proc: undefined });
     const props = { open: true, loggedIn: false, lang: 'en' as const, onOpenChange: vi.fn(), fetchHistory: resolvedFetcher };
     const { container, rerender } = render(<DetailModal {...props} node={initial} />);
     const kpis = within(container.querySelector<HTMLElement>('#detail-kpis')!);
@@ -371,6 +371,7 @@ describe('DetailModal', () => {
     expect(kpis.getByText('— / 1.25 TB')).not.toBeNull();
     expect(kpis.getByText('Offline')).not.toBeNull();
     expect(kpis.getByText('Disk').nextElementSibling?.textContent).toBe('—');
+    expect(kpis.getByText('TCP / UDP / Proc').nextElementSibling?.textContent).toBe('— / — / —');
     const system = within(container.querySelector<HTMLElement>('.sg-detail-system')!);
     expect(system.getByText('Cores').nextElementSibling?.textContent).toBe('4 Cores');
     expect(system.getByText('Virtualization').nextElementSibling?.textContent).toBe('KVM');

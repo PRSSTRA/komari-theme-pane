@@ -510,11 +510,15 @@ describe('mutually exclusive header popovers', () => {
     const switches = () => [...container.querySelectorAll<HTMLElement>('#view-options-menu [role="switch"]')]
       .map((entry) => entry.dataset.voSw);
     const guest = ['only_online', 'show_offline_first', 'show_total_traffic', 'show_traffic_bar', 'show_tags', 'show_load_temp'];
-    expect(switches()).toEqual(guest);
+    expect(switches()).toEqual([...guest, 'show_process_connections']);
+    fireEvent.click(screen.getByRole('switch', { name: '进程与连接数' }));
+    expect(displayOverrides.value.show_process_connections).toBe(true);
+    expect(container.querySelector('[data-vo-sw="show_load_temp"]')?.getAttribute('aria-checked')).toBe('false');
 
     fireEvent.click(container.querySelector<HTMLButtonElement>('#btn-view-table')!);
     expect(displayOverrides.value.view).toBe('table');
     expect(container.querySelector('#btn-view-table')?.getAttribute('aria-selected')).toBe('true');
+    expect(switches()).toEqual(guest);
 
     const onlineSwitch = container.querySelector<HTMLButtonElement>('[data-vo-sw="only_online"]')!;
     fireEvent.click(onlineSwitch);
@@ -526,6 +530,8 @@ describe('mutually exclusive header popovers', () => {
 
     act(() => { loggedIn.value = true; });
     expect(switches()).toEqual([...guest.slice(0, 3), 'show_pricing', ...guest.slice(3)]);
+    fireEvent.click(container.querySelector<HTMLButtonElement>('#btn-view-card')!);
+    expect(screen.getByRole('switch', { name: '进程与连接数' }).getAttribute('aria-checked')).toBe('true');
   });
 
   it('toggles show_tags and show_load_temp independently without coupling them', () => {
